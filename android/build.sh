@@ -24,7 +24,7 @@ export JAVA_TOOL_OPTIONS=
 rm -rf "$B" && mkdir -p "$B/assets/www/icons" "$B/classes" "$B/res"
 
 # 1. Web files: one scrambled script, minified styles, no service worker.
-cat "$ROOT/db.js" "$ROOT/links.js" "$ROOT/docx.js" "$ROOT/app.js" > "$B/bundle.js"
+cat "$ROOT/db.js" "$ROOT/links.js" "$ROOT/format.js" "$ROOT/docx.js" "$ROOT/app.js" > "$B/bundle.js"
 "$JSTOOLS/node_modules/.bin/terser" "$B/bundle.js" --compress --mangle --toplevel --mangle-props "regex=/^(findLinks|selectedWord|countMentions|PH_RE|PH|MIN_LEN|lookup|types|listNoteMeta|eachNote|eachChapter|bookChapters)$/" -o "$B/bundle.min.js"
 "$JSTOOLS/node_modules/.bin/javascript-obfuscator" "$B/bundle.min.js" --output "$B/assets/www/app.js" \
   --compact true --string-array true --string-array-encoding base64 \
@@ -43,10 +43,11 @@ python3 - "$ROOT/index.html" "$B/assets/www/index.html" <<'PY'
 import re, sys
 h = open(sys.argv[1]).read()
 h = re.sub(r'\s*<link rel="manifest"[^>]*>', '', h)
-h = re.sub(r'(\s*<script src="(db|links|docx)\.js"></script>)', '', h)
+h = re.sub(r'(\s*<script src="(db|links|format|docx)\.js"></script>)', '', h)
 open(sys.argv[2], 'w').write(h)
 PY
 cp "$ROOT/icons/icon-192.png" "$B/assets/www/icons/"
+mkdir -p "$B/assets/www/fonts" && cp "$ROOT"/fonts/*.woff2 "$B/assets/www/fonts/"
 
 # 2. Java -> dex
 javac -source 8 -target 8 -bootclasspath "$JAR" -classpath "$JAR" -nowarn -Xlint:-options \

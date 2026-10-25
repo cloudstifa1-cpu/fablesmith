@@ -98,6 +98,7 @@
       if (!b) throw new Error('Book not found');
       if ('title' in changes) b.title = clean(changes.title, 'Untitled book');
       if ('lastChapter' in changes) b.lastChapter = changes.lastChapter;
+      if ('format' in changes) b.format = Object.assign({}, b.format || {}, changes.format);
       if (!changes.quiet) b.updated = Date.now();
       s.put(b);
       return b;

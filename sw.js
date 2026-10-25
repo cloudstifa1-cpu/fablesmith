@@ -1,5 +1,5 @@
 // Bump CACHE_VERSION whenever any precached file changes.
-const CACHE_VERSION = 'v1';
+const CACHE_VERSION = 'v2';
 const CACHE_NAME = 'writer-shell-' + CACHE_VERSION;
 
 const PRECACHE = [
@@ -9,7 +9,24 @@ const PRECACHE = [
   './app.js',
   './db.js',
   './links.js',
+  './format.js',
   './docx.js',
+  './fonts/arimo-latin-400-italic.woff2',
+  './fonts/arimo-latin-400-normal.woff2',
+  './fonts/arimo-latin-700-italic.woff2',
+  './fonts/arimo-latin-700-normal.woff2',
+  './fonts/courier-prime-latin-400-italic.woff2',
+  './fonts/courier-prime-latin-400-normal.woff2',
+  './fonts/courier-prime-latin-700-italic.woff2',
+  './fonts/courier-prime-latin-700-normal.woff2',
+  './fonts/eb-garamond-latin-400-italic.woff2',
+  './fonts/eb-garamond-latin-400-normal.woff2',
+  './fonts/eb-garamond-latin-700-italic.woff2',
+  './fonts/eb-garamond-latin-700-normal.woff2',
+  './fonts/tinos-latin-400-italic.woff2',
+  './fonts/tinos-latin-400-normal.woff2',
+  './fonts/tinos-latin-700-italic.woff2',
+  './fonts/tinos-latin-700-normal.woff2',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',

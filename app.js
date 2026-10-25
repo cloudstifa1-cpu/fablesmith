@@ -38,6 +38,17 @@
     upload: '<svg viewBox="0 0 24 24"><path d="M12 16V5M7 9l5-5 5 5M5 20h14"/></svg>',
     word: '<svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M9 11l1.5 6 1.5-4 1.5 4L15 11"/></svg>',
     sort: '<svg viewBox="0 0 24 24"><path d="M7 4v16M3 16l4 4 4-4M17 20V4M13 8l4-4 4 4"/></svg>',
+    pages: '<svg viewBox="0 0 24 24"><rect x="4" y="3" width="11" height="15" rx="1"/><path d="M9 21h10V7"/></svg>',
+    setup: '<svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>',
+    format: '<svg viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.2"/><circle cx="4.5" cy="12" r="1.2"/><circle cx="4.5" cy="18" r="1.2"/></svg>',
+    flip: '<svg viewBox="0 0 24 24"><path d="M12 6c-2-1.5-5-2-8-2v14c3 0 6 .5 8 2 2-1.5 5-2 8-2V4c-3 0-6 .5-8 2zM12 6v14"/></svg>',
+    scroll: '<svg viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="9" rx="1"/><rect x="6" y="13" width="12" height="9" rx="1"/></svg>',
+    pad: '<svg viewBox="0 0 24 24"><path d="M12 3l3 3h-6zM12 21l-3-3h6zM3 12l3-3v6zM21 12l-3 3V9z"/></svg>',
+    goto: '<svg viewBox="0 0 24 24"><path d="M4 12h12M12 6l6 6-6 6M20 4v16"/></svg>',
+    left: '<svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>',
+    right: '<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>',
+    upc: '<svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg>',
+    downc: '<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>',
   };
 
   const TYPES = {
@@ -213,7 +224,7 @@
   }
   function replace(hash) { history.replaceState({ d: depth() }, '', hash); route(); }
   function parse() {
-    const m = location.hash.match(/^#\/(book|write|entry)\/([^/?]+)/);
+    const m = location.hash.match(/^#\/(book|write|entry|pages)\/([^/?]+)/);
     if (m) return { name: m[1], id: decodeURIComponent(m[2]) };
     if (location.hash.startsWith('#/search')) return { name: 'search' };
     if (location.hash.startsWith('#/vault')) return { name: 'vault' };
@@ -239,6 +250,7 @@
       else if (r.name === 'entry') await showEntry(r.id, token);
       else if (r.name === 'search') await showSearch(token);
       else if (r.name === 'vault') await showVault(token);
+      else if (r.name === 'pages') await showPages(r.id, token);
       else await showLibrary(token);
     } catch (e) {
       console.error(e);
@@ -313,12 +325,16 @@
 
   async function bookMenu(b) {
     const v = await actionSheet(b.title, [
+      { label: 'Page view', sub: 'See it as finished pages', icon: 'pages', value: 'pages' },
+      { label: 'Page setup', sub: 'Page size, font, spacing, margins', icon: 'setup', value: 'setup' },
       { label: 'Rename', icon: 'edit', value: 'rename' },
       { label: 'Export to Word (.docx)', icon: 'word', value: 'docx' },
       { label: 'Export as text (.txt)', icon: 'download', value: 'txt' },
       { label: 'Delete book', icon: 'trash', value: 'delete', danger: true },
     ]);
-    if (v === 'rename') {
+    if (v === 'pages') nav('#/pages/' + encodeURIComponent(b.id));
+    else if (v === 'setup') { if (await pageSetup(b.id)) route(); }
+    else if (v === 'rename') {
       const t = await askText({ title: 'Rename book', value: b.title });
       if (t && t !== b.title) { await DB.updateBook(b.id, { title: t }); route(); }
     } else if (v === 'docx' || v === 'txt') {
@@ -344,11 +360,16 @@
   }
 
   async function libraryMenu() {
+    const pad = await padOn();
     const v = await actionSheet(APP, [
+      { label: 'Cursor pad: ' + (pad ? 'On' : 'Off'), sub: 'Arrows at the bottom right for moving the cursor', icon: 'pad', value: 'pad' },
       { label: 'Back up everything', sub: 'One file with every book, chapter and vault entry', icon: 'download', value: 'backup' },
       { label: 'Restore a backup', sub: 'Replaces everything here', icon: 'upload', value: 'restore' },
     ]);
-    if (v === 'backup') {
+    if (v === 'pad') {
+      await DB.setSetting('cursorPad', !pad);
+      toast('Cursor pad turned ' + (pad ? 'off.' : 'on.'));
+    } else if (v === 'backup') {
       const d = await DB.exportAll();
       download('writer-backup-' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify(d), 'application/json');
     } else if (v === 'restore') {
@@ -417,6 +438,8 @@
   let writeReturn = null;   // { chapterId, caret, scroll } when coming back from an entry
   let pendingFind = null;   // { text, nth } from search: select that match on open
 
+  let pagesFrom = null; // chapter the page view was opened from
+
   async function showWrite(id, token) {
     const ch = await DB.getChapter(id);
     if (stale(token)) return;
@@ -431,25 +454,28 @@
     const stateEl = h('span', { class: 'save-state' });
     setBar({
       title: book.title, back: () => goBack(bookHash(book.id)),
-      actions: [stateEl, iconBtn('search', 'Search', () => { searchState.scope = book.id; nav('#/search'); })],
+      actions: [stateEl,
+        iconBtn('pages', 'Page view', () => { pagesFrom = id; nav('#/pages/' + encodeURIComponent(book.id)); }),
+        iconBtn('search', 'Search', () => { searchState.scope = book.id; nav('#/search'); })],
     });
 
     const keepSel = (e) => e.preventDefault(); // toolbar taps keep the text selection
-    const tool = (ic, label, onclick) => h('button', { class: 'tool', onmousedown: keepSel, onclick }, icon(ic), label);
+    const tool = (ic, label, onclick) => h('button', { class: 'tool', onmousedown: keepSel, onpointerdown: keepSel, onclick }, icon(ic), label);
     const fTitle = h('input', { class: 'page-title', value: ch.title, placeholder: 'Chapter ' + (idx + 1), autocomplete: 'off', 'aria-label': 'Chapter title' });
     const backdrop = h('div', { class: 'backdrop', 'aria-hidden': 'true' });
     const ta = h('textarea', { class: 'page-text', placeholder: 'Start writing…', spellcheck: 'true', 'aria-label': 'Chapter text' });
     ta.value = ch.body;
     const wordsEl = h('span');
-    const phLabel = h('span', null, 'Next [ ] 0');
+    const phLabel = h('span', null, '[ ] 0');
     const prevC = chapters[idx - 1], nextC = chapters[idx + 1];
 
     view.className = 'write-main';
     view.replaceChildren(
-      h('div', { class: 'toolbar' },
-        tool('link', 'Create link', createLink),
-        tool('pencil', 'Describe later', describeMenu),
-        h('button', { class: 'tool', onmousedown: keepSel, onclick: nextPlaceholder }, icon('jump'), phLabel),
+      h('div', { class: 'toolbar compact' },
+        tool('link', 'Link', createLink),
+        tool('format', 'Format', formatMenu),
+        tool('pencil', 'Describe', describeMenu),
+        h('button', { class: 'tool', onmousedown: keepSel, onpointerdown: keepSel, onclick: nextPlaceholder }, icon('jump'), phLabel),
         tool('list', 'Chapters', jumpMenu),
         tool('vault', 'Vault', () => nav('#/vault'))),
       h('div', { class: 'paper' },
@@ -471,7 +497,8 @@
       Links.PH_RE.lastIndex = 0;
       let m;
       while ((m = Links.PH_RE.exec(t))) marks.push({ s: m.index, e: m.index + m[0].length, cls: 'ph', ph: m.index });
-      marks.sort((a, b) => a.s - b.s);
+      for (const f of formatMarks(t)) marks.push(f);
+      marks.sort((a, b) => a.s - b.s || b.e - a.e);
       let html = '', pos = 0;
       const out = (a, b) => {
         // Plain text between marks, with the search hit highlighted if it falls here.
@@ -493,13 +520,107 @@
     function counts() {
       const n = DB.words(ta.value);
       wordsEl.textContent = plural(n, 'word');
-      phLabel.textContent = 'Next [ ] ' + (ta.value.match(Links.PH_RE) || []).length;
+      phLabel.textContent = '[ ] ' + (ta.value.match(Links.PH_RE) || []).length;
     }
     function refresh() { paint(); grow(ta); counts(); }
 
     const saver = autosave(() => DB.updateChapter(id, { title: fTitle.value, body: ta.value }), stateEl);
     fTitle.addEventListener('input', saver.changed);
-    ta.addEventListener('input', () => { hit = null; refresh(); saver.changed(); });
+    ta.addEventListener('input', (e) => {
+      hit = null;
+      if (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph' || (e.inputType === 'insertText' && e.data == null)) continueList();
+      refresh(); saver.changed();
+    });
+
+    // Pressing Enter on a list line starts the next item; Enter on an empty item ends the list.
+    function continueList() {
+      const v = ta.value, c = ta.selectionStart;
+      if (c !== ta.selectionEnd || v[c - 1] !== '\n') return;
+      const ls = v.lastIndexOf('\n', c - 2) + 1;
+      const prev = v.slice(ls, c - 1);
+      const m = LIST_PREFIX.exec(prev);
+      if (!m) return;
+      if (!prev.slice(m[0].length).trim()) {
+        // Empty item: remove it and the new line, ending the list.
+        ta.value = v.slice(0, ls) + v.slice(c);
+        ta.setSelectionRange(ls, ls);
+        return;
+      }
+      const ins = nextPrefix(m[0]);
+      ta.value = v.slice(0, c) + ins + v.slice(c);
+      ta.setSelectionRange(c + ins.length, c + ins.length);
+    }
+
+    // Format menu: list markings, headings, quotes, scene breaks, bold and italic.
+    async function formatMenu() {
+      const s0 = ta.selectionStart, e0 = ta.selectionEnd;
+      const v = await actionSheet('Format', [
+        { label: 'Bullet point •', icon: 'format', value: 'b:•' },
+        { label: 'Other bullet styles', sub: '◦  ▪  –  ➤  ✓  ☐', icon: 'format', value: 'bullets' },
+        { label: 'Numbered list 1. 2. 3.', icon: 'list', value: 'num' },
+        { label: 'Lettered list a. b. c.', icon: 'list', value: 'let' },
+        { label: 'Indent more', icon: 'right', value: 'in' },
+        { label: 'Indent less', icon: 'left', value: 'out' },
+        { sep: true },
+        { label: 'Heading', icon: 'format', value: 'h1' },
+        { label: 'Subheading', icon: 'format', value: 'h2' },
+        { label: 'Block quote', icon: 'format', value: 'quote' },
+        { label: 'Scene break  * * *', icon: 'format', value: 'break' },
+        { sep: true },
+        { label: 'Bold', sub: 'Select words first', icon: 'format', value: 'bold' },
+        { label: 'Italic', sub: 'Select words first', icon: 'format', value: 'italic' },
+        { label: 'Remove formatting', icon: 'trash', value: 'clear' },
+      ]);
+      if (!v) return;
+      let kind = v;
+      if (v === 'bullets') {
+        kind = await actionSheet('Bullet style', ['◦', '▪', '–', '➤', '✓', '☐', '☑'].map((b) => ({ label: b + '  item', icon: 'format', value: 'b:' + b })));
+        if (!kind) return;
+      }
+      applyFormat(kind, s0, e0);
+    }
+
+    function applyFormat(kind, s0, e0) {
+      let v = ta.value;
+      if (kind === 'bold' || kind === 'italic') {
+        const mk = kind === 'bold' ? '**' : '_';
+        if (s0 === e0) { const w = Links.selectedWord(v, s0, e0); if (!w.text) { toast('Select some words first.'); return; } e0 = w.end; s0 = w.end - w.text.length; }
+        ta.value = v.slice(0, s0) + mk + v.slice(s0, e0) + mk + v.slice(e0);
+        done(e0 + mk.length * 2);
+        return;
+      }
+      if (kind === 'break') {
+        const ls = v.lastIndexOf('\n', s0 - 1) + 1;
+        const ins = (ls === s0 ? '' : '\n') + '* * *\n';
+        ta.value = v.slice(0, s0) + ins + v.slice(s0);
+        done(s0 + ins.length);
+        return;
+      }
+      // Line formats apply to every line touched by the selection.
+      const ls = v.lastIndexOf('\n', s0 - 1) + 1;
+      let le = v.indexOf('\n', Math.max(e0 - (e0 > s0 && v[e0 - 1] === '\n' ? 1 : 0), s0)); if (le < 0) le = v.length;
+      const lines = v.slice(ls, le).split('\n');
+      let n = 0;
+      const out = lines.map((line) => {
+        const m = LIST_PREFIX.exec(line) || /^(#{1,2} |> ?)/.exec(line);
+        const indent = (/^ */.exec(line) || [''])[0];
+        const bare = m ? line.slice(m[0].length) : line.replace(/^ +/, '');
+        if (kind === 'clear') return bare;
+        if (kind === 'in') return '  ' + line;
+        if (kind === 'out') return line.replace(/^ {1,2}/, '');
+        if (kind === 'h1') return '# ' + bare;
+        if (kind === 'h2') return '## ' + bare;
+        if (kind === 'quote') return '> ' + bare;
+        if (kind === 'num') return indent + (++n) + '. ' + bare;
+        if (kind === 'let') return indent + String.fromCharCode(96 + Math.min(26, ++n)) + '. ' + bare;
+        if (kind.startsWith('b:')) return indent + kind.slice(2) + ' ' + bare;
+        return line;
+      });
+      const text = out.join('\n');
+      ta.value = v.slice(0, ls) + text + v.slice(le);
+      done(ls + text.length);
+    }
+    function done(caret) { refresh(); saver.changed(); ta.focus(); ta.setSelectionRange(caret, caret); }
     const onResize = () => grow(ta);
     window.addEventListener('resize', onResize);
 
@@ -570,7 +691,15 @@
     }
 
     refresh();
-    if (pendingFind) {
+    if (pendingFind && pendingFind.s != null) {
+      // From page view: highlight the paragraph that was tapped.
+      const s = Math.min(pendingFind.s, ta.value.length), e = Math.min(pendingFind.e, ta.value.length);
+      hit = { s, e }; paint();
+      ta.setSelectionRange(s, s);
+      const mark = backdrop.querySelector('mark.hit');
+      if (mark) mark.scrollIntoView({ block: 'center' });
+      pendingFind = null;
+    } else if (pendingFind) {
       // Select the n-th match of the searched text and scroll to it.
       const low = ta.value.toLowerCase(), q = pendingFind.text.toLowerCase();
       let at = -1;
@@ -589,12 +718,346 @@
       window.scrollTo(0, writeReturn.scroll);
     }
     writeReturn = null;
+    if (await padOn()) view.append(cursorPad(ta));
 
     leave = async () => {
       writeReturn = { chapterId: id, caret: ta.selectionEnd, scroll: window.scrollY };
       window.removeEventListener('resize', onResize);
       await saver.stop();
     };
+  }
+
+  // ---- Formatting marks in the editor ----
+  // The editor keeps one plain font (so links line up); markings are tinted.
+  const LIST_PREFIX = /^( *)([•◦▪–➤✓☐☑]|[-*]|\d{1,3}[.)]|[a-zA-Z][.)]) +/;
+  const BREAK_LINE = /^\s*(\*\s*\*\s*\*|-{3,})\s*$/;
+
+  function nextPrefix(p) {
+    const m = /^( *)(.+?)( +)$/.exec(p);
+    let mk = m[2];
+    const num = /^(\d{1,3})([.)])$/.exec(mk), let1 = /^([a-zA-Z])([.)])$/.exec(mk);
+    if (num) mk = (parseInt(num[1], 10) + 1) + num[2];
+    else if (let1) mk = String.fromCharCode(Math.min(let1[1].charCodeAt(0) + 1, /[a-z]/.test(let1[1]) ? 122 : 90)) + let1[2];
+    else if (mk === '☑') mk = '☐';
+    return m[1] + mk + ' ';
+  }
+
+  function formatMarks(t) {
+    const out = [];
+    let pos = 0;
+    for (const line of t.split('\n')) {
+      const at = pos;
+      pos += line.length + 1;
+      if (!line) continue;
+      let m;
+      if (BREAK_LINE.test(line)) { out.push({ s: at, e: at + line.length, cls: 'fm' }); continue; }
+      if ((m = /^#{1,2} /.exec(line)) || (m = /^> ?/.exec(line))) out.push({ s: at, e: at + m[0].length, cls: 'fm' });
+      else if ((m = LIST_PREFIX.exec(line))) out.push({ s: at + m[1].length, e: at + m[0].length, cls: 'fm fl' });
+      const re = /\*\*(?=\S)(.+?)\*\*|(^|[^\w])_(?=\S)(.+?)_(?=[^\w]|$)/g;
+      while ((m = re.exec(line))) {
+        if (m[1] != null) {
+          out.push({ s: at + m.index, e: at + m.index + 2, cls: 'fm' });
+          out.push({ s: at + m.index + 2 + m[1].length, e: at + m.index + 4 + m[1].length, cls: 'fm' });
+        } else {
+          const u = at + m.index + m[2].length;
+          out.push({ s: u, e: u + 1, cls: 'fm' });
+          out.push({ s: u + 1 + m[3].length, e: u + 2 + m[3].length, cls: 'fm' });
+        }
+      }
+    }
+    return out;
+  }
+
+  // ---- Cursor pad (four arrows at the bottom right) ----
+  async function padOn() {
+    const v = await DB.getSetting('cursorPad');
+    return v == null ? matchMedia('(pointer: coarse)').matches : !!v;
+  }
+
+  function cursorPad(ta) {
+    const backdrop = ta.previousSibling;
+    let goalX = null, timer = null, delay = null;
+
+    // Screen position of the caret at character i, measured on the colored copy.
+    function rectAt(i) {
+      const v = ta.value, w = document.createTreeWalker(backdrop, NodeFilter.SHOW_TEXT);
+      const r = document.createRange();
+      let n, acc = 0;
+      const place = (k, len) => {
+        w.currentNode = backdrop; acc = 0;
+        while ((n = w.nextNode())) {
+          if (acc + n.length > k || (len === 0 && acc + n.length >= k)) { r.setStart(n, k - acc); r.setEnd(n, Math.min(n.length, k - acc + len)); return true; }
+          acc += n.length;
+        }
+        return false;
+      };
+      if (i < v.length && v[i] !== '\n' && place(i, 1)) { const b = r.getClientRects()[0]; if (b) return { x: b.left, y: b.top, h: b.height }; }
+      if (i > 0 && v[i - 1] !== '\n' && place(i - 1, 1)) { const b = r.getClientRects()[0]; if (b) return { x: b.right, y: b.top, h: b.height }; }
+      if (place(i, 0)) { const b = r.getBoundingClientRect(); return { x: b.left, y: b.top, h: b.height }; }
+      return null;
+    }
+
+    function move(dir) {
+      if (document.activeElement !== ta) ta.focus({ preventScroll: true });
+      const v = ta.value;
+      let c = dir === 'left' ? ta.selectionStart : ta.selectionEnd;
+      if (dir === 'left' || dir === 'right') {
+        goalX = null;
+        if (ta.selectionStart === ta.selectionEnd) c = dir === 'left' ? Math.max(0, c - 1) : Math.min(v.length, c + 1);
+      } else {
+        const cur = rectAt(c);
+        if (!cur) return;
+        const lh = parseFloat(getComputedStyle(ta).lineHeight) || cur.h || 20;
+        if (goalX == null) goalX = cur.x;
+        const targetY = cur.y + (dir === 'up' ? -lh : lh);
+        let best = null, bestD = Infinity;
+        const step = dir === 'up' ? -1 : 1;
+        for (let i = c + step, k = 0; i >= 0 && i <= v.length && k < 4000; i += step, k++) {
+          const r = rectAt(i);
+          if (!r) continue;
+          if (Math.abs(r.y - targetY) < lh / 2) {
+            const d = Math.abs(r.x - goalX);
+            if (d < bestD) { bestD = d; best = i; }
+          } else if (dir === 'up' ? r.y < targetY - lh / 2 : r.y > targetY + lh / 2) break;
+        }
+        c = best != null ? best : (dir === 'up' ? 0 : v.length);
+      }
+      ta.setSelectionRange(c, c);
+      const r = rectAt(c);
+      if (r) {
+        if (r.y < 130) window.scrollBy(0, r.y - 170);
+        else if (r.y + r.h > innerHeight - 150) window.scrollBy(0, r.y + r.h - innerHeight + 190);
+      }
+    }
+    function start(dir) { stop(); move(dir); delay = setTimeout(() => { timer = setInterval(() => move(dir), 70); }, 380); }
+    function stop() { clearTimeout(delay); clearInterval(timer); delay = timer = null; }
+
+    const btn = (dir, ic, label) => {
+      const b = h('button', { class: 'pad-btn pad-' + dir, 'aria-label': label, html: ICON[ic] });
+      b.addEventListener('touchstart', (e) => { e.preventDefault(); start(dir); }, { passive: false });
+      b.addEventListener('touchend', (e) => { e.preventDefault(); stop(); });
+      b.addEventListener('touchcancel', stop);
+      b.addEventListener('mousedown', (e) => { e.preventDefault(); start(dir); });
+      b.addEventListener('mouseup', stop);
+      b.addEventListener('mouseleave', stop);
+      return b;
+    };
+    return h('div', { class: 'cursor-pad', role: 'group', 'aria-label': 'Move cursor' },
+      btn('up', 'upc', 'Cursor up'), btn('left', 'left', 'Cursor left'), btn('right', 'right', 'Cursor right'), btn('down', 'downc', 'Cursor down'));
+  }
+
+  // ---- Page setup ----
+  async function pageSetup(bookId) {
+    const book = await DB.getBook(bookId);
+    const s = Fmt.settings(book);
+    const sel = (name, options, value) => h('select', { class: 'field', name },
+      ...Object.keys(options).map((k) => h('option', { value: k, selected: String(k) === String(value) }, options[k])));
+    const check = (name, label, on) => h('label', { class: 'check' }, h('input', { type: 'checkbox', name, checked: on }), label);
+    const pages = {}; for (const k in Fmt.PAGES) pages[k] = Fmt.PAGES[k].label;
+    const fonts = {}; for (const k in Fmt.FONTS) fonts[k] = Fmt.FONTS[k].label;
+    const sizes = { 10: '10 pt', 11: '11 pt', 12: '12 pt', 13: '13 pt', 14: '14 pt', 16: '16 pt' };
+    const margins = { 0.5: '0.5 in', 0.75: '0.75 in', 1: '1 in', 1.25: '1.25 in', 1.5: '1.5 in' };
+    const result = await openDialog((done) => {
+      const form = h('form', { class: 'setup', onsubmit: (e) => {
+        e.preventDefault();
+        const f = new FormData(form);
+        done({ page: f.get('page'), font: f.get('font'), size: +f.get('size'), spacing: +f.get('spacing'), margin: +f.get('margin'),
+          indent: f.has('indent'), border: f.has('border'), pageNumbers: f.has('pageNumbers'), chapterNewPage: f.has('chapterNewPage') });
+      } },
+      h('h2', null, 'Page setup'),
+      h('label', null, 'Page size'), sel('page', pages, s.page),
+      h('label', null, 'Font'), sel('font', fonts, s.font),
+      h('div', { class: 'two' },
+        h('div', null, h('label', null, 'Size'), sel('size', sizes, s.size)),
+        h('div', null, h('label', null, 'Line spacing'), sel('spacing', Fmt.SPACING, s.spacing))),
+      h('label', null, 'Margins (border space)'), sel('margin', margins, s.margin),
+      check('indent', 'Indent first line of paragraphs', s.indent),
+      check('border', 'Draw a border line around the text', s.border),
+      check('pageNumbers', 'Page numbers', s.pageNumbers),
+      check('chapterNewPage', 'Start each chapter on a new page', s.chapterNewPage),
+      h('p', { class: 'lines' }),
+      h('div', { class: 'btns' },
+        h('button', { type: 'button', class: 'btn secondary', onclick: () => done(null) }, 'Cancel'),
+        h('button', { class: 'btn' }, 'Save')));
+      const lines = form.querySelector('.lines');
+      const upd = () => {
+        const f = new FormData(form);
+        lines.textContent = 'About ' + Fmt.linesPerPage({ page: f.get('page'), size: +f.get('size'), spacing: +f.get('spacing'), margin: +f.get('margin') }) + ' lines per page';
+      };
+      form.addEventListener('change', upd); upd();
+      return [form];
+    });
+    if (!result) return false;
+    await DB.updateBook(bookId, { format: result, quiet: true });
+    return true;
+  }
+
+  // ---- Page view (#/pages/:bookId): the book as finished pages ----
+  let pvZoom = 1; // scroll mode: 1 = fit the screen width
+  async function showPages(bookId, token) {
+    const [book, chapters] = await Promise.all([DB.getBook(bookId), DB.bookChapters(bookId)]);
+    if (stale(token)) return;
+    const back = () => goBack(bookHash(bookId));
+    if (!book) { setBar({ title: 'Not found', back }); view.replaceChildren(h('div', { class: 'notice' }, 'This book no longer exists.')); return; }
+    const s = Fmt.settings(book);
+    const P = Fmt.PAGES[s.page] || Fmt.PAGES.letter, F = Fmt.FONTS[s.font] || Fmt.FONTS.times;
+    const DPI = 96, pageW = P.w * DPI, pageH = P.h * DPI, mar = s.margin * DPI;
+    const contentH = pageH - 2 * mar, fontPx = s.size * DPI / 72, lineH = fontPx * 1.15 * s.spacing;
+
+    const modeBtn = iconBtn(s.view === 'flip' ? 'scroll' : 'flip', s.view === 'flip' ? 'Scroll like a PDF' : 'Turn pages like a book', async () => {
+      await DB.updateBook(bookId, { format: { view: s.view === 'flip' ? 'scroll' : 'flip' }, quiet: true }); route();
+    });
+    const zoomBtn = s.view === 'flip' ? null : h('button', { class: 'text-btn zoom-btn', 'aria-label': 'Zoom', onclick: () => { pvZoom = pvZoom >= 2.2 ? 1 : pvZoom >= 1.6 ? 2.2 : 1.6; route(); } }, pvZoom === 1 ? 'Zoom' : pvZoom + '×');
+    setBar({ title: book.title, back, actions: [zoomBtn, modeBtn, iconBtn('goto', 'Go to page', goToPage), iconBtn('setup', 'Page setup', async () => { if (await pageSetup(bookId)) route(); })] });
+
+    const flip = s.view === 'flip';
+    const fit = Math.min(1, (Math.min(innerWidth, 720) - 24) / pageW, flip ? (innerHeight - 56 - 64) / pageH : 9);
+    const scale = flip ? fit : Math.min(1.5, fit * pvZoom);
+    const holder = h('div', { class: 'pv ' + (flip ? 'pv-flip' : 'pv-scroll') });
+    const counter = h('span', { class: 'pv-count' }, 'Laying out pages…');
+    const prevBtn = h('button', { class: 'icon-btn', 'aria-label': 'Previous page', html: ICON.left, onclick: () => showPage(current - 1) });
+    const nextBtn = h('button', { class: 'icon-btn', 'aria-label': 'Next page', html: ICON.right, onclick: () => showPage(current + 1) });
+    const footer = h('div', { class: 'pv-bar' }, flip ? prevBtn : null, counter, flip ? nextBtn : null);
+    view.className = 'pages-main';
+    view.replaceChildren(holder, footer);
+    view.style.setProperty('--pv-font', "'" + F.css + "', serif");
+
+    const pages = [];
+    let content = null;
+    function newPage(isTitle) {
+      const wrap = h('div', { class: 'pv-wrap', style: 'width:' + pageW * scale + 'px;height:' + pageH * scale + 'px' });
+      const page = h('div', { class: 'pv-page', style: 'width:' + pageW + 'px;height:' + pageH + 'px;padding:' + mar + 'px;transform:scale(' + scale + ');font-size:' + fontPx + 'px;line-height:' + lineH + 'px' });
+      content = h('div', { class: 'pv-content' + (s.indent ? ' indent' : ' blocks'), style: 'height:' + contentH + 'px' });
+      page.append(content);
+      if (s.border) page.append(h('div', { class: 'pv-border', style: 'inset:' + (mar - 24) + 'px' }));
+      if (s.pageNumbers && !isTitle) page.append(h('div', { class: 'pv-num', style: 'bottom:' + mar / 2 + 'px' }, String(pages.length + 1)));
+      wrap.append(page);
+      const item = flip ? h('div', { class: 'pv-slide' }, wrap) : wrap;
+      holder.append(item);
+      pages.push(item);
+      return content;
+    }
+    const fits = () => content.scrollHeight <= contentH + 1;
+
+    // Build a paragraph element from the plain characters [from, to) of its runs.
+    function el(b, from, to, cont, chId) {
+      const tag = b.kind === 'h1' ? 'h3' : b.kind === 'h2' ? 'h4' : b.kind === 'quote' ? 'blockquote' : 'p';
+      const n = h(tag, { class: 'pv-' + b.kind + (cont ? ' cont' : '') + (b.first ? ' first' : ''), 'data-ch': chId, 'data-at': b.at, 'data-len': b.text.length });
+      if (b.kind === 'item') { n.style.paddingLeft = (b.level + 1) * 0.375 + 'in'; if (!cont) n.append(h('span', { class: 'pv-mark' }, b.mark)); }
+      let p = 0;
+      for (const r of b.runs) {
+        const a = Math.max(from, p), z = Math.min(to, p + r.t.length);
+        if (z > a) {
+          let t = r.t.slice(a - p, z - p);
+          const ph = /\[DESCRIBE[^\]]*\]?/.test(t);
+          n.append(r.b || r.i || ph ? h(r.b ? 'b' : r.i ? 'i' : 'span', { class: ph ? 'pv-ph' : null }, t) : t);
+        }
+        p += r.t.length;
+      }
+      return n;
+    }
+    // Add a block, moving to a new page or splitting it between pages when it doesn't fit.
+    function add(b, chId) {
+      const len = b.runs.reduce((n, r) => n + r.t.length, 0);
+      let from = 0, cont = false;
+      while (true) {
+        const n = el(b, from, len, cont, chId);
+        content.append(n);
+        if (fits()) return;
+        n.remove();
+        const splittable = b.kind === 'p' || b.kind === 'item' || b.kind === 'quote';
+        if (!splittable) { if (content.childNodes.length) newPage(); content.append(el(b, from, len, cont, chId)); return; }
+        // Largest word boundary that still fits on this page.
+        const plain = b.runs.map((r) => r.t).join('');
+        const cuts = [];
+        for (let i = from + 1; i < len; i++) if (plain[i] === ' ') cuts.push(i);
+        let lo = 0, hi = cuts.length - 1, ok = -1;
+        while (lo <= hi) {
+          const mid = (lo + hi) >> 1;
+          const t = el(b, from, cuts[mid], cont, chId);
+          content.append(t);
+          const f = fits();
+          t.remove();
+          if (f) { ok = mid; lo = mid + 1; } else hi = mid - 1;
+        }
+        if (ok < 0) { // not even one line fits here
+          if (!content.childNodes.length) { content.append(el(b, from, len, cont, chId)); return; }
+          newPage(); continue;
+        }
+        content.append(el(b, from, cuts[ok], cont, chId));
+        from = cuts[ok] + 1; cont = true;
+        newPage();
+      }
+    }
+
+    // Lay out in small steps so the screen stays responsive on slow phones.
+    const queue = [];
+    queue.push(() => { newPage(true); content.append(h('div', { class: 'pv-title' }, book.title)); });
+    chapters.forEach((c, i) => {
+      queue.push(() => {
+        if (s.chapterNewPage || i === 0) newPage();
+        else if (content.childNodes.length) content.append(h('div', { class: 'pv-gap' }));
+        add({ kind: 'h1ch', text: '', at: 0, runs: [{ t: c.title || 'Chapter ' + (i + 1) }] }, c.id);
+        const last = content.lastChild; if (last) last.className = 'pv-chapter';
+      });
+      let first = true;
+      for (const b of Fmt.parse(c.body)) {
+        const blk = Object.assign({}, b, { runs: b.kind === 'break' ? [{ t: '*   *   *' }] : Fmt.runs(b.text), first: first && b.kind === 'p' });
+        first = b.kind !== 'p' && b.kind !== 'item' && b.kind !== 'quote';
+        queue.push(() => add(blk, c.id));
+      }
+    });
+
+    let current = 0;
+    const total = () => pages.length;
+    function setCount() { counter.textContent = 'Page ' + (current + 1) + ' of ' + total() + (queue.length ? '…' : ''); }
+    function showPage(i, smooth) {
+      if (!pages.length) return;
+      current = Math.max(0, Math.min(total() - 1, i));
+      if (flip) holder.scrollTo({ left: current * holder.clientWidth, behavior: smooth === false ? 'auto' : 'smooth' });
+      else window.scrollTo({ top: pages[current].getBoundingClientRect().top + window.scrollY - 70, behavior: smooth === false ? 'auto' : 'smooth' });
+      setCount();
+    }
+    async function goToPage() {
+      const v = await askText({ title: 'Go to page', placeholder: '1 – ' + total(), ok: 'Go' });
+      const n = parseInt(v, 10);
+      if (n) showPage(n - 1);
+    }
+    const onScroll = () => {
+      if (!pages.length) return;
+      const stride = flip ? holder.clientWidth : pages[0].offsetHeight + 16;
+      const pos = flip ? holder.scrollLeft : window.scrollY - (pages[0].getBoundingClientRect().top + window.scrollY) + innerHeight / 3;
+      current = Math.max(0, Math.min(total() - 1, Math.round(flip ? pos / stride : Math.floor(pos / stride))));
+      setCount();
+    };
+    (flip ? holder : window).addEventListener('scroll', onScroll, { passive: true });
+
+    // Tap a paragraph to edit it.
+    holder.addEventListener('click', (e) => {
+      const p = e.target.closest('[data-ch]');
+      if (!p) return;
+      const at = +p.dataset.at;
+      pendingFind = { s: at, e: at + (+p.dataset.len || 0) };
+      nav(writeHash(p.dataset.ch));
+    });
+
+    leave = () => { (flip ? holder : window).removeEventListener('scroll', onScroll); view.style.removeProperty('--pv-font'); };
+
+    if (document.fonts) { try { await document.fonts.load(fontPx + "px '" + F.css + "'"); await document.fonts.load('bold ' + fontPx + "px '" + F.css + "'"); } catch (e) { /* use fallback */ } }
+    const startCh = pagesFrom; pagesFrom = null;
+    let jumped = false;
+    while (queue.length) {
+      if (stale(token)) return;
+      const t0 = performance.now();
+      while (queue.length && performance.now() - t0 < 30) queue.shift()();
+      setCount();
+      if (startCh && !jumped) {
+        const target = holder.querySelector('.pv-chapter[data-ch="' + startCh + '"]');
+        if (target) { jumped = true; const i = pages.findIndex((w) => w.contains(target)); if (i >= 0) showPage(i, false); }
+      }
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    setCount();
   }
 
   // ---- Search (#/search) ----

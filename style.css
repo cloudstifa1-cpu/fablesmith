@@ -1,3 +1,19 @@
+@font-face { font-family: 'Tinos'; src: url('fonts/tinos-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: 'Tinos'; src: url('fonts/tinos-latin-400-italic.woff2') format('woff2'); font-weight: 400; font-style: italic; font-display: block; }
+@font-face { font-family: 'Tinos'; src: url('fonts/tinos-latin-700-normal.woff2') format('woff2'); font-weight: 700; font-style: normal; font-display: block; }
+@font-face { font-family: 'Tinos'; src: url('fonts/tinos-latin-700-italic.woff2') format('woff2'); font-weight: 700; font-style: italic; font-display: block; }
+@font-face { font-family: 'Arimo'; src: url('fonts/arimo-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: 'Arimo'; src: url('fonts/arimo-latin-400-italic.woff2') format('woff2'); font-weight: 400; font-style: italic; font-display: block; }
+@font-face { font-family: 'Arimo'; src: url('fonts/arimo-latin-700-normal.woff2') format('woff2'); font-weight: 700; font-style: normal; font-display: block; }
+@font-face { font-family: 'Arimo'; src: url('fonts/arimo-latin-700-italic.woff2') format('woff2'); font-weight: 700; font-style: italic; font-display: block; }
+@font-face { font-family: 'Courier Prime'; src: url('fonts/courier-prime-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: 'Courier Prime'; src: url('fonts/courier-prime-latin-400-italic.woff2') format('woff2'); font-weight: 400; font-style: italic; font-display: block; }
+@font-face { font-family: 'Courier Prime'; src: url('fonts/courier-prime-latin-700-normal.woff2') format('woff2'); font-weight: 700; font-style: normal; font-display: block; }
+@font-face { font-family: 'Courier Prime'; src: url('fonts/courier-prime-latin-700-italic.woff2') format('woff2'); font-weight: 700; font-style: italic; font-display: block; }
+@font-face { font-family: 'EB Garamond'; src: url('fonts/eb-garamond-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: 'EB Garamond'; src: url('fonts/eb-garamond-latin-400-italic.woff2') format('woff2'); font-weight: 400; font-style: italic; font-display: block; }
+@font-face { font-family: 'EB Garamond'; src: url('fonts/eb-garamond-latin-700-normal.woff2') format('woff2'); font-weight: 700; font-style: normal; font-display: block; }
+@font-face { font-family: 'EB Garamond'; src: url('fonts/eb-garamond-latin-700-italic.woff2') format('woff2'); font-weight: 700; font-style: italic; font-display: block; }
 :root {
   --accent: #8a6514;
   --accent-fg: #ffffff;
@@ -256,3 +272,74 @@ mark { background: rgba(227, 194, 122, .45); color: inherit; border-radius: 3px;
 .backdrop mark.hit { background: rgba(227, 194, 122, .55); color: inherit; }
 .empty.small { padding: 32px 24px; }
 .pad { padding: 8px 16px; }
+
+/* ---- Formatting marks in the editor (color only, so text keeps its width) ---- */
+.fm { color: var(--muted); }
+.fm.fl { color: var(--accent); }
+
+/* ---- Cursor pad ---- */
+.cursor-pad {
+  position: fixed; z-index: 6; right: 12px; bottom: max(12px, env(safe-area-inset-bottom));
+  display: grid; grid-template-columns: repeat(3, 46px); grid-template-rows: repeat(3, 46px);
+  grid-template-areas: ". up ." "left . right" ". down .";
+  opacity: .92; user-select: none; -webkit-user-select: none; touch-action: none;
+}
+.pad-btn {
+  display: flex; align-items: center; justify-content: center; border: 1px solid var(--line);
+  border-radius: 12px; background: var(--surface); color: var(--fg); padding: 0;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .25);
+}
+.pad-btn:active { background: var(--accent); color: var(--accent-fg); }
+.pad-up { grid-area: up; } .pad-down { grid-area: down; } .pad-left { grid-area: left; } .pad-right { grid-area: right; }
+
+/* ---- Page setup ---- */
+form.setup label { display: block; color: var(--muted); font-size: .85rem; font-weight: 600; margin: 10px 0 4px; }
+form.setup select.field { height: 44px; padding: 0 10px; }
+form.setup .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+form.setup label.check { display: flex; align-items: center; gap: 10px; color: var(--fg); font-weight: 400; font-size: .95rem; margin: 10px 0; }
+form.setup label.check input { width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
+form.setup .lines { margin: 8px 0 12px; color: var(--accent); font-weight: 600; }
+dialog form.setup { max-height: 80vh; overflow-y: auto; }
+
+/* ---- Page view ---- */
+main.pages-main { max-width: none; padding-bottom: 72px; }
+.pv-scroll { display: flex; flex-direction: column; align-items: safe center; gap: 16px; padding: 12px 12px 24px; overflow-x: auto; }
+.pv-flip {
+  display: flex; overflow-x: auto; scroll-snap-type: x mandatory; height: calc(100vh - 56px - 60px);
+  scrollbar-width: none; overscroll-behavior-x: contain;
+}
+.pv-flip::-webkit-scrollbar { display: none; }
+.pv-slide { flex: 0 0 100%; display: flex; align-items: center; justify-content: center; scroll-snap-align: center; scroll-snap-stop: always; }
+.pv-wrap { position: relative; flex: none; box-shadow: 0 2px 14px rgba(0, 0, 0, .45); background: #fff; }
+.pv-page {
+  position: absolute; left: 0; top: 0; transform-origin: 0 0; box-sizing: border-box;
+  background: #fff; color: #111; font-family: var(--pv-font, serif); overflow: hidden;
+}
+.pv-content { overflow: hidden; }
+.pv-content p, .pv-content h3, .pv-content h4, .pv-content blockquote { margin: 0; font-weight: 400; font-size: 1em; }
+.pv-content.indent .pv-p { text-indent: .5in; }
+.pv-content.indent .pv-p.first, .pv-content .pv-p.cont { text-indent: 0; }
+.pv-content.blocks .pv-p { margin-bottom: .5em; }
+.pv-chapter { text-align: center; font-weight: 700 !important; font-size: 1.3em !important; padding-top: 1.5in; padding-bottom: 1em; }
+.pv-h1 { font-weight: 700 !important; font-size: 1.15em !important; }
+.pv-h2 { font-weight: 700 !important; font-style: italic; }
+.pv-quote { margin: 0 .5in !important; font-style: italic; }
+.pv-break { text-align: center; }
+.pv-item { position: relative; }
+.pv-mark { position: absolute; margin-left: -.3in; }
+.pv-ph { color: #8a6514; background: #f6ecd2; }
+.pv-title { text-align: center; font-size: 1.75em; padding-top: 35%; }
+.pv-gap { height: 2em; }
+.pv-num { position: absolute; left: 0; right: 0; text-align: center; font-size: .9em; }
+.pv-border { position: absolute; border: 1.5px solid #222; pointer-events: none; }
+.pv-bar {
+  position: fixed; z-index: 6; left: 0; right: 0; bottom: 0; height: 56px;
+  display: flex; align-items: center; justify-content: center; gap: 12px;
+  padding-bottom: env(safe-area-inset-bottom);
+  background: var(--bg); border-top: 1px solid var(--line);
+}
+.pv-count { min-width: 140px; text-align: center; font-weight: 600; font-variant-numeric: tabular-nums; }
+.zoom-btn { font-variant-numeric: tabular-nums; }
+.toolbar.compact { flex-wrap: nowrap; gap: 4px; padding: 6px 6px; }
+.toolbar.compact .tool { flex: 1 1 0; min-width: 0; flex-direction: column; gap: 2px; min-height: 52px; padding: 4px 2px; font-size: .72rem; border-radius: 10px; }
+.toolbar.compact .tool span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }

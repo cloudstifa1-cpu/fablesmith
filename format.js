@@ -1,0 +1,94 @@
+// Text formatting and page setup, shared by the page view and the Word export.
+//
+// Writing stays plain text. Formatting is marked at the start of a line:
+//   # Heading            ## Subheading         > Block quote
+//   • item  ◦ item  ▪ item  – item  ➤ item  ✓ item  ☐ item  ☑ item  (also "- item" / "* item")
+//   1. item   2) item   a. item   b) item     ***  or  ---   (scene break)
+// Two leading spaces per level indent a list item. Inside a line:
+//   **bold**   _italic_
+// Exposes a global `Fmt`.
+(function () {
+  'use strict';
+
+  const BULLETS = '•◦▪–➤✓☐☑';
+  const BULLET_RE = new RegExp('^( *)([' + BULLETS + ']|[-*])\\s+(.*)$');
+  const NUM_RE = /^( *)(\d{1,3}|[a-zA-Z])([.)])\s+(.*)$/;
+  const HEAD_RE = /^(#{1,2})\s+(.*)$/;
+  const QUOTE_RE = /^>\s?(.*)$/;
+  const BREAK_RE = /^\s*(\*\s*\*\s*\*|-{3,}|#)\s*$/;
+
+  // Split a chapter into blocks. Each block keeps where its text starts in
+  // the chapter (`at`), so the page view can open the editor at that spot.
+  function parse(body) {
+    const out = [];
+    let pos = 0;
+    for (const line of String(body || '').split('\n')) {
+      const at = pos;
+      pos += line.length + 1;
+      if (!line.trim()) continue;
+      let m;
+      if (BREAK_RE.test(line)) { out.push({ kind: 'break', text: '', at }); continue; }
+      if ((m = HEAD_RE.exec(line))) { out.push({ kind: m[1].length === 1 ? 'h1' : 'h2', text: m[2].trim(), at: at + m[1].length + 1 }); continue; }
+      if ((m = QUOTE_RE.exec(line))) { out.push({ kind: 'quote', text: m[1].trim(), at: at + line.indexOf(m[1]) }); continue; }
+      if ((m = BULLET_RE.exec(line))) {
+        const mark = m[2] === '-' || m[2] === '*' ? '•' : m[2];
+        out.push({ kind: 'item', mark, level: Math.min(4, Math.floor(m[1].length / 2)), text: m[3], at: at + line.length - m[3].length });
+        continue;
+      }
+      if ((m = NUM_RE.exec(line))) {
+        out.push({ kind: 'item', mark: m[2] + m[3], level: Math.min(4, Math.floor(m[1].length / 2)), text: m[4], at: at + line.length - m[4].length });
+        continue;
+      }
+      out.push({ kind: 'p', text: line.trim(), at: at + (line.length - line.trimStart().length) });
+    }
+    return out;
+  }
+
+  // Inline runs: [{ t, b, i }] from **bold** and _italic_.
+  function runs(text) {
+    const out = [];
+    const re = /\*\*(.+?)\*\*|(^|[^\w])_(.+?)_(?=[^\w]|$)/g;
+    let last = 0, m;
+    while ((m = re.exec(text))) {
+      if (m[1] != null) {
+        if (m.index > last) out.push({ t: text.slice(last, m.index) });
+        out.push({ t: m[1], b: true });
+      } else {
+        const s = m.index + m[2].length;
+        if (s > last) out.push({ t: text.slice(last, s) });
+        out.push({ t: m[3], i: true });
+      }
+      last = re.lastIndex;
+    }
+    if (last < text.length) out.push({ t: text.slice(last) });
+    return out;
+  }
+
+  // ---- Page setup ----
+  const PAGES = {
+    letter: { label: 'Letter (8.5 × 11 in)', w: 8.5, h: 11 },
+    a4: { label: 'A4 (8.27 × 11.69 in)', w: 8.27, h: 11.69 },
+    trade: { label: 'Book 6 × 9 in', w: 6, h: 9 },
+    pocket: { label: 'Book 5 × 8 in', w: 5, h: 8 },
+  };
+  // css: font used on screen (bundled, works offline); word: font name in the Word file.
+  const FONTS = {
+    times: { label: 'Times New Roman style', css: 'Tinos', word: 'Times New Roman' },
+    garamond: { label: 'Garamond', css: 'EB Garamond', word: 'Garamond' },
+    courier: { label: 'Courier (typewriter)', css: 'Courier Prime', word: 'Courier New' },
+    arial: { label: 'Arial style', css: 'Arimo', word: 'Arial' },
+  };
+  const SPACING = { 1: 'Single', 1.5: '1.5 lines', 2: 'Double' };
+  const DEFAULTS = { page: 'letter', font: 'times', size: 12, spacing: 2, margin: 1, indent: true, border: false, pageNumbers: true, chapterNewPage: true, view: 'flip' };
+
+  function settings(book) { return Object.assign({}, DEFAULTS, (book && book.format) || {}); }
+
+  // Approximate lines per page: content height / line height (Word's single line ≈ 1.15 × font size).
+  function linesPerPage(s) {
+    const p = PAGES[s.page] || PAGES.letter;
+    const contentPt = (p.h - 2 * s.margin) * 72;
+    return Math.max(1, Math.floor(contentPt / (s.size * 1.15 * s.spacing)));
+  }
+
+  self.Fmt = { BULLETS, parse, runs, PAGES, FONTS, SPACING, DEFAULTS, settings, linesPerPage };
+})();
