@@ -14,40 +14,17 @@ ROOT="$(cd "$HERE/.." && pwd)"
 SDK="${ANDROID_HOME:-/home/claude/sdk}"
 BT="$SDK/build-tools/35.0.0"
 JAR="$SDK/platforms/android-34/android.jar"
-JSTOOLS="${JSTOOLS:-/tmp/claude-0/jsbuild}"
+JSTOOLS="${JSTOOLS:-$ROOT/.jstools}"
 OUT="${1:-$HERE/build/Writer.apk}"
 B="$HERE/build"
 KS="$HERE/writer-release.keystore"
 KS_PASS="${WRITER_KS_PASS:-ravenswriter}"
 export JAVA_TOOL_OPTIONS=
 
-rm -rf "$B" && mkdir -p "$B/assets/www/icons" "$B/classes" "$B/res"
+rm -rf "$B" && mkdir -p "$B/assets" "$B/classes" "$B/res"
 
-# 1. Web files: one scrambled script, minified styles, no service worker.
-cat "$ROOT/db.js" "$ROOT/links.js" "$ROOT/format.js" "$ROOT/docx.js" "$ROOT/app.js" > "$B/bundle.js"
-"$JSTOOLS/node_modules/.bin/terser" "$B/bundle.js" --compress --mangle --toplevel --mangle-props "regex=/^(findLinks|selectedWord|countMentions|PH_RE|PH|MIN_LEN|lookup|types|listNoteMeta|eachNote|eachChapter|bookChapters)$/" -o "$B/bundle.min.js"
-"$JSTOOLS/node_modules/.bin/javascript-obfuscator" "$B/bundle.min.js" --output "$B/assets/www/app.js" \
-  --compact true --string-array true --string-array-encoding base64 \
-  --string-array-rotate true --string-array-shuffle true --identifier-names-generator hexadecimal \
-  --rename-globals false --self-defending false --control-flow-flattening false --dead-code-injection false \
-  --split-strings false --unicode-escape-sequence false --string-array-threshold 1 --seed 7 >/dev/null
-python3 - "$ROOT/style.css" "$B/assets/www/style.css" <<'PY'
-import re, sys
-c = open(sys.argv[1]).read()
-c = re.sub(r'/\*.*?\*/', '', c, flags=re.S)
-c = re.sub(r'\s+', ' ', c)
-c = re.sub(r'\s*([{};,>])\s*', r'\1', c)
-open(sys.argv[2], 'w').write(c.strip())
-PY
-python3 - "$ROOT/index.html" "$B/assets/www/index.html" <<'PY'
-import re, sys
-h = open(sys.argv[1]).read()
-h = re.sub(r'\s*<link rel="manifest"[^>]*>', '', h)
-h = re.sub(r'(\s*<script src="(db|links|format|docx)\.js"></script>)', '', h)
-open(sys.argv[2], 'w').write(h)
-PY
-cp "$ROOT/icons/icon-192.png" "$B/assets/www/icons/"
-mkdir -p "$B/assets/www/fonts" && cp "$ROOT"/fonts/*.woff2 "$B/assets/www/fonts/"
+# 1. Web files: combined, minified and scrambled (shared with the desktop app).
+JSTOOLS="$JSTOOLS" bash "$ROOT/tools/build-web.sh" "$B/assets/www"
 
 # 2. Java -> dex
 javac -source 8 -target 8 -bootclasspath "$JAR" -classpath "$JAR" -nowarn -Xlint:-options \

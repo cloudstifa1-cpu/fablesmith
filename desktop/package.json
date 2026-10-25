@@ -1,0 +1,56 @@
+{
+  "name": "writer",
+  "productName": "Writer",
+  "version": "1.0.0",
+  "description": "Offline writing app with an auto-linking vault",
+  "author": "Raven's Immortal Art Studios",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "web": "bash ../tools/build-web.sh app",
+    "start": "electron .",
+    "dist:win": "electron-builder --win nsis --x64 --publish never",
+    "dist:mac": "electron-builder --mac dmg --x64 --arm64 --publish never",
+    "dist:linux": "electron-builder --linux AppImage --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "33.2.1",
+    "electron-builder": "25.1.8"
+  },
+  "build": {
+    "appId": "com.ravensimmortalart.writer",
+    "productName": "Writer",
+    "copyright": "Raven's Immortal Art Studios",
+    "asar": true,
+    "files": [
+      "main.js",
+      "app/**/*"
+    ],
+    "directories": {
+      "output": "dist",
+      "buildResources": "buildres"
+    },
+    "win": {
+      "icon": "buildres/icon.png",
+      "artifactName": "Writer-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "Writer"
+    },
+    "mac": {
+      "icon": "buildres/icon.png",
+      "category": "public.app-category.productivity",
+      "identity": null,
+      "artifactName": "Writer-${version}-${arch}.${ext}"
+    },
+    "linux": {
+      "icon": "buildres/icon.png",
+      "category": "Office",
+      "artifactName": "Writer-${version}.${ext}"
+    },
+    "afterPack": "./adhoc-sign.js"
+  }
+}

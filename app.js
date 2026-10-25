@@ -1,6 +1,11 @@
 (function () {
   'use strict';
 
+  // Skip empty (null/false) items when filling an element, so optional parts can be written inline.
+  for (const fn of ['replaceChildren', 'append']) {
+    const orig = Element.prototype[fn];
+    Element.prototype[fn] = function (...kids) { return orig.apply(this, kids.filter((k) => k != null && k !== false)); };
+  }
   const $ = (id) => document.getElementById(id);
   const view = $('view');
   const bar = document.querySelector('.bar');
@@ -236,7 +241,7 @@
     backBtn.hidden = !back;
     bar.classList.toggle('has-back', !!back);
     backBtn.onclick = back || null;
-    actionsEl.replaceChildren(...actions);
+    actionsEl.replaceChildren(...actions.filter(Boolean));
   }
   async function route() {
     if (leave) { const fn = leave; leave = null; await fn(); }
@@ -258,6 +263,8 @@
     }
   }
   const stale = (token) => token !== routeToken;
+  // Desktop layout (three panels) on wide screens; phone layout otherwise.
+  const isWide = () => innerWidth >= 1000;
   const writeHash = (id) => '#/write/' + encodeURIComponent(id);
   const bookHash = (id) => '#/book/' + encodeURIComponent(id);
 
@@ -277,7 +284,7 @@
     const searchBox = h('button', { class: 'search search-btn', onclick: () => nav('#/search') },
       icon('search'), h('span', null, 'Search all your writing'));
     const sortBtn = h('button', { class: 'text-btn', onclick: chooseSort }, icon('sort'), SORTS[librarySort]);
-    const listEl = h('div');
+    const listEl = h('div', { class: 'book-grid' });
 
     view.replaceChildren(
       h('div', { class: 'tools' }, searchBox),
@@ -360,15 +367,13 @@
   }
 
   async function libraryMenu() {
-    const pad = await padOn();
     const v = await actionSheet(APP, [
-      { label: 'Cursor pad: ' + (pad ? 'On' : 'Off'), sub: 'Arrows at the bottom right for moving the cursor', icon: 'pad', value: 'pad' },
+      { label: 'Options', sub: 'Light or dark, page markers, cursor pad', icon: 'setup', value: 'options' },
       { label: 'Back up everything', sub: 'One file with every book, chapter and vault entry', icon: 'download', value: 'backup' },
       { label: 'Restore a backup', sub: 'Replaces everything here', icon: 'upload', value: 'restore' },
     ]);
-    if (v === 'pad') {
-      await DB.setSetting('cursorPad', !pad);
-      toast('Cursor pad turned ' + (pad ? 'off.' : 'on.'));
+    if (v === 'options') {
+      optionsMenu(null);
     } else if (v === 'backup') {
       const d = await DB.exportAll();
       download('writer-backup-' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify(d), 'application/json');
@@ -446,8 +451,9 @@
     if (!ch) { setBar({ title: 'Not found', back: () => goBack('#/') }); view.replaceChildren(h('div', { class: 'notice' }, 'This chapter no longer exists.')); return; }
     const [book, chapters, metas] = await Promise.all([DB.getBook(ch.book_id), DB.listChapters(ch.book_id), DB.listNoteMeta()]);
     if (stale(token)) return;
-    const matcher = Links.build(metas);
+    let matcher = Links.build(metas);
     const idx = chapters.findIndex((c) => c.id === id);
+    const wide = isWide();
     DB.updateBook(book.id, { lastChapter: id, quiet: true });
     DB.setSetting('lastChapter', id);
 
@@ -456,7 +462,8 @@
       title: book.title, back: () => goBack(bookHash(book.id)),
       actions: [stateEl,
         iconBtn('pages', 'Page view', () => { pagesFrom = id; nav('#/pages/' + encodeURIComponent(book.id)); }),
-        iconBtn('search', 'Search', () => { searchState.scope = book.id; nav('#/search'); })],
+        iconBtn('search', 'Search', () => { searchState.scope = book.id; nav('#/search'); }),
+        iconBtn('more', 'Options', () => optionsMenu(book.id))],
     });
 
     const keepSel = (e) => e.preventDefault(); // toolbar taps keep the text selection
@@ -466,27 +473,90 @@
     const ta = h('textarea', { class: 'page-text', placeholder: 'Start writing…', spellcheck: 'true', 'aria-label': 'Chapter text' });
     ta.value = ch.body;
     const wordsEl = h('span');
+    const pagesEl = h('span', { class: 'pages-label' });
+    const markLayer = h('div', { class: 'page-marks', 'aria-hidden': 'true' });
     const phLabel = h('span', null, '[ ] 0');
     const prevC = chapters[idx - 1], nextC = chapters[idx + 1];
 
-    view.className = 'write-main';
-    view.replaceChildren(
-      h('div', { class: 'toolbar compact' },
+    const toolbar = wide
+      ? h('div', { class: 'toolbar desk-tools' },
+        tool('link', 'Create link', createLink),
+        tool('format', 'Format', formatMenu),
+        tool('pencil', 'Describe later', describeMenu),
+        h('button', { class: 'tool', onmousedown: keepSel, onpointerdown: keepSel, onclick: nextPlaceholder, title: 'Jump to the next Describe later reminder' }, icon('jump'), phLabel),
+        h('span', { class: 'kbd-hint' }, 'Ctrl+L link · Ctrl+B bold · Ctrl+I italic · Ctrl+F search'))
+      : h('div', { class: 'toolbar compact' },
         tool('link', 'Link', createLink),
         tool('format', 'Format', formatMenu),
         tool('pencil', 'Describe', describeMenu),
         h('button', { class: 'tool', onmousedown: keepSel, onpointerdown: keepSel, onclick: nextPlaceholder }, icon('jump'), phLabel),
         tool('list', 'Chapters', jumpMenu),
-        tool('vault', 'Vault', () => nav('#/vault'))),
+        tool('vault', 'Vault', () => nav('#/vault')));
+    const center = [
+      toolbar,
       h('div', { class: 'paper' },
         h('div', { class: 'chap-num' }, 'Chapter ' + (idx + 1) + ' of ' + chapters.length),
         fTitle,
-        h('div', { class: 'editor' }, backdrop, ta),
-        h('div', { class: 'page-foot' }, wordsEl)),
+        h('div', { class: 'editor' }, backdrop, markLayer, ta),
+        h('div', { class: 'page-foot' }, pagesEl, wordsEl)),
       h('div', { class: 'chap-nav' },
         h('button', { class: 'btn secondary', disabled: !prevC, onclick: () => prevC && replace(writeHash(prevC.id)) }, icon('prev'), 'Previous'),
         nextC ? h('button', { class: 'btn secondary', onclick: () => replace(writeHash(nextC.id)) }, 'Next chapter', icon('next'))
-          : h('button', { class: 'btn secondary', onclick: addChapter }, icon('plus'), 'New chapter')));
+          : h('button', { class: 'btn secondary', onclick: addChapter }, icon('plus'), 'New chapter'))];
+
+    // On a computer: chapters on the left, the page in the middle, the vault on the right.
+    const panel = h('div', { class: 'panel-body' });
+    const inChapter = h('div', { class: 'in-chapter' });
+    let panelEditor = null, bookTotal = null;
+    if (wide) {
+      const total = chapters.reduce((n, c) => n + (c.id === id ? 0 : c.words), 0);
+      const totalEl = h('span');
+      const side = h('aside', { class: 'side side-left' },
+        h('div', { class: 'side-head' }, h('a', { class: 'side-book', href: bookHash(book.id), onclick: (e) => { e.preventDefault(); nav(bookHash(book.id)); } }, book.title)),
+        h('div', { class: 'side-label' }, 'Chapters'),
+        h('div', { class: 'chap-list' }, ...chapters.map((c, i) => h('button', {
+          class: 'chap-item' + (c.id === id ? ' on' : ''), onclick: () => { if (c.id !== id) replace(writeHash(c.id)); },
+        }, h('span', { class: 'num' }, (i + 1) + '.'), h('span', { class: 'ct' }, chapterName(c, i)), h('span', { class: 'cw' }, fmt(c.words))))),
+        h('button', { class: 'btn secondary side-btn', onclick: addChapter }, icon('plus'), 'New chapter'),
+        h('div', { class: 'side-foot' }, totalEl,
+          h('button', { class: 'text-btn', onclick: () => { pagesFrom = id; nav('#/pages/' + encodeURIComponent(book.id)); } }, icon('pages'), 'Page view'),
+          h('button', { class: 'text-btn', onclick: () => exportBook(book.id, 'docx') }, icon('word'), 'Export to Word')));
+      bookTotal = () => { totalEl.textContent = plural(total + DB.words(ta.value), 'word') + ' in this book'; };
+      view.className = 'write-main desk';
+      view.replaceChildren(h('div', { class: 'desk-grid' },
+        side,
+        h('section', { class: 'desk-center' }, ...center),
+        h('aside', { class: 'side side-right' }, h('div', { class: 'side-label' }, 'Vault'), panel, inChapter)));
+      showPanelList();
+    } else {
+      view.className = 'write-main';
+      view.replaceChildren(...center);
+    }
+
+    async function showPanelList() {
+      if (panelEditor) { await panelEditor.stop(); panelEditor = null; }
+      await vaultList(panel, { panel: true, open: openInPanel });
+    }
+    async function openInPanel(eid) {
+      if (panelEditor) { await panelEditor.stop(); panelEditor = null; }
+      panelEditor = await entryEditor(panel, eid, { panel: true, onBack: showPanelList, onChange: reloadLinks, isStale: () => stale(token) });
+    }
+    async function reloadLinks() {
+      matcher = Links.build(await DB.listNoteMeta());
+      if (!stale(token)) paint();
+    }
+    // Entries mentioned in this chapter (computer layout).
+    const showInChapter = debounce(async () => {
+      if (!wide) return;
+      const counts = Links.countMentions(matcher, ta.value);
+      const metasNow = await DB.listNoteMeta();
+      const byId = new Map(metasNow.map((m) => [m.id, m]));
+      const items = [...counts].filter(([eid]) => byId.has(eid));
+      inChapter.replaceChildren(h('div', { class: 'side-label' }, 'In this chapter'),
+        items.length ? h('div', { class: 'appears' }, ...items.map(([eid, n]) => h('button', { class: 'chip', onclick: () => openInPanel(eid) }, byId.get(eid).title + ' · ' + n)))
+          : h('p', { class: 'sub' }, 'Names you link will be listed here.'));
+      if (bookTotal) bookTotal();
+    }, 500);
 
     let ranges = [], hit = null; // hit = { s, e } search match to highlight
 
@@ -522,7 +592,7 @@
       wordsEl.textContent = plural(n, 'word');
       phLabel.textContent = '[ ] ' + (ta.value.match(Links.PH_RE) || []).length;
     }
-    function refresh() { paint(); grow(ta); counts(); }
+    function refresh() { paint(); grow(ta); counts(); showInChapter(); }
 
     const saver = autosave(() => DB.updateChapter(id, { title: fTitle.value, body: ta.value }), stateEl);
     fTitle.addEventListener('input', saver.changed);
@@ -530,6 +600,7 @@
       hit = null;
       if (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph' || (e.inputType === 'insertText' && e.data == null)) continueList();
       refresh(); saver.changed();
+      if (markers) markers.later();
     });
 
     // Pressing Enter on a list line starts the next item; Enter on an empty item ends the list.
@@ -620,7 +691,7 @@
       ta.value = v.slice(0, ls) + text + v.slice(le);
       done(ls + text.length);
     }
-    function done(caret) { refresh(); saver.changed(); ta.focus(); ta.setSelectionRange(caret, caret); }
+    function done(caret) { refresh(); saver.changed(); if (markers) markers.later(); ta.focus(); ta.setSelectionRange(caret, caret); }
     const onResize = () => grow(ta);
     window.addEventListener('resize', onResize);
 
@@ -631,6 +702,7 @@
       const r = ranges.find((x) => p > x.s && p < x.e);
       if (!r) return;
       ta.setSelectionRange(r.e, r.e);
+      if (wide) { openInPanel(r.id); return; }
       ta.blur();
       nav('#/entry/' + encodeURIComponent(r.id));
     });
@@ -640,14 +712,16 @@
       if (!w.text) { toast('Tap a word or select a few words, then tap Create link.'); return; }
       if (w.text.length < Links.MIN_LEN) { toast('Links need at least ' + Links.MIN_LEN + ' letters.'); return; }
       ta.setSelectionRange(w.end, w.end);
-      ta.blur();
+      if (!wide) ta.blur();
       let eid = Links.resolve(matcher, w.text);
       if (!eid) {
         const type = await pickType(w.text);
         if (!type) return;
         eid = (await DB.createNote({ title: w.text, type, body: TYPES[type].template })).id;
         focusEntry = eid;
+        if (wide) await reloadLinks();
       }
+      if (wide) { openInPanel(eid); return; }
       nav('#/entry/' + encodeURIComponent(eid));
     }
 
@@ -719,10 +793,33 @@
     }
     writeReturn = null;
     if (await padOn()) view.append(cursorPad(ta));
+    let markers = null;
+    const fullChapters = (await DB.getSetting('pageMarkers')) === false ? null : await DB.bookChapters(book.id);
+    if (fullChapters && !stale(token)) {
+      markers = pageMarkers(book, fullChapters, id, ta, markLayer, pagesEl);
+      markers.update();
+    }
+    const onResizeMarks = debounce(() => { if (markers) markers.update(); }, 400);
+    window.addEventListener('resize', onResizeMarks);
+
+    // Keyboard shortcuts (computers).
+    const onKey = (e) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (k === 'l') { e.preventDefault(); createLink(); }
+      else if ((k === 'b' || k === 'i') && document.activeElement === ta) { e.preventDefault(); applyFormat(k === 'b' ? 'bold' : 'italic', ta.selectionStart, ta.selectionEnd); }
+      else if (k === 'f') { e.preventDefault(); searchState.scope = book.id; nav('#/search'); }
+      else if (k === 's') { e.preventDefault(); saver.flush().then(() => toast('Saved.')); }
+    };
+    document.addEventListener('keydown', onKey);
 
     leave = async () => {
       writeReturn = { chapterId: id, caret: ta.selectionEnd, scroll: window.scrollY };
       window.removeEventListener('resize', onResize);
+      window.removeEventListener('resize', onResizeMarks);
+      document.removeEventListener('keydown', onKey);
+      if (markers) markers.stop();
+      if (panelEditor) await panelEditor.stop();
       await saver.stop();
     };
   }
@@ -774,28 +871,30 @@
     return v == null ? matchMedia('(pointer: coarse)').matches : !!v;
   }
 
+  // Screen position of character i in the editor, measured on the colored copy behind the text box.
+  function caretRect(ta, i) {
+    const backdrop = ta.parentNode.querySelector('.backdrop');
+    const v = ta.value, w = document.createTreeWalker(backdrop, NodeFilter.SHOW_TEXT);
+    const r = document.createRange();
+    let n, acc = 0;
+    const place = (k, len) => {
+      w.currentNode = backdrop; acc = 0;
+      while ((n = w.nextNode())) {
+        if (acc + n.length > k || (len === 0 && acc + n.length >= k)) { r.setStart(n, k - acc); r.setEnd(n, Math.min(n.length, k - acc + len)); return true; }
+        acc += n.length;
+      }
+      return false;
+    };
+    if (i < v.length && v[i] !== '\n' && place(i, 1)) { const b = r.getClientRects()[0]; if (b) return { x: b.left, y: b.top, h: b.height }; }
+    if (i > 0 && v[i - 1] !== '\n' && place(i - 1, 1)) { const b = r.getClientRects()[0]; if (b) return { x: b.right, y: b.top, h: b.height }; }
+    if (place(i, 0)) { const b = r.getBoundingClientRect(); return { x: b.left, y: b.top, h: b.height }; }
+    return null;
+  }
+
   function cursorPad(ta) {
-    const backdrop = ta.previousSibling;
     let goalX = null, timer = null, delay = null;
 
-    // Screen position of the caret at character i, measured on the colored copy.
-    function rectAt(i) {
-      const v = ta.value, w = document.createTreeWalker(backdrop, NodeFilter.SHOW_TEXT);
-      const r = document.createRange();
-      let n, acc = 0;
-      const place = (k, len) => {
-        w.currentNode = backdrop; acc = 0;
-        while ((n = w.nextNode())) {
-          if (acc + n.length > k || (len === 0 && acc + n.length >= k)) { r.setStart(n, k - acc); r.setEnd(n, Math.min(n.length, k - acc + len)); return true; }
-          acc += n.length;
-        }
-        return false;
-      };
-      if (i < v.length && v[i] !== '\n' && place(i, 1)) { const b = r.getClientRects()[0]; if (b) return { x: b.left, y: b.top, h: b.height }; }
-      if (i > 0 && v[i - 1] !== '\n' && place(i - 1, 1)) { const b = r.getClientRects()[0]; if (b) return { x: b.right, y: b.top, h: b.height }; }
-      if (place(i, 0)) { const b = r.getBoundingClientRect(); return { x: b.left, y: b.top, h: b.height }; }
-      return null;
-    }
+    const rectAt = (i) => caretRect(ta, i);
 
     function move(dir) {
       if (document.activeElement !== ta) ta.focus({ preventScroll: true });
@@ -846,6 +945,43 @@
       btn('up', 'upc', 'Cursor up'), btn('left', 'left', 'Cursor left'), btn('right', 'right', 'Cursor right'), btn('down', 'downc', 'Cursor down'));
   }
 
+  // ---- Options (tucked away in the ⋯ menus) ----
+  const THEMES = { system: 'Match my phone or computer', light: 'Light', dark: 'Dark' };
+  function applyTheme(t) {
+    if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+    else delete document.documentElement.dataset.theme;
+    try { localStorage.setItem('writer-theme', t || 'system'); } catch (e) { /* not saved */ }
+  }
+
+  async function optionsMenu(bookId) {
+    const [theme, pad, marks, book] = await Promise.all([DB.getSetting('theme'), padOn(), DB.getSetting('pageMarkers'), bookId ? DB.getBook(bookId) : null]);
+    const s = book ? Fmt.settings(book) : null;
+    const items = [{ label: 'Appearance', sub: THEMES[theme || 'system'], icon: 'setup', value: 'theme' }];
+    if (s) {
+      items.push({ label: 'Page view: ' + (s.view === 'flip' ? 'Turn pages side to side' : 'Scroll up and down'),
+        sub: 'Switch to ' + (s.view === 'flip' ? 'scrolling up and down like a PDF' : 'turning pages side to side like a book'), icon: s.view === 'flip' ? 'scroll' : 'flip', value: 'view' });
+      items.push({ label: 'Page setup', sub: 'Page size, font, spacing, margins', icon: 'setup', value: 'setup' });
+    }
+    items.push({ label: 'Page markers while writing: ' + (marks === false ? 'Off' : 'On'), sub: 'A line where each page ends', icon: 'pages', value: 'marks' });
+    items.push({ label: 'Cursor pad: ' + (pad ? 'On' : 'Off'), sub: 'Arrows at the bottom right for moving the cursor', icon: 'pad', value: 'pad' });
+    const v = await actionSheet('Options', items);
+    if (v === 'theme') {
+      const t = await actionSheet('Appearance', Object.keys(THEMES).map((k) => ({ label: THEMES[k], icon: k === (theme || 'system') ? 'check' : 'setup', value: k })));
+      if (!t) return;
+      await DB.setSetting('theme', t); applyTheme(t);
+    } else if (v === 'view') {
+      await DB.updateBook(bookId, { format: { view: s.view === 'flip' ? 'scroll' : 'flip' }, quiet: true });
+      if (parse().name === 'pages') route();
+      else toast('Page view will ' + (s.view === 'flip' ? 'scroll up and down.' : 'turn pages side to side.'));
+    } else if (v === 'setup') {
+      if (await pageSetup(bookId)) route();
+    } else if (v === 'marks') {
+      await DB.setSetting('pageMarkers', marks === false); route();
+    } else if (v === 'pad') {
+      await DB.setSetting('cursorPad', !pad); route();
+    }
+  }
+
   // ---- Page setup ----
   async function pageSetup(bookId) {
     const book = await DB.getBook(bookId);
@@ -892,38 +1028,20 @@
     return true;
   }
 
-  // ---- Page view (#/pages/:bookId): the book as finished pages ----
-  let pvZoom = 1; // scroll mode: 1 = fit the screen width
-  async function showPages(bookId, token) {
-    const [book, chapters] = await Promise.all([DB.getBook(bookId), DB.bookChapters(bookId)]);
-    if (stale(token)) return;
-    const back = () => goBack(bookHash(bookId));
-    if (!book) { setBar({ title: 'Not found', back }); view.replaceChildren(h('div', { class: 'notice' }, 'This book no longer exists.')); return; }
+  // ---- Page layout engine ----
+  // Lays a book out on real pages (used by page view, and invisibly by the
+  // editor to draw page markers). Every page remembers which chapter and
+  // which character its text starts at.
+  function paginator(book, holder, opts) {
+    opts = opts || {};
     const s = Fmt.settings(book);
-    const P = Fmt.PAGES[s.page] || Fmt.PAGES.letter, F = Fmt.FONTS[s.font] || Fmt.FONTS.times;
+    const P = Fmt.PAGES[s.page] || Fmt.PAGES.letter;
     const DPI = 96, pageW = P.w * DPI, pageH = P.h * DPI, mar = s.margin * DPI;
     const contentH = pageH - 2 * mar, fontPx = s.size * DPI / 72, lineH = fontPx * 1.15 * s.spacing;
-
-    const modeBtn = iconBtn(s.view === 'flip' ? 'scroll' : 'flip', s.view === 'flip' ? 'Scroll like a PDF' : 'Turn pages like a book', async () => {
-      await DB.updateBook(bookId, { format: { view: s.view === 'flip' ? 'scroll' : 'flip' }, quiet: true }); route();
-    });
-    const zoomBtn = s.view === 'flip' ? null : h('button', { class: 'text-btn zoom-btn', 'aria-label': 'Zoom', onclick: () => { pvZoom = pvZoom >= 2.2 ? 1 : pvZoom >= 1.6 ? 2.2 : 1.6; route(); } }, pvZoom === 1 ? 'Zoom' : pvZoom + '×');
-    setBar({ title: book.title, back, actions: [zoomBtn, modeBtn, iconBtn('goto', 'Go to page', goToPage), iconBtn('setup', 'Page setup', async () => { if (await pageSetup(bookId)) route(); })] });
-
-    const flip = s.view === 'flip';
-    const fit = Math.min(1, (Math.min(innerWidth, 720) - 24) / pageW, flip ? (innerHeight - 56 - 64) / pageH : 9);
-    const scale = flip ? fit : Math.min(1.5, fit * pvZoom);
-    const holder = h('div', { class: 'pv ' + (flip ? 'pv-flip' : 'pv-scroll') });
-    const counter = h('span', { class: 'pv-count' }, 'Laying out pages…');
-    const prevBtn = h('button', { class: 'icon-btn', 'aria-label': 'Previous page', html: ICON.left, onclick: () => showPage(current - 1) });
-    const nextBtn = h('button', { class: 'icon-btn', 'aria-label': 'Next page', html: ICON.right, onclick: () => showPage(current + 1) });
-    const footer = h('div', { class: 'pv-bar' }, flip ? prevBtn : null, counter, flip ? nextBtn : null);
-    view.className = 'pages-main';
-    view.replaceChildren(holder, footer);
-    view.style.setProperty('--pv-font', "'" + F.css + "', serif");
-
+    const scale = opts.scale || 1, flip = !!opts.flip;
     const pages = [];
-    let content = null;
+    let content = null, pending = null;
+
     function newPage(isTitle) {
       const wrap = h('div', { class: 'pv-wrap', style: 'width:' + pageW * scale + 'px;height:' + pageH * scale + 'px' });
       const page = h('div', { class: 'pv-page', style: 'width:' + pageW + 'px;height:' + pageH + 'px;padding:' + mar + 'px;transform:scale(' + scale + ');font-size:' + fontPx + 'px;line-height:' + lineH + 'px' });
@@ -934,22 +1052,45 @@
       wrap.append(page);
       const item = flip ? h('div', { class: 'pv-slide' }, wrap) : wrap;
       holder.append(item);
-      pages.push(item);
+      const rec = { item, ch: null, at: 0, n: pages.length + 1 };
+      pages.push(rec);
+      pending = isTitle ? null : rec;
       return content;
     }
     const fits = () => content.scrollHeight <= contentH + 1;
 
-    // Build a paragraph element from the plain characters [from, to) of its runs.
+    // Where plain character `i` of a block sits in the chapter's raw text (markers like ** included).
+    function rawAt(b, i) {
+      if (b.kind === 'h1ch' || b.kind === 'break') return b.at;
+      if (!b.starts) {
+        b.starts = [];
+        let cur = 0;
+        for (const r of b.runs) { const k = b.text.indexOf(r.t, cur); b.starts.push(k < 0 ? cur : k); cur = (k < 0 ? cur : k) + r.t.length; }
+      }
+      let p = 0;
+      for (let k = 0; k < b.runs.length; k++) {
+        const len = b.runs[k].t.length;
+        if (i < p + len || k === b.runs.length - 1) return b.at + b.starts[k] + Math.max(0, i - p);
+        p += len;
+      }
+      return b.at;
+    }
+    function place(n, b, from, chId) {
+      content.append(n);
+      if (pending) { pending.ch = chId; pending.at = rawAt(b, from); pending = null; }
+    }
+
     function el(b, from, to, cont, chId) {
       const tag = b.kind === 'h1' ? 'h3' : b.kind === 'h2' ? 'h4' : b.kind === 'quote' ? 'blockquote' : 'p';
-      const n = h(tag, { class: 'pv-' + b.kind + (cont ? ' cont' : '') + (b.first ? ' first' : ''), 'data-ch': chId, 'data-at': b.at, 'data-len': b.text.length });
+      const at = rawAt(b, from);
+      const n = h(tag, { class: 'pv-' + b.kind + (cont ? ' cont' : '') + (b.first ? ' first' : ''), 'data-ch': chId, 'data-at': at, 'data-len': Math.max(0, rawAt(b, to) - at) || b.text.length });
       if (b.kind === 'item') { n.style.paddingLeft = (b.level + 1) * 0.375 + 'in'; if (!cont) n.append(h('span', { class: 'pv-mark' }, b.mark)); }
       let p = 0;
       for (const r of b.runs) {
         const a = Math.max(from, p), z = Math.min(to, p + r.t.length);
         if (z > a) {
-          let t = r.t.slice(a - p, z - p);
-          const ph = /\[DESCRIBE[^\]]*\]?/.test(t);
+          const t = r.t.slice(a - p, z - p);
+          const ph = /\[DESCRIBE/.test(t);
           n.append(r.b || r.i || ph ? h(r.b ? 'b' : r.i ? 'i' : 'span', { class: ph ? 'pv-ph' : null }, t) : t);
         }
         p += r.t.length;
@@ -963,11 +1104,10 @@
       while (true) {
         const n = el(b, from, len, cont, chId);
         content.append(n);
-        if (fits()) return;
+        if (fits()) { n.remove(); place(n, b, from, chId); return; }
         n.remove();
         const splittable = b.kind === 'p' || b.kind === 'item' || b.kind === 'quote';
-        if (!splittable) { if (content.childNodes.length) newPage(); content.append(el(b, from, len, cont, chId)); return; }
-        // Largest word boundary that still fits on this page.
+        if (!splittable) { if (content.childNodes.length) newPage(); place(el(b, from, len, cont, chId), b, from, chId); return; }
         const plain = b.runs.map((r) => r.t).join('');
         const cuts = [];
         for (let i = from + 1; i < len; i++) if (plain[i] === ' ') cuts.push(i);
@@ -980,42 +1120,94 @@
           t.remove();
           if (f) { ok = mid; lo = mid + 1; } else hi = mid - 1;
         }
-        if (ok < 0) { // not even one line fits here
-          if (!content.childNodes.length) { content.append(el(b, from, len, cont, chId)); return; }
+        if (ok < 0) {
+          if (!content.childNodes.length) { place(el(b, from, len, cont, chId), b, from, chId); return; }
           newPage(); continue;
         }
-        content.append(el(b, from, cuts[ok], cont, chId));
+        place(el(b, from, cuts[ok], cont, chId), b, from, chId);
         from = cuts[ok] + 1; cont = true;
         newPage();
       }
     }
 
-    // Lay out in small steps so the screen stays responsive on slow phones.
-    const queue = [];
-    queue.push(() => { newPage(true); content.append(h('div', { class: 'pv-title' }, book.title)); });
-    chapters.forEach((c, i) => {
-      queue.push(() => {
-        if (s.chapterNewPage || i === 0) newPage();
-        else if (content.childNodes.length) content.append(h('div', { class: 'pv-gap' }));
-        add({ kind: 'h1ch', text: '', at: 0, runs: [{ t: c.title || 'Chapter ' + (i + 1) }] }, c.id);
-        const last = content.lastChild; if (last) last.className = 'pv-chapter';
+    // Steps (small functions) that lay out the title page and chapters, run a few at a time.
+    function steps(chapters, onlyFrom) {
+      const q = [];
+      if (onlyFrom == null) q.push(() => { newPage(true); content.append(h('div', { class: 'pv-title' }, book.title)); });
+      chapters.forEach((c, i) => {
+        if (onlyFrom != null && i < onlyFrom) return;
+        q.push(() => {
+          if (s.chapterNewPage || i === 0 || !content) newPage();
+          else if (content.childNodes.length) content.append(h('div', { class: 'pv-gap' }));
+          const hb = { kind: 'h1ch', text: '', at: 0, runs: [{ t: c.title || 'Chapter ' + (i + 1) }] };
+          add(hb, c.id);
+          const last = content.lastChild; if (last) last.className = 'pv-chapter';
+        });
+        let first = true;
+        for (const b of Fmt.parse(c.body)) {
+          const blk = Object.assign({}, b, { runs: b.kind === 'break' ? [{ t: '*   *   *' }] : Fmt.runs(b.text), first: first && b.kind === 'p' });
+          first = b.kind !== 'p' && b.kind !== 'item' && b.kind !== 'quote';
+          q.push(() => add(blk, c.id));
+        }
       });
-      let first = true;
-      for (const b of Fmt.parse(c.body)) {
-        const blk = Object.assign({}, b, { runs: b.kind === 'break' ? [{ t: '*   *   *' }] : Fmt.runs(b.text), first: first && b.kind === 'p' });
-        first = b.kind !== 'p' && b.kind !== 'item' && b.kind !== 'quote';
-        queue.push(() => add(blk, c.id));
+      return q;
+    }
+    async function run(q, isStale, onTick) {
+      while (q.length) {
+        if (isStale && isStale()) return false;
+        const t0 = performance.now();
+        while (q.length && performance.now() - t0 < 30) q.shift()();
+        if (onTick) onTick();
+        await new Promise((r) => setTimeout(r, 0));
       }
-    });
+      return true;
+    }
+    async function fontsReady() {
+      const F = Fmt.FONTS[s.font] || Fmt.FONTS.times;
+      if (document.fonts) { try { await document.fonts.load(fontPx + "px '" + F.css + "'"); await document.fonts.load('bold ' + fontPx + "px '" + F.css + "'"); } catch (e) { /* fallback font */ } }
+    }
+    return { s, pages, pageW, pageH, steps, run, fontsReady, font: "'" + (Fmt.FONTS[s.font] || Fmt.FONTS.times).css + "', serif" };
+  }
+
+  // ---- Page view (#/pages/:bookId): the book as finished pages ----
+  let pvZoom = 1; // scroll mode: 1 = fit the screen width
+  async function showPages(bookId, token) {
+    const [book, chapters] = await Promise.all([DB.getBook(bookId), DB.bookChapters(bookId)]);
+    if (stale(token)) return;
+    const back = () => goBack(bookHash(bookId));
+    if (!book) { setBar({ title: 'Not found', back }); view.replaceChildren(h('div', { class: 'notice' }, 'This book no longer exists.')); return; }
+    const s = Fmt.settings(book);
+    const flip = s.view === 'flip';
+    const P = Fmt.PAGES[s.page] || Fmt.PAGES.letter;
+    const pageW = P.w * 96, pageH = P.h * 96;
+    const maxW = Math.min(innerWidth, isWide() ? 1100 : 720) - 24;
+    const fit = Math.min(1, maxW / pageW, flip ? (innerHeight - 56 - 64) / pageH : 9);
+    const scale = flip ? fit : Math.min(1.5, fit * pvZoom);
+
+    const zoomBtn = flip ? null : h('button', { class: 'text-btn zoom-btn', 'aria-label': 'Zoom', onclick: () => { pvZoom = pvZoom >= 2.2 ? 1 : pvZoom >= 1.6 ? 2.2 : 1.6; route(); } }, pvZoom === 1 ? 'Zoom' : pvZoom + '×');
+    setBar({ title: book.title, back, actions: [zoomBtn, iconBtn('goto', 'Go to page', goToPage), iconBtn('more', 'Options', () => optionsMenu(bookId))] });
+
+    const holder = h('div', { class: 'pv ' + (flip ? 'pv-flip' : 'pv-scroll') });
+    const counter = h('span', { class: 'pv-count' }, 'Laying out pages…');
+    const prevBtn = h('button', { class: 'icon-btn', 'aria-label': 'Previous page', html: ICON.left, onclick: () => showPage(current - 1) });
+    const nextBtn = h('button', { class: 'icon-btn', 'aria-label': 'Next page', html: ICON.right, onclick: () => showPage(current + 1) });
+    const footer = h('div', { class: 'pv-bar' }, flip ? prevBtn : null, counter, flip ? nextBtn : null);
+    view.className = 'pages-main';
+    view.replaceChildren(holder, footer);
+
+    const L = paginator(book, holder, { scale, flip });
+    view.style.setProperty('--pv-font', L.font);
+    const pages = L.pages;
+    const q = L.steps(chapters);
 
     let current = 0;
     const total = () => pages.length;
-    function setCount() { counter.textContent = 'Page ' + (current + 1) + ' of ' + total() + (queue.length ? '…' : ''); }
+    function setCount() { counter.textContent = 'Page ' + (current + 1) + ' of ' + total() + (q.length ? '…' : ''); }
     function showPage(i, smooth) {
       if (!pages.length) return;
       current = Math.max(0, Math.min(total() - 1, i));
       if (flip) holder.scrollTo({ left: current * holder.clientWidth, behavior: smooth === false ? 'auto' : 'smooth' });
-      else window.scrollTo({ top: pages[current].getBoundingClientRect().top + window.scrollY - 70, behavior: smooth === false ? 'auto' : 'smooth' });
+      else window.scrollTo({ top: pages[current].item.getBoundingClientRect().top + window.scrollY - 70, behavior: smooth === false ? 'auto' : 'smooth' });
       setCount();
     }
     async function goToPage() {
@@ -1025,14 +1217,15 @@
     }
     const onScroll = () => {
       if (!pages.length) return;
-      const stride = flip ? holder.clientWidth : pages[0].offsetHeight + 16;
-      const pos = flip ? holder.scrollLeft : window.scrollY - (pages[0].getBoundingClientRect().top + window.scrollY) + innerHeight / 3;
+      const stride = flip ? holder.clientWidth : pages[0].item.offsetHeight + 16;
+      const pos = flip ? holder.scrollLeft : window.scrollY - (pages[0].item.getBoundingClientRect().top + window.scrollY) + innerHeight / 3;
       current = Math.max(0, Math.min(total() - 1, Math.round(flip ? pos / stride : Math.floor(pos / stride))));
       setCount();
     };
     (flip ? holder : window).addEventListener('scroll', onScroll, { passive: true });
+    const onKey = (e) => { if (e.key === 'ArrowRight' || e.key === 'PageDown') { showPage(current + 1); e.preventDefault(); } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { showPage(current - 1); e.preventDefault(); } };
+    if (flip) document.addEventListener('keydown', onKey);
 
-    // Tap a paragraph to edit it.
     holder.addEventListener('click', (e) => {
       const p = e.target.closest('[data-ch]');
       if (!p) return;
@@ -1041,23 +1234,63 @@
       nav(writeHash(p.dataset.ch));
     });
 
-    leave = () => { (flip ? holder : window).removeEventListener('scroll', onScroll); view.style.removeProperty('--pv-font'); };
+    leave = () => { (flip ? holder : window).removeEventListener('scroll', onScroll); document.removeEventListener('keydown', onKey); view.style.removeProperty('--pv-font'); };
 
-    if (document.fonts) { try { await document.fonts.load(fontPx + "px '" + F.css + "'"); await document.fonts.load('bold ' + fontPx + "px '" + F.css + "'"); } catch (e) { /* use fallback */ } }
+    await L.fontsReady();
     const startCh = pagesFrom; pagesFrom = null;
     let jumped = false;
-    while (queue.length) {
-      if (stale(token)) return;
-      const t0 = performance.now();
-      while (queue.length && performance.now() - t0 < 30) queue.shift()();
+    await L.run(q, () => stale(token), () => {
       setCount();
       if (startCh && !jumped) {
-        const target = holder.querySelector('.pv-chapter[data-ch="' + startCh + '"]');
-        if (target) { jumped = true; const i = pages.findIndex((w) => w.contains(target)); if (i >= 0) showPage(i, false); }
+        const i = pages.findIndex((pg) => pg.ch === startCh);
+        if (i >= 0) { jumped = true; showPage(i, false); }
       }
-      await new Promise((r) => setTimeout(r, 0));
+    });
+    if (!stale(token)) setCount();
+  }
+
+  // ---- Page markers in the editor ----
+  // Lays out the book invisibly (same engine as page view) and draws a line
+  // where each page of this chapter begins.
+  function pageMarkers(book, chapters, chapterId, ta, layer, label) {
+    const idx = chapters.findIndex((c) => c.id === chapterId);
+    let gen = 0, prefix = null; // prefix: pages before this chapter (when chapters start on new pages)
+    const measure = h('div', { class: 'pv-measure', 'aria-hidden': 'true' });
+    document.body.append(measure);
+
+    async function update() {
+      const my = ++gen;
+      const chs = chapters.map((c) => c.id === chapterId ? Object.assign({}, c, { body: ta.value }) : c);
+      measure.replaceChildren();
+      const L = paginator(book, measure, { scale: 1 });
+      measure.style.setProperty('--pv-font', L.font);
+      await L.fontsReady();
+      // Earlier chapters can't change while this one is open, so after the first
+      // pass only this chapter is laid out again and numbered after them.
+      const full = !(L.s.chapterNewPage && prefix != null);
+      const q = full ? L.steps(chs.slice(0, idx + 1)) : L.steps(chs, idx);
+      const ok = await L.run(q, () => my !== gen);
+      if (!ok || my !== gen) return;
+      const mine = L.pages.filter((pg) => pg.ch === chapterId);
+      if (full && L.s.chapterNewPage && mine.length) prefix = mine[0].n - 1;
+      const nums = mine.map((pg) => ({ at: pg.at, n: full ? pg.n : prefix + pg.n }));
+      measure.replaceChildren();
+      draw(nums);
     }
-    setCount();
+
+    function draw(nums) {
+      const box = layer.getBoundingClientRect();
+      layer.replaceChildren();
+      for (const { at, n } of nums) {
+        const r = caretRect(ta, at);
+        if (!r) continue;
+        const y = at === 0 ? -6 : r.y - box.top - 3;
+        layer.append(h('div', { class: 'page-mark' + (at === 0 ? ' first' : ''), style: 'top:' + y + 'px' }, h('span', null, 'Page ' + n)));
+      }
+      label.textContent = nums.length ? (nums.length === 1 ? 'Page ' + nums[0].n : 'Pages ' + nums[0].n + '–' + nums[nums.length - 1].n) : '';
+    }
+    const later = debounce(update, 1200);
+    return { update, later, stop() { gen++; measure.remove(); } };
   }
 
   // ---- Search (#/search) ----
@@ -1155,21 +1388,20 @@
     await run();
   }
 
-  // ---- Vault (#/vault) ----
+  // ---- Vault list (a full screen on phones, the right-hand panel on computers) ----
   const vaultUi = { filter: 'all', q: '' };
-  function entryRow(m) {
+  function entryRow(m, open) {
     const href = '#/entry/' + encodeURIComponent(m.id);
-    return h('a', { class: 'row', href, onclick: (e) => { e.preventDefault(); nav(href); } },
+    return h('a', { class: 'row', href, onclick: (e) => { e.preventDefault(); open ? open(m.id) : nav(href); } },
       h('span', { class: 'type-ic' }, icon(typeOf(m.type).icon)),
       h('div', { class: 'text' },
         h('div', { class: 't' }, m.title, h('span', { class: 'typetag' }, typeOf(m.type).label)),
         h('div', { class: 'p' }, (m.preview != null ? m.preview : String(m.body || '').replace(/\s+/g, ' ').slice(0, 140)) || (m.aliases.length ? 'Also called ' + m.aliases.join(', ') : 'No details yet'))));
   }
 
-  async function showVault(token) {
+  // Builds the searchable, filterable entry list into `root`. open(id) opens an entry.
+  async function vaultList(root, { open, panel }) {
     const metas = await DB.listNoteMeta();
-    if (stale(token)) return;
-    setBar({ title: 'Vault', back: () => goBack('#/') });
     const input = h('input', { type: 'search', placeholder: 'Find an entry', value: vaultUi.q, enterkeyhint: 'search', 'aria-label': 'Find an entry' });
     const defs = [['all', 'All']].concat(Object.keys(TYPES).map((k) => [k, TYPES[k].plural]));
     const chips = defs.map(([k, label]) => h('button', {
@@ -1177,22 +1409,23 @@
       onclick: () => { vaultUi.filter = k; chips.forEach((c, i) => c.setAttribute('aria-pressed', String(defs[i][0] === k))); render(); },
     }, label));
     const listEl = h('div');
-    view.replaceChildren(
+    const newBtn = panel ? h('button', { class: 'btn secondary panel-new', onclick: newEntry }, icon('plus'), 'New entry')
+      : h('button', { class: 'btn fab', onclick: newEntry }, icon('plus'), 'New entry');
+    root.replaceChildren(...[
       h('div', { class: 'tools' }, h('label', { class: 'search' }, icon('search'), input), h('div', { class: 'chips' }, ...chips)),
-      listEl,
-      h('button', { class: 'btn fab', onclick: newEntry }, icon('plus'), 'New entry'));
+      panel ? newBtn : null, listEl, panel ? null : newBtn].filter(Boolean));
 
     function render() {
       const q = vaultUi.q.trim().toLowerCase();
       const rows = metas.filter((m) => (vaultUi.filter === 'all' || (m.type || 'note') === vaultUi.filter) &&
         (!q || m.title.toLowerCase().includes(q) || m.aliases.some((a) => a.toLowerCase().includes(q)) || m.preview.toLowerCase().includes(q)));
       if (!metas.length) {
-        listEl.replaceChildren(h('div', { class: 'empty' }, icon('vault'), h('h2', null, 'Your vault is empty'),
-          h('p', null, 'While writing, tap a name and then Create link. It becomes an entry here, and every mention of it links back.')));
+        listEl.replaceChildren(h('div', { class: 'empty small' }, icon('vault'), h('h2', null, 'Your vault is empty'),
+          h('p', null, 'Put the cursor on a name and use Create link. It becomes an entry here, and every mention of it links back.')));
       } else if (!rows.length) {
         listEl.replaceChildren(h('div', { class: 'empty small' }, h('h2', null, 'No matching entries')));
       } else {
-        listEl.replaceChildren(h('div', { class: 'list' }, ...rows.map(entryRow)));
+        listEl.replaceChildren(h('div', { class: 'list' }, ...rows.map((m) => entryRow(m, open))));
       }
     }
     async function newEntry() {
@@ -1202,30 +1435,40 @@
       if (!type) return;
       const n = await DB.createNote({ title: name, type, body: TYPES[type].template });
       focusEntry = n.id;
-      nav('#/entry/' + encodeURIComponent(n.id));
+      open ? open(n.id) : nav('#/entry/' + encodeURIComponent(n.id));
     }
     input.addEventListener('input', debounce(() => { vaultUi.q = input.value; render(); }, 150));
     render();
   }
 
-  // ---- Entry (#/entry/:id) ----
+  async function showVault(token) {
+    setBar({ title: 'Vault', back: () => goBack('#/') });
+    view.replaceChildren();
+    await vaultList(view, {});
+    if (stale(token)) return;
+  }
+
+  // ---- Entry editor (a full screen on phones, inside the right-hand panel on computers) ----
   let focusEntry = null;
 
-  async function showEntry(id, token) {
+  // opts: { panel, onBack, onChange, isStale }. Returns { stop } (saves pending changes).
+  async function entryEditor(root, id, opts) {
     const note = await DB.getNote(id);
-    if (stale(token)) return;
-    const back = () => goBack('#/vault');
-    if (!note) { setBar({ title: 'Not found', back }); view.replaceChildren(h('div', { class: 'notice' }, 'This entry no longer exists.')); return; }
-    if (note.deleted) {
-      setBar({ title: 'Deleted entry', back });
-      view.replaceChildren(h('div', { class: 'notice' }, h('p', { style: 'margin:0 0 12px' }, '"' + note.title + '" was deleted.'),
-        h('button', { class: 'btn', onclick: async () => { await DB.updateNote(id, { deleted: false }); route(); } }, 'Restore')));
-      return;
-    }
-
+    const back = opts.onBack;
     const stateEl = h('span', { class: 'save-state' });
     const delBtn = iconBtn('trash', 'Delete entry');
-    setBar({ title: typeOf(note.type).label, back, actions: [stateEl, delBtn] });
+    const header = (title) => {
+      if (opts.panel) return h('div', { class: 'panel-head' }, iconBtn('prev', 'Back to vault', back), h('b', null, title), stateEl, delBtn);
+      setBar({ title, back, actions: [stateEl, delBtn] });
+      return null;
+    };
+    if (!note || note.deleted) {
+      root.replaceChildren(header(note ? 'Deleted entry' : 'Not found') || '', h('div', { class: 'notice' },
+        h('p', { style: 'margin:0 0 12px' }, note ? '"' + note.title + '" was deleted.' : 'This entry no longer exists.'),
+        note ? h('button', { class: 'btn', onclick: async () => { await DB.updateNote(id, { deleted: false }); if (opts.onChange) opts.onChange(); entryEditor(root, id, opts); } }, 'Restore') : null));
+      delBtn.hidden = true;
+      return { stop() {} };
+    }
 
     const fTitle = h('input', { class: 'field', value: note.title, placeholder: 'Name', autocomplete: 'off', id: 'e-name' });
     const fType = h('select', { class: 'field', id: 'e-type' },
@@ -1234,34 +1477,42 @@
     const fBody = h('textarea', { class: 'field', placeholder: 'Details…', id: 'e-body', rows: 6 });
     fBody.value = note.body;
     const appears = h('div', { class: 'appears' }, h('p', { class: 'sub' }, 'Looking through your books…'));
-
-    view.className = 'entry-main';
-    view.replaceChildren(h('div', { class: 'entry' },
+    const head = header(typeOf(note.type).label);
+    root.replaceChildren(...[head, h('div', { class: 'entry' },
       h('label', { for: 'e-name' }, 'Name'), fTitle,
       h('label', { for: 'e-type' }, 'Type'), fType,
       h('label', { for: 'e-aliases' }, 'Also called (separate with commas)'), fAliases,
       h('label', { for: 'e-body' }, 'Details'), fBody,
-      h('div', { class: 'label' }, 'Appears in'), appears));
-    grow(fBody);
+      h('div', { class: 'label' }, 'Appears in'), appears)].filter(Boolean));
+    if (!opts.panel) grow(fBody);
+    else requestAnimationFrame(() => { fBody.style.height = 'auto'; fBody.style.height = fBody.scrollHeight + 'px'; });
 
-    const saver = autosave(() => DB.updateNote(id, { title: fTitle.value, type: fType.value, aliases: fAliases.value.split(','), body: fBody.value }), stateEl);
+    const changed = debounce(() => { if (opts.onChange) opts.onChange(); }, 700);
+    const saver = autosave(async () => { await DB.updateNote(id, { title: fTitle.value, type: fType.value, aliases: fAliases.value.split(','), body: fBody.value }); changed(); }, stateEl);
     for (const f of [fTitle, fAliases]) f.addEventListener('input', saver.changed);
-    fType.addEventListener('change', () => { saver.changed(); setBar({ title: typeOf(fType.value).label, back, actions: [stateEl, delBtn] }); });
-    fBody.addEventListener('input', () => { grow(fBody); saver.changed(); });
+    fType.addEventListener('change', () => {
+      saver.changed();
+      if (opts.panel) head.querySelector('b').textContent = typeOf(fType.value).label;
+      else setBar({ title: typeOf(fType.value).label, back, actions: [stateEl, delBtn] });
+    });
+    fBody.addEventListener('input', () => {
+      if (opts.panel) { fBody.style.height = 'auto'; fBody.style.height = fBody.scrollHeight + 'px'; } else grow(fBody);
+      saver.changed();
+    });
     if (focusEntry === id) {
       focusEntry = null;
       fBody.focus();
       const p = fBody.value.indexOf(':');
       if (p >= 0) fBody.setSelectionRange(p + 1, p + 1);
     }
-    leave = () => saver.stop();
 
     delBtn.onclick = async () => {
-      await saver.stop(); leave = null;
+      await saver.stop();
       await DB.updateNote(id, { deleted: true });
       const name = fTitle.value.trim() || note.title;
-      goBack('#/vault');
-      toast('Deleted "' + name + '". It is no longer a link.', { label: 'Undo', fn: async () => { await DB.updateNote(id, { deleted: false }); route(); } });
+      if (opts.onChange) opts.onChange();
+      back();
+      toast('Deleted "' + name + '". It is no longer a link.', { label: 'Undo', fn: async () => { await DB.updateNote(id, { deleted: false }); if (opts.onChange) opts.onChange(); if (!opts.panel) route(); } });
     };
 
     // Chapters that link to this entry, across all books.
@@ -1273,22 +1524,33 @@
       const ranges = Links.findLinks(matcher, c.body).filter((r) => r.id === id);
       if (ranges.length) hits.push({ c, n: ranges.length, word: c.body.slice(ranges[0].s, ranges[0].e) });
     });
-    if (stale(token)) return;
+    if (opts.isStale && opts.isStale()) return { stop: () => saver.stop() };
     hits.sort((a, b) => (a.c.book_id === b.c.book_id ? a.c.order - b.c.order : 0));
     if (!hits.length) appears.replaceChildren(h('p', { class: 'sub' }, 'Not mentioned in any chapter yet.'));
     else appears.replaceChildren(...hits.map(({ c, n, word }) => h('button', {
       class: 'chip', onclick: () => { pendingFind = { text: word, nth: 0 }; nav(writeHash(c.id)); },
     }, (bookById.get(c.book_id) || {}).title + ' · ' + (c.title || 'Untitled chapter') + ' · ' + n)));
+    return { stop: () => saver.stop() };
+  }
+
+  async function showEntry(id, token) {
+    view.className = 'entry-main';
+    const ed = await entryEditor(view, id, { onBack: () => goBack('#/vault'), isStale: () => stale(token) });
+    leave = () => ed.stop();
   }
 
   // ---- Startup ----
-  if ('serviceWorker' in navigator && !self.AndroidApp) {
+  if ('serviceWorker' in navigator && !self.AndroidApp && /^https?:$/.test(location.protocol)) {
     window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); });
   }
   if (navigator.storage && navigator.storage.persist) {
     navigator.storage.persisted().then((p) => p || navigator.storage.persist()).catch(() => {});
   }
+  try { applyTheme(localStorage.getItem('writer-theme')); } catch (e) { /* default */ }
+  DB.getSetting('theme').then((t) => { if (t) applyTheme(t); });
   if (!history.state) history.replaceState({ d: 0 }, '', location.hash || '#/');
   window.addEventListener('popstate', route);
+  let wasWide = isWide();
+  window.addEventListener('resize', debounce(() => { if (isWide() !== wasWide) { wasWide = isWide(); route(); } }, 250));
   route();
 })();
