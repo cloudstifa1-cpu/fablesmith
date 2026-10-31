@@ -1266,6 +1266,9 @@
     setBar({ title: book.title, back, actions: [zoomBtn, iconBtn('goto', 'Go to page', goToPage), iconBtn('more', 'Options', () => optionsMenu(bookId))] });
 
     const holder = h('div', { class: 'pv ' + (flip ? 'pv-flip' : 'pv-scroll') });
+    // Turning pages: the pages sit side by side on a strip that follows your finger.
+    const track = flip ? h('div', { class: 'pv-track' }) : holder;
+    if (flip) holder.append(track);
     const counter = h('span', { class: 'pv-count' }, 'Laying out pages…');
     const prevBtn = h('button', { class: 'icon-btn', 'aria-label': 'Previous page', html: ICON.left, onclick: () => showPage(current - 1) });
     const nextBtn = h('button', { class: 'icon-btn', 'aria-label': 'Next page', html: ICON.right, onclick: () => showPage(current + 1) });
@@ -1273,7 +1276,7 @@
     view.className = 'pages-main';
     view.replaceChildren(holder, footer);
 
-    const L = paginator(book, holder, { scale, flip });
+    const L = paginator(book, track, { scale, flip });
     view.style.setProperty('--pv-font', L.font);
     const pages = L.pages;
     const q = L.steps(chapters);
@@ -1284,7 +1287,7 @@
     function showPage(i, smooth) {
       if (!pages.length) return;
       current = Math.max(0, Math.min(total() - 1, i));
-      if (flip) holder.scrollTo({ left: current * holder.clientWidth, behavior: smooth === false ? 'auto' : 'smooth' });
+      if (flip) moveTrack(0, smooth !== false);
       else window.scrollTo({ top: pages[current].item.getBoundingClientRect().top + window.scrollY - 70, behavior: smooth === false ? 'auto' : 'smooth' });
       setCount();
     }
@@ -1293,18 +1296,57 @@
       const n = parseInt(v, 10);
       if (n) showPage(n - 1);
     }
+    function moveTrack(dx, animate) {
+      track.style.transition = animate ? 'transform .28s ease-out' : 'none';
+      track.style.transform = 'translate3d(' + (-current * holder.clientWidth + dx) + 'px,0,0)';
+    }
+    // Swipe (finger) or drag (mouse) to turn pages. A short tap still opens that spot for editing.
+    let drag = null, dragged = false;
+    if (flip) {
+      holder.addEventListener('pointerdown', (e) => {
+        if (e.button > 0) return;
+        drag = { x: e.clientX, y: e.clientY, t: Date.now(), id: e.pointerId, on: false };
+        dragged = false;
+      });
+      holder.addEventListener('pointermove', (e) => {
+        if (!drag || e.pointerId !== drag.id) return;
+        const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+        if (!drag.on) {
+          if (Math.abs(dx) < 8 || Math.abs(dx) < Math.abs(dy)) return;
+          drag.on = true; dragged = true;
+          try { holder.setPointerCapture(e.pointerId); } catch (err) { /* fine */ }
+        }
+        const edge = (current === 0 && dx > 0) || (current === total() - 1 && dx < 0);
+        moveTrack(edge ? dx / 3 : dx, false);
+      });
+      const end = (e) => {
+        if (!drag || e.pointerId !== drag.id) return;
+        const dx = e.clientX - drag.x, fast = Math.abs(dx) / Math.max(1, Date.now() - drag.t) > 0.4;
+        if (drag.on) {
+          if (dx < -60 || (fast && dx < -20)) showPage(current + 1);
+          else if (dx > 60 || (fast && dx > 20)) showPage(current - 1);
+          else moveTrack(0, true);
+        }
+        drag = null;
+      };
+      holder.addEventListener('pointerup', end);
+      holder.addEventListener('pointercancel', (e) => { if (drag) { drag = null; moveTrack(0, true); } });
+    }
+    const onResizeFlip = () => { if (flip) moveTrack(0, false); };
+    window.addEventListener('resize', onResizeFlip);
     const onScroll = () => {
-      if (!pages.length) return;
+      if (flip || !pages.length) return;
       const stride = flip ? holder.clientWidth : pages[0].item.offsetHeight + 16;
       const pos = flip ? holder.scrollLeft : window.scrollY - (pages[0].item.getBoundingClientRect().top + window.scrollY) + innerHeight / 3;
       current = Math.max(0, Math.min(total() - 1, Math.round(flip ? pos / stride : Math.floor(pos / stride))));
       setCount();
     };
-    (flip ? holder : window).addEventListener('scroll', onScroll, { passive: true });
+    if (!flip) window.addEventListener('scroll', onScroll, { passive: true });
     const onKey = (e) => { if (e.key === 'ArrowRight' || e.key === 'PageDown') { showPage(current + 1); e.preventDefault(); } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { showPage(current - 1); e.preventDefault(); } };
     if (flip) document.addEventListener('keydown', onKey);
 
     holder.addEventListener('click', (e) => {
+      if (dragged) { dragged = false; return; }
       const p = e.target.closest('[data-ch]');
       if (!p) return;
       const at = +p.dataset.at;
@@ -1312,7 +1354,7 @@
       nav(writeHash(p.dataset.ch));
     });
 
-    leave = () => { (flip ? holder : window).removeEventListener('scroll', onScroll); document.removeEventListener('keydown', onKey); view.style.removeProperty('--pv-font'); };
+    leave = () => { window.removeEventListener('scroll', onScroll); window.removeEventListener('resize', onResizeFlip); document.removeEventListener('keydown', onKey); view.style.removeProperty('--pv-font'); };
 
     await L.fontsReady();
     const startCh = pagesFrom; pagesFrom = null;
