@@ -8,7 +8,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$1"
 JSTOOLS="${JSTOOLS:-$ROOT/.jstools}"
 if [ ! -x "$JSTOOLS/node_modules/.bin/javascript-obfuscator" ]; then
-  mkdir -p "$JSTOOLS" && (cd "$JSTOOLS" && npm init -y >/dev/null && npm i --no-audit --no-fund terser@5.36.0 javascript-obfuscator@4.1.1 >/dev/null)
+  mkdir -p "$JSTOOLS" && (cd "$JSTOOLS" && echo '{"name":"jstools","private":true}' > package.json && npm i --no-audit --no-fund terser@5.36.0 javascript-obfuscator@4.1.1 >/dev/null)
 fi
 TMP="$(mktemp -d)"
 PY="$(command -v python3 || command -v python)"

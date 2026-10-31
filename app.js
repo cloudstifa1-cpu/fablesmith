@@ -592,7 +592,7 @@
       wordsEl.textContent = plural(n, 'word');
       phLabel.textContent = '[ ] ' + (ta.value.match(Links.PH_RE) || []).length;
     }
-    function refresh() { paint(); grow(ta); counts(); showInChapter(); }
+    function refresh() { paint(); counts(); showInChapter(); }
 
     const saver = autosave(() => DB.updateChapter(id, { title: fTitle.value, body: ta.value }), stateEl);
     fTitle.addEventListener('input', saver.changed);
@@ -692,8 +692,33 @@
       done(ls + text.length);
     }
     function done(caret) { refresh(); saver.changed(); if (markers) markers.later(); ta.focus(); ta.setSelectionRange(caret, caret); }
-    const onResize = () => grow(ta);
-    window.addEventListener('resize', onResize);
+    // The text box is exactly as tall as the text, so it should never scroll inside itself.
+    ta.addEventListener('scroll', () => { if (ta.scrollTop) ta.scrollTop = 0; });
+
+    // When you tap to type, the phone opens the keyboard and may scroll the page on its own
+    // (on some phones, all the way to the bottom). Keep the page where you tapped and only
+    // move it enough to keep the cursor above the keyboard.
+    let tapY = null, tapAt = 0;
+    const holdPlace = () => {
+      if (tapY == null || Date.now() - tapAt > 1500) return;
+      const vh = window.visualViewport ? visualViewport.height : innerHeight;
+      let y = tapY;
+      const r = caretRect(ta, ta.selectionEnd);
+      if (r) {
+        const top = r.y + window.scrollY - y;              // caret position if we stay at tapY
+        if (top + r.h > vh - 60) y += top + r.h - (vh - 60);
+        else if (top < 130) y -= 130 - top;
+      }
+      if (Math.abs(window.scrollY - y) > 2) window.scrollTo(0, y);
+    };
+    const markTap = () => { tapY = window.scrollY; tapAt = Date.now(); };
+    ta.addEventListener('touchstart', markTap, { passive: true });
+    ta.addEventListener('mousedown', markTap);
+    ta.addEventListener('focus', () => { requestAnimationFrame(holdPlace); setTimeout(holdPlace, 120); setTimeout(holdPlace, 350); setTimeout(holdPlace, 700); });
+    const onViewport = () => { holdPlace(); setTimeout(holdPlace, 150); };
+    window.addEventListener('resize', onViewport);
+    if (window.visualViewport) visualViewport.addEventListener('resize', onViewport);
+    ta.addEventListener('input', () => { tapY = null; });
 
     // Tap a linked word to open its vault entry (tapping its very edge just moves the cursor).
     ta.addEventListener('click', () => {
@@ -815,8 +840,9 @@
 
     leave = async () => {
       writeReturn = { chapterId: id, caret: ta.selectionEnd, scroll: window.scrollY };
-      window.removeEventListener('resize', onResize);
       window.removeEventListener('resize', onResizeMarks);
+      window.removeEventListener('resize', onViewport);
+      if (window.visualViewport) visualViewport.removeEventListener('resize', onViewport);
       document.removeEventListener('keydown', onKey);
       if (markers) markers.stop();
       if (panelEditor) await panelEditor.stop();
