@@ -1303,8 +1303,33 @@
     // Swipe (finger) or drag (mouse) to turn pages. A short tap still opens that spot for editing.
     let drag = null, dragged = false;
     if (flip) {
+      // Fingers: touch events, so the phone can't take the swipe over for scrolling.
+      holder.addEventListener('touchstart', (e) => {
+        if (e.touches.length !== 1) { drag = null; return; }
+        const t = e.touches[0];
+        drag = { x: t.clientX, y: t.clientY, t: Date.now(), id: 'touch', on: false };
+        dragged = false;
+      }, { passive: true });
+      holder.addEventListener('touchmove', (e) => {
+        if (!drag || drag.id !== 'touch') return;
+        const t = e.touches[0], dx = t.clientX - drag.x, dy = t.clientY - drag.y;
+        if (!drag.on) {
+          if (Math.abs(dx) < 8 || Math.abs(dx) < Math.abs(dy)) return;
+          drag.on = true; dragged = true;
+        }
+        e.preventDefault();
+        const edge = (current === 0 && dx > 0) || (current === total() - 1 && dx < 0);
+        moveTrack(edge ? dx / 3 : dx, false);
+      }, { passive: false });
+      holder.addEventListener('touchend', (e) => {
+        if (!drag || drag.id !== 'touch') return;
+        const t = e.changedTouches[0];
+        finish(t.clientX - drag.x);
+      });
+      holder.addEventListener('touchcancel', () => { if (drag && drag.id === 'touch') { drag = null; moveTrack(0, true); } });
+      // Mouse: drag the page.
       holder.addEventListener('pointerdown', (e) => {
-        if (e.button > 0) return;
+        if (e.pointerType !== 'mouse' || e.button > 0) return;
         drag = { x: e.clientX, y: e.clientY, t: Date.now(), id: e.pointerId, on: false };
         dragged = false;
       });
@@ -1319,15 +1344,18 @@
         const edge = (current === 0 && dx > 0) || (current === total() - 1 && dx < 0);
         moveTrack(edge ? dx / 3 : dx, false);
       });
-      const end = (e) => {
-        if (!drag || e.pointerId !== drag.id) return;
-        const dx = e.clientX - drag.x, fast = Math.abs(dx) / Math.max(1, Date.now() - drag.t) > 0.4;
+      function finish(dx) {
+        const fast = Math.abs(dx) / Math.max(1, Date.now() - drag.t) > 0.4;
         if (drag.on) {
           if (dx < -60 || (fast && dx < -20)) showPage(current + 1);
           else if (dx > 60 || (fast && dx > 20)) showPage(current - 1);
           else moveTrack(0, true);
         }
         drag = null;
+      }
+      const end = (e) => {
+        if (!drag || e.pointerId !== drag.id) return;
+        finish(e.clientX - drag.x);
       };
       holder.addEventListener('pointerup', end);
       holder.addEventListener('pointercancel', (e) => { if (drag) { drag = null; moveTrack(0, true); } });

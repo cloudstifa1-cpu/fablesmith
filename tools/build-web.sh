@@ -36,6 +36,9 @@ import re, sys
 h = open(sys.argv[1], encoding='utf-8').read()
 h = re.sub(r'\s*<link rel="manifest"[^>]*>', '', h)
 h = re.sub(r'\s*<script src="(db|links|format|docx)\.js"></script>', '', h)
+import time
+v = str(int(time.time()))
+h = h.replace('href="style.css"', 'href="style.css?v=' + v + '"').replace('src="app.js"', 'src="app.js?v=' + v + '"')
 open(sys.argv[2], 'w', encoding='utf-8').write(h)
 PY
 cp "$ROOT/icons/icon-192.png" "$ROOT/icons/icon-512.png" "$OUT/icons/"

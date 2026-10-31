@@ -53,6 +53,16 @@ public class MainActivity extends Activity {
         s.setAllowContentAccess(true);
         s.setMediaPlaybackRequiresUserGesture(true);
         s.setTextZoom(100);
+        // Always use the files inside this version of the app, never a copy left over from an older one.
+        s.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        try {
+            int ver = getPackageManager().getPackageInfo(getPackageName(), 0).versionCode;
+            android.content.SharedPreferences prefs = getSharedPreferences("app", MODE_PRIVATE);
+            if (prefs.getInt("ver", -1) != ver) {
+                web.clearCache(true);
+                prefs.edit().putInt("ver", ver).apply();
+            }
+        } catch (Exception ignored) { }
         web.addJavascriptInterface(new Bridge(), "AndroidApp");
 
         web.setWebViewClient(new WebViewClient() {
