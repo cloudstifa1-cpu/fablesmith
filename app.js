@@ -66,7 +66,7 @@
     note: { label: 'Note', plural: 'Notes', pick: 'General note', icon: 'note', template: '' },
   };
   const typeOf = (t) => TYPES[t] || TYPES.note;
-  const DESCRIBE = [['person', 'A person'], ['place', 'A place'], ['building', 'A building'], ['object', 'An object'], ['creature', 'A creature']];
+  const DESCRIBE = [['person', 'A person or character'], ['inside', 'A place, inside'], ['outside', 'A place, outside'], ['structure', 'A structure or building'], ['object', 'A thing or object'], ['creature', 'A creature']];
 
   // ---- Helpers ----
   function h(tag, props, ...kids) {
@@ -470,7 +470,11 @@
     const tool = (ic, label, onclick) => h('button', { class: 'tool', onmousedown: keepSel, onpointerdown: keepSel, onclick }, icon(ic), label);
     const fTitle = h('input', { class: 'page-title', value: ch.title, placeholder: 'Chapter ' + (idx + 1), autocomplete: 'off', 'aria-label': 'Chapter title' });
     const backdrop = h('div', { class: 'backdrop', 'aria-hidden': 'true' });
-    const ta = h('textarea', { class: 'page-text', placeholder: 'Start writing…', spellcheck: 'true', 'aria-label': 'Chapter text' });
+    // Draft mode: no red lines, no corrections, just writing. Revise mode turns spell check on.
+    const mode = (await DB.getSetting('writeMode')) === 'revise' ? 'revise' : 'draft';
+    if (stale(token)) return;
+    const ta = h('textarea', { class: 'page-text', placeholder: mode === 'draft' ? 'Start writing. Messy is fine — nothing gets corrected in Draft mode.' : 'Start writing…',
+      spellcheck: mode === 'revise' ? 'true' : 'false', autocorrect: mode === 'revise' ? 'on' : 'off', 'aria-label': 'Chapter text' });
     ta.value = ch.body;
     const wordsEl = h('span');
     const pagesEl = h('span', { class: 'pages-label' });
@@ -495,7 +499,8 @@
     const center = [
       toolbar,
       h('div', { class: 'paper' },
-        h('div', { class: 'chap-num' }, 'Chapter ' + (idx + 1) + ' of ' + chapters.length),
+        h('div', { class: 'chap-num' }, 'Chapter ' + (idx + 1) + ' of ' + chapters.length,
+          h('button', { class: 'mode-pill ' + mode, onclick: switchMode, title: 'Switch between Draft and Revise' }, mode === 'draft' ? 'Draft mode' : 'Revise mode', icon('downc'))),
         fTitle,
         h('div', { class: 'editor' }, backdrop, markLayer, ta),
         h('div', { class: 'page-foot' }, pagesEl, wordsEl)),
@@ -724,6 +729,8 @@
     ta.addEventListener('click', () => {
       if (ta.selectionStart !== ta.selectionEnd) return;
       const p = ta.selectionStart;
+      const ph = reminderAt(p);
+      if (ph) { describeNow(ph); return; }
       const r = ranges.find((x) => p > x.s && p < x.e);
       if (!r) return;
       ta.setSelectionRange(r.e, r.e);
@@ -751,7 +758,7 @@
     }
 
     async function describeMenu() {
-      const kind = await actionSheet('Describe later', DESCRIBE.map(([k, label]) => ({ label, icon: 'pencil', value: k })));
+      const kind = await actionSheet('Describe later: leave yourself questions', DESCRIBE.map(([k, label]) => ({ label, icon: 'pencil', value: k })));
       if (!kind) return;
       const s0 = ta.selectionStart, e0 = ta.selectionEnd, v = ta.value;
       const before = v.slice(0, s0), after = v.slice(e0);
@@ -762,6 +769,51 @@
       const pos = before.length + str.length;
       refresh(); saver.changed();
       ta.focus(); ta.setSelectionRange(pos, pos);
+    }
+
+    // The [DESCRIBE …] reminder around position p, if any.
+    function reminderAt(p) {
+      Links.PH_RE.lastIndex = 0;
+      let m;
+      while ((m = Links.PH_RE.exec(ta.value))) {
+        if (p > m.index && p < m.index + m[0].length) return { s: m.index, e: m.index + m[0].length, text: m[0] };
+        if (m.index > p) break;
+      }
+      return null;
+    }
+
+    // Tap a reminder: its questions appear, with room to answer in your own words.
+    async function describeNow(ph) {
+      const head = /^\[DESCRIBE\s+([^—\-]+)/.exec(ph.text);
+      const what = head ? head[1].trim().toLowerCase().replace(/,\s*/, ' (') + (head[1].includes(',') ? ')' : '') : 'it';
+      const qs = (ph.text.split(/[—-]\s/)[1] || '').replace(/\]$/, '').split('?').map((q) => q.trim()).filter(Boolean);
+      ta.blur();
+      const text = await openDialog((done) => {
+        const box = h('textarea', { class: 'field describe-box', rows: 7, placeholder: 'Write it however it comes. Messy is fine.', spellcheck: 'false' });
+        return [
+          h('h2', null, 'Describe the ' + what),
+          h('p', null, 'Take a moment. Answer whichever questions help, in your own words. None of them are required.'),
+          h('ul', { class: 'describe-qs' }, ...qs.map((q) => h('li', null, q.charAt(0).toUpperCase() + q.slice(1) + '?'))),
+          box,
+          h('div', { class: 'btns' },
+            h('button', { class: 'btn secondary', onclick: () => done(null) }, 'Not now'),
+            h('button', { class: 'btn', onclick: () => { const v = box.value.trim(); if (v) done(v); else box.focus(); } }, 'Put it in my chapter')),
+        ];
+      });
+      if (!text) return;
+      const v = ta.value;
+      ta.value = v.slice(0, ph.s) + text + v.slice(ph.e);
+      refresh(); saver.changed(); if (markers) markers.later();
+      ta.focus(); ta.setSelectionRange(ph.s + text.length, ph.s + text.length);
+    }
+
+    async function switchMode() {
+      const next = mode === 'draft' ? 'revise' : 'draft';
+      await saver.flush();
+      await DB.setSetting('writeMode', next);
+      writeReturn = { chapterId: id, caret: ta.selectionEnd, scroll: window.scrollY };
+      route();
+      toast(next === 'draft' ? 'Draft mode: write freely. Nothing gets corrected.' : 'Revise mode: spell check is on. Clean up at your own pace.');
     }
 
     function nextPlaceholder() {

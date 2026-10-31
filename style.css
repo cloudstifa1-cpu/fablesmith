@@ -438,3 +438,13 @@ main.pages-main { max-width: none; padding-bottom: 72px; }
   .desk-center .paper { padding: 40px 40px 32px; }
   .kbd-hint { display: none; }
 }
+
+/* ---- Draft / Revise ---- */
+.chap-num { display: flex; align-items: center; gap: 10px; }
+.mode-pill { display: inline-flex; align-items: center; gap: 2px; height: 24px; padding: 0 6px 0 10px; border: 1px solid var(--line); border-radius: 12px; background: none; color: var(--muted); font: 600 .72rem/1 system-ui, sans-serif; }
+.mode-pill svg { width: 14px; height: 14px; }
+.mode-pill.draft { color: var(--accent); border-color: var(--accent); }
+.describe-qs { margin: 0 0 12px; padding-left: 20px; color: var(--fg); line-height: 1.5; }
+.describe-qs li { margin: 2px 0; }
+textarea.describe-box { width: 100%; margin-bottom: 14px; resize: vertical; font: 1rem/1.5 Georgia, serif; }
+@media (min-width: 1000px) { dialog:not(.sheet) { width: min(560px, calc(100vw - 32px)); } }

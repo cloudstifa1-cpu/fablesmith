@@ -12,11 +12,12 @@
 
   // "Describe later" reminders. Text inside them is never linked.
   const PH = {
-    person:   '[DESCRIBE PERSON — age? height? build? skin? hair? eyes? clothing? voice? how they move?]',
-    place:    '[DESCRIBE PLACE — land? weather? light? sounds? smells? what stands out?]',
-    building: '[DESCRIBE BUILDING — color? shape? how tall? made of what? old or new? what is around it?]',
-    object:   '[DESCRIBE OBJECT — size? color? shape? material? weight? what is it for?]',
-    creature: '[DESCRIBE CREATURE — size? skin, fur or scales? color? eyes? how it moves? what sound it makes?]',
+    person:    '[DESCRIBE PERSON — what is the first thing you notice about them? how do they look and move? what does their voice sound like? how do others feel around them? are they comfortable or uneasy?]',
+    inside:    '[DESCRIBE PLACE, INSIDE — what is the first thing you notice? what is the lighting like? what is the mood of the room? does it smell like anything? what can you hear? is the character comfortable or uneasy?]',
+    outside:   '[DESCRIBE PLACE, OUTSIDE — what is the first thing you notice? what are the light and weather like? what is the mood? does it smell like anything? what can you hear? is the character comfortable or uneasy?]',
+    structure: '[DESCRIBE STRUCTURE — what is the first thing you notice? how big is it and what shape? what is it made of? is it old or new? what mood does it give off? is the character comfortable or uneasy near it?]',
+    object:    '[DESCRIBE THING — what is the first thing you notice? its size, color and weight? how does it feel to touch? does it smell or make a sound? what does it mean to the character?]',
+    creature:  '[DESCRIBE CREATURE — what is the first thing you notice? how big is it? skin, fur or scales? how does it move? what sound does it make? does it smell like anything? is the character comfortable or uneasy?]',
   };
   const PH_RE = /\[DESCRIBE[^\]]*\]/g;
 
