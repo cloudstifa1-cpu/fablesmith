@@ -51,6 +51,12 @@
       "category": "Office",
       "artifactName": "Writer-${version}.${ext}"
     },
-    "afterPack": "./adhoc-sign.js"
+    "afterPack": "./adhoc-sign.js",
+    "electronLanguages": [
+      "en-US"
+    ],
+    "dmg": {
+      "format": "ULFO"
+    }
   }
 }
