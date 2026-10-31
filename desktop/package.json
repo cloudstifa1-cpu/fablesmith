@@ -56,7 +56,8 @@
       "en-US"
     ],
     "dmg": {
-      "format": "ULFO"
-    }
+      "format": "ULMO"
+    },
+    "compression": "maximum"
   }
 }
