@@ -1,7 +1,7 @@
 {
   "name": "writer",
   "productName": "Writer",
-  "version": "1.4.0",
+  "version": "2.0.0",
   "description": "Offline writing app with an auto-linking vault",
   "author": "Raven's Immortal Art Studios",
   "private": true,
