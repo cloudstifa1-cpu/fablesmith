@@ -55,6 +55,8 @@
     upc: '<svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg>',
     downc: '<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>',
     close: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+    undo: '<svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>',
+    redo: '<svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg>',
   };
 
   const TYPES = {
@@ -564,6 +566,14 @@
     const ta = h('textarea', { class: 'page-text', placeholder: mode === 'draft' ? 'Start writing. Messy is fine — nothing gets corrected in Draft mode.' : 'Start writing…',
       spellcheck: mode === 'revise' ? 'true' : 'false', autocorrect: mode === 'revise' ? 'on' : 'off', 'aria-label': 'Chapter text' });
     ta.value = ch.body;
+    const hist = editHistory(ta, () => JSON.stringify(described), (d) => { described = JSON.parse(d); saveDescribed(); }, () => {
+      hit = null; refresh(); saver.changed(); if (markers) markers.later(); updateUndoButtons();
+    });
+    const undoBtn = h('button', { class: 'icon-btn ur-btn', 'aria-label': 'Undo', title: 'Undo (Ctrl+Z)', onmousedown: keepSel, onpointerdown: keepSel, onclick: () => hist.undo() }, icon('undo'));
+    const redoBtn = h('button', { class: 'icon-btn ur-btn', 'aria-label': 'Redo', title: 'Redo (Ctrl+Y)', onmousedown: keepSel, onpointerdown: keepSel, onclick: () => hist.redo() }, icon('redo'));
+    function updateUndoButtons() { undoBtn.disabled = !hist.canUndo(); redoBtn.disabled = !hist.canRedo(); }
+    updateUndoButtons();
+    stateEl.after(undoBtn, redoBtn);
     const wordsEl = h('span');
     const pagesEl = h('span', { class: 'pages-label' });
     const markLayer = h('div', { class: 'page-marks', 'aria-hidden': 'true' });
@@ -589,7 +599,8 @@
       toolbar,
       h('div', { class: 'paper' },
         h('div', { class: 'chap-num' }, 'Chapter ' + (idx + 1) + ' of ' + chapters.length,
-          h('button', { class: 'mode-pill ' + mode, onclick: switchMode, title: 'Switch between Draft and Revise' }, mode === 'draft' ? 'Draft mode' : 'Revise mode', icon('downc'))),
+          h('button', { class: 'mode-pill ' + mode, onclick: switchMode, title: 'Switch between Draft and Revise' }, mode === 'draft' ? 'Draft mode' : 'Revise mode', icon('downc')),
+          ),
         fTitle,
         h('div', { class: 'editor' }, backdrop, markLayer, ta),
         h('div', { class: 'page-foot' }, pagesEl, wordsEl)),
@@ -731,6 +742,7 @@
       if (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph' || (e.inputType === 'insertText' && e.data == null)) continueList();
       refresh(); saver.changed();
       if (markers) markers.later();
+      updateUndoButtons();
     });
 
     // Pressing Enter on a list line starts the next item; Enter on an empty item ends the list.
@@ -1225,6 +1237,75 @@
       if (panelEditor) await panelEditor.stop();
       await saver.stop();
     };
+  }
+
+  // ---- Undo and redo ----
+  // The browser forgets its own undo history whenever the app changes the text (Format, Describe
+  // later, Replace…), so the editor keeps its own: every change, typed or not, can be undone.
+  function editHistory(ta, getExtra, setExtra, after) {
+    const proto = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
+    const undo = [], redo = [];
+    const LIMIT = 300;
+    let lastType = '', lastAt = 0, applying = false;
+    const state = () => ({ v: proto.get.call(ta), s: ta.selectionStart, e: ta.selectionEnd, x: getExtra() });
+    function record(force) {
+      redo.length = 0;
+      const st = state();
+      const top = undo[undo.length - 1];
+      if (top && top.v === st.v && top.x === st.x) return;
+      undo.push(st);
+      if (undo.length > LIMIT) undo.shift();
+    }
+    // Changes made by the app (toolbar, describe, replace) are always their own step.
+    Object.defineProperty(ta, 'value', {
+      configurable: true,
+      get() { return proto.get.call(ta); },
+      set(v) {
+        if (!applying && String(v) !== proto.get.call(ta)) { record(true); lastType = ''; }
+        proto.set.call(ta, v);
+      },
+    });
+    // Typing: one step per burst of the same kind of typing (a pause, a new line or switching
+    // between typing and deleting starts a new step).
+    ta.addEventListener('beforeinput', (e) => {
+      if (e.inputType === 'historyUndo') { e.preventDefault(); doUndo(); return; }
+      if (e.inputType === 'historyRedo') { e.preventDefault(); doRedo(); return; }
+      const kind = /^delete/.test(e.inputType) ? 'del' : /LineBreak|Paragraph/.test(e.inputType) ? 'nl' : /^insertText|Composition/.test(e.inputType) ? 'type' : e.inputType;
+      const now = Date.now();
+      if (kind !== lastType || kind === 'nl' || now - lastAt > 1200 || ta.selectionStart !== ta.selectionEnd) record();
+      lastType = kind; lastAt = now;
+    });
+    ta.addEventListener('keydown', (e) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (k === 'z' && !e.shiftKey) { e.preventDefault(); doUndo(); }
+      else if (k === 'y' || (k === 'z' && e.shiftKey)) { e.preventDefault(); doRedo(); }
+    });
+    function apply(st) {
+      applying = true;
+      proto.set.call(ta, st.v);
+      applying = false;
+      if (st.x !== getExtra()) setExtra(st.x);
+      ta.focus({ preventScroll: true });
+      ta.setSelectionRange(st.s, st.e);
+      lastType = '';
+      after();
+      const r = caretRect(ta, st.e);
+      if (r && (r.y < 130 || r.y + r.h > innerHeight - 80)) window.scrollBy(0, r.y - innerHeight / 3);
+    }
+    function doUndo() {
+      if (!undo.length) return false;
+      redo.push(state());
+      apply(undo.pop());
+      return true;
+    }
+    function doRedo() {
+      if (!redo.length) return false;
+      undo.push(state());
+      apply(redo.pop());
+      return true;
+    }
+    return { undo: doUndo, redo: doRedo, canUndo: () => undo.length > 0, canRedo: () => redo.length > 0, record };
   }
 
   // ---- Formatting marks in the editor ----

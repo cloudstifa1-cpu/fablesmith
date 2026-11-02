@@ -290,7 +290,7 @@ dialog hr { border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
 .chapter-row .text { text-decoration: none; color: inherit; padding: 4px 0; }
 .num { color: var(--muted); font-weight: 500; margin-right: 8px; }
 .type-ic { color: var(--accent); display: inline-flex; }
-.chap-num { color: var(--muted); font-size: .8rem; font-weight: 600; margin-bottom: 2px; }
+.chap-num { color: var(--muted); font-size: .8rem; font-weight: 600; margin-bottom: 2px; display: flex; align-items: center; gap: 10px; }
 .chap-nav { display: flex; justify-content: space-between; gap: 12px; margin: 4px 12px 16px; }
 .chap-nav .btn { flex: 1; padding: 0 12px; }
 .chap-nav .btn:disabled { opacity: .4; }
@@ -485,3 +485,8 @@ main.pages-main:has(.pv-flip) { padding-bottom: 0; overflow: hidden; }
   .find-act { padding: 0 9px; font-size: .85rem; }
   .find-everything { min-height: 34px; }
 }
+
+/* Undo / redo next to the Draft/Revise pill */
+.ur-btn svg { width: 20px; height: 20px; }
+@media (max-width: 480px) { .save-state { display: none; } .ur-btn { width: 38px; } }
+.ur-btn:disabled { opacity: .3; }
