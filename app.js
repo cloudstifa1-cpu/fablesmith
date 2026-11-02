@@ -54,6 +54,7 @@
     right: '<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>',
     upc: '<svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg>',
     downc: '<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>',
+    close: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
   };
 
   const TYPES = {
@@ -523,6 +524,7 @@
 
   // ---- Writing (#/write/:chapterId) ----
   let writeReturn = null;   // { chapterId, caret, scroll } when coming back from an entry
+  const findState = { q: '', r: '', matchCase: false, word: false, book: false }; // find & replace, remembered between chapters
   let pendingFind = null;   // { text, nth } from search: select that match on open
 
   let pagesFrom = null; // chapter the page view was opened from
@@ -548,7 +550,7 @@
       title: book.title, back: () => goBack(bookHash(book.id)),
       actions: [stateEl,
         iconBtn('pages', 'Page view', () => { pagesFrom = id; nav('#/pages/' + encodeURIComponent(book.id)); }),
-        iconBtn('search', 'Search', () => { searchState.scope = book.id; nav('#/search'); }),
+        iconBtn('search', 'Find and replace', () => openFind()),
         iconBtn('more', 'Options', () => optionsMenu(book.id))],
     });
 
@@ -574,7 +576,8 @@
         tool('format', 'Format', formatMenu),
         tool('pencil', 'Describe later', describeMenu),
         h('button', { class: 'tool', onmousedown: keepSel, onpointerdown: keepSel, onclick: nextPlaceholder, title: 'Jump to the next Describe later reminder' }, icon('jump'), phLabel),
-        h('span', { class: 'kbd-hint' }, 'Ctrl+L link · Ctrl+B bold · Ctrl+I italic · Ctrl+F search'))
+        tool('search', 'Find & replace', () => openFind()),
+        h('span', { class: 'kbd-hint' }, 'Ctrl+L link · Ctrl+B bold · Ctrl+I italic · Ctrl+F find · Ctrl+H replace'))
       : h('div', { class: 'toolbar compact' },
         tool('link', 'Link', createLink),
         tool('format', 'Format', formatMenu),
@@ -991,6 +994,163 @@
       if (span) span.scrollIntoView({ block: 'center' });
     }
 
+    // ---- Find and replace ----
+    // A bar under the toolbar. Finds in this chapter; Replace all can cover the whole book.
+    let findBar = null;
+    const fs = { list: [], at: -1 };
+    function findRe(flags) {
+      const q = findState.q;
+      if (!q) return null;
+      let src = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (findState.word) src = '(?<![\\p{L}\\p{N}_])' + src + '(?![\\p{L}\\p{N}_])';
+      return new RegExp(src, 'gu' + (findState.matchCase ? '' : 'i') + (flags || ''));
+    }
+    function findAll() {
+      const re = findRe();
+      fs.list = [];
+      if (re) { let m; while ((m = re.exec(ta.value))) { fs.list.push({ s: m.index, e: m.index + m[0].length }); if (!m[0]) re.lastIndex++; } }
+    }
+    function showHit(k, focusText) {
+      findAll();
+      const n = fs.list.length;
+      if (!n) { fs.at = -1; hit = null; paint(); updateFindCount(); return; }
+      fs.at = ((k % n) + n) % n;
+      const m = fs.list[fs.at];
+      hit = { s: m.s, e: m.e }; paint();
+      if (focusText) { ta.focus({ preventScroll: true }); ta.setSelectionRange(m.s, m.e); }
+      const mark = backdrop.querySelector('mark.hit');
+      if (mark) mark.scrollIntoView({ block: 'center' });
+      updateFindCount();
+    }
+    // The match at or after the cursor (so finding starts where you are).
+    function nearest() {
+      findAll();
+      const c = hit ? hit.s : ta.selectionStart || 0;
+      const k = fs.list.findIndex((m) => m.s >= c);
+      return k < 0 ? 0 : k;
+    }
+    let updateFindCount = () => {};
+    function openFind() {
+      if (findBar) { findBar.querySelector('input').focus(); findBar.querySelector('input').select(); return; }
+      const sel = ta.value.slice(ta.selectionStart, ta.selectionEnd);
+      if (sel && sel.length < 60 && !sel.includes('\n')) findState.q = sel;
+      const fIn = h('input', { type: 'search', class: 'find-in', placeholder: 'Find', value: findState.q, autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'search', 'aria-label': 'Find' });
+      const rIn = h('input', { type: 'text', class: 'find-in', placeholder: 'Replace with', value: findState.r, autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'done', 'aria-label': 'Replace with' });
+      const countEl = h('span', { class: 'find-count' });
+      const opt = (key, label) => h('button', { class: 'chip', 'aria-pressed': String(!!findState[key]), onclick: (e) => {
+        findState[key] = !findState[key]; e.currentTarget.setAttribute('aria-pressed', String(findState[key])); showHit(nearest());
+      } }, label);
+      const scopeBtn = h('button', { class: 'chip', 'aria-pressed': String(findState.book), onclick: (e) => {
+        findState.book = !findState.book; e.currentTarget.setAttribute('aria-pressed', String(findState.book)); updateFindCount();
+      } }, 'Whole book');
+      updateFindCount = () => {
+        const n = fs.list.length;
+        countEl.textContent = !findState.q ? '' : n ? (fs.at + 1) + ' of ' + n : 'None here';
+      };
+      const small = (ic, label, fn) => h('button', { class: 'icon-btn find-btn', 'aria-label': label, title: label, onmousedown: keepSel, onclick: fn }, icon(ic));
+      findBar = h('div', { class: 'find-bar' },
+        h('div', { class: 'find-row' }, fIn, countEl,
+          small('upc', 'Previous match', () => showHit(fs.at < 0 ? nearest() - 1 : fs.at - 1)),
+          small('downc', 'Next match', () => showHit(fs.at < 0 ? nearest() : fs.at + 1)),
+          small('close', 'Close find', closeFind)),
+        h('div', { class: 'find-row' }, rIn,
+          h('button', { class: 'btn secondary find-act', onclick: replaceOne }, 'Replace'),
+          h('button', { class: 'btn find-act', onclick: replaceAll }, 'Replace all')),
+        h('div', { class: 'find-row find-opts' }, opt('matchCase', 'Match case'), opt('word', 'Whole words'), scopeBtn,
+          h('button', { class: 'text-btn find-everything', onclick: () => { searchState.scope = book.id; searchState.q = findState.q; nav('#/search'); } }, icon('search'), 'Search all books')));
+      fIn.addEventListener('input', debounce(() => { findState.q = fIn.value; showHit(nearest()); }, 200));
+      fIn.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); showHit(fs.at < 0 ? nearest() : fs.at + (e.shiftKey ? -1 : 1)); }
+        if (e.key === 'Escape') closeFind();
+      });
+      rIn.addEventListener('input', () => { findState.r = rIn.value; });
+      rIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); replaceOne(); } if (e.key === 'Escape') closeFind(); });
+      toolbar.classList.add('finding');
+      toolbar.append(findBar);
+      fIn.focus(); fIn.select();
+      if (findState.q) showHit(nearest()); else updateFindCount();
+    }
+    function closeFind() {
+      if (!findBar) return;
+      findBar.remove(); findBar = null; toolbar.classList.remove('finding');
+      const keep = hit; hit = null; paint();
+      if (keep) { ta.focus({ preventScroll: true }); ta.setSelectionRange(keep.s, keep.e); }
+    }
+    // Replacing inside a described passage keeps its link to the questions.
+    function fixDescribed(recs, re, r) { for (const rec of recs) if (rec.text) rec.text = rec.text.replace(re, () => r); }
+    function replaceOne() {
+      findAll();
+      if (!fs.list.length) { toast('Nothing to replace in this chapter.'); return; }
+      if (fs.at < 0 || !fs.list[fs.at] || !hit || fs.list[fs.at].s !== hit.s) { showHit(nearest()); return; } // first show it, then replace
+      const m = fs.list[fs.at], r = findState.r, v = ta.value, y = window.scrollY;
+      for (const d of dRanges) if (m.s >= d.s && m.e <= d.e) d.rec.text = v.slice(d.s, m.s) + r + v.slice(m.e, d.e);
+      saveDescribed();
+      ta.value = v.slice(0, m.s) + r + v.slice(m.e);
+      hit = null; refresh(); saver.changed(); if (markers) markers.later();
+      window.scrollTo(0, y);
+      // Go on to the next one after the replaced words.
+      findAll();
+      const k = fs.list.findIndex((x) => x.s >= m.s + r.length);
+      if (fs.list.length) showHit(k < 0 ? 0 : k); else { fs.at = -1; updateFindCount(); toast('All replaced.'); }
+    }
+    async function replaceAll() {
+      const re = findRe();
+      if (!re) return;
+      const r = findState.r;
+      findAll();
+      const here = fs.list.length;
+      const y = window.scrollY;
+      if (!findState.book) {
+        if (!here) { toast('Nothing to replace in this chapter.'); return; }
+        const old = ta.value, oldDesc = JSON.stringify(described);
+        fixDescribed(described, findRe(), r); saveDescribed();
+        ta.value = old.replace(re, () => r);
+        hit = null; refresh(); saver.changed(); if (markers) markers.later(); showHit(0);
+        window.scrollTo(0, y);
+        toast('Replaced ' + plural(here, 'time') + ' in this chapter.', { label: 'Undo', fn: () => {
+          ta.value = old; described = JSON.parse(oldDesc); saveDescribed();
+          hit = null; refresh(); saver.changed(); if (markers) markers.later(); showHit(nearest());
+        } });
+        return;
+      }
+      // Whole book: count first and ask, since it changes chapters you can't see.
+      await saver.flush();
+      const others = [];
+      let total = here;
+      for (const c of await DB.bookChapters(book.id)) {
+        if (c.id === id) continue;
+        const n = (c.body.match(findRe()) || []).length;
+        if (n) { others.push({ c, n }); total += n; }
+      }
+      if (!total) { toast('Nothing to replace in this book.'); return; }
+      const chs = others.length + (here ? 1 : 0);
+      const ok = await confirmBox({ title: 'Replace in the whole book?',
+        message: 'Replace "' + findState.q + '" with "' + (r || '(nothing)') + '" ' + plural(total, 'time') + ' in ' + plural(chs, 'chapter') + '. You can undo it right after.', ok: 'Replace all' });
+      if (!ok) { window.scrollTo(0, y); return; }
+      const undo = [];
+      for (const { c } of others) {
+        const recs = (await DB.getSetting('desc:' + c.id)) || [];
+        undo.push({ id: c.id, body: c.body, desc: JSON.stringify(recs) });
+        fixDescribed(recs, findRe(), r);
+        await DB.updateChapter(c.id, { body: c.body.replace(findRe(), () => r) });
+        if (recs.length) await DB.setSetting('desc:' + c.id, recs);
+      }
+      const old = ta.value, oldDesc = JSON.stringify(described);
+      if (here) {
+        fixDescribed(described, findRe(), r); saveDescribed();
+        ta.value = old.replace(findRe(), () => r);
+        hit = null; refresh(); saver.changed(); if (markers) markers.later();
+        await saver.flush();
+      }
+      showHit(0); window.scrollTo(0, y);
+      toast('Replaced ' + plural(total, 'time') + ' in ' + plural(chs, 'chapter') + '.', { label: 'Undo', fn: async () => {
+        for (const u of undo) { await DB.updateChapter(u.id, { body: u.body }); await DB.setSetting('desc:' + u.id, JSON.parse(u.desc)); }
+        if (here) { ta.value = old; described = JSON.parse(oldDesc); saveDescribed(); hit = null; refresh(); saver.changed(); if (markers) markers.later(); }
+        await saver.flush();
+        toast('Undone. Everything is back the way it was.');
+      } });
+    }
+
     async function jumpMenu() {
       const v = await actionSheet('Jump to chapter', chapters.map((c, i) => ({
         label: (i + 1) + '. ' + chapterName(c, i), sub: plural(i === idx ? DB.words(ta.value) : c.words, 'word'),
@@ -1049,7 +1209,8 @@
       const k = e.key.toLowerCase();
       if (k === 'l') { e.preventDefault(); createLink(); }
       else if ((k === 'b' || k === 'i') && document.activeElement === ta) { e.preventDefault(); applyFormat(k === 'b' ? 'bold' : 'italic', ta.selectionStart, ta.selectionEnd); }
-      else if (k === 'f') { e.preventDefault(); searchState.scope = book.id; nav('#/search'); }
+      else if (k === 'f' && e.shiftKey) { e.preventDefault(); searchState.scope = book.id; nav('#/search'); }
+      else if (k === 'f' || k === 'h') { e.preventDefault(); openFind(); }
       else if (k === 's') { e.preventDefault(); saver.flush().then(() => toast('Saved.')); }
     };
     document.addEventListener('keydown', onKey);

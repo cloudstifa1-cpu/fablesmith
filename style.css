@@ -465,3 +465,23 @@ main.pages-main:has(.pv-flip) { padding-bottom: 0; overflow: hidden; }
   #print-root .pv-page { transform: none !important; }
   #print-root .pv-ph { background: none; }
 }
+
+/* ---- Find and replace bar (under the writing toolbar) ---- */
+.toolbar.finding { flex-wrap: wrap; }
+.find-bar { flex: 1 1 100%; min-width: 0; max-width: 100%; display: flex; flex-direction: column; gap: 6px; padding-top: 6px; border-top: 1px solid var(--line); margin-top: 2px; }
+.find-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.find-row.find-opts { flex-wrap: wrap; gap: 6px; }
+.find-opts .chip { min-height: 34px; padding: 0 12px; font-size: .85rem; }
+.find-opts .chip[aria-pressed="false"] { background: var(--surface); color: var(--fg); border-color: var(--line); }
+.find-in { flex: 1 1 auto; min-width: 0; height: 40px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--fg); font-size: 1rem; }
+.find-in:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.find-count { flex: none; font-size: .8rem; color: var(--muted); min-width: 4.5em; text-align: center; }
+.find-btn { flex: none; width: 40px; height: 40px; }
+.find-act { flex: none; min-height: 40px; padding: 0 12px; font-size: .9rem; }
+.find-everything { margin-left: auto; }
+@media (max-width: 600px) {
+  .find-count { min-width: 0; font-size: .75rem; }
+  .find-btn { width: 34px; }
+  .find-act { padding: 0 9px; font-size: .85rem; }
+  .find-everything { min-height: 34px; }
+}
