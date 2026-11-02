@@ -9,7 +9,7 @@
   'use strict';
 
   // Settings that belong to this device only (look, last place, sync and lock setup).
-  const LOCAL_KEY = /^(theme|cursorPad|pageMarkers|lastChapter|writeMode|sync|lock|dev:|update|backup|focus|readAloud)/;
+  const LOCAL_KEY = /^(theme|cursorPad|pageMarkers|lastChapter|writeMode|sync|lock|dev:|update|backup|focus|readAloud|revise)/;
   const STORES = ['books', 'chapters', 'notes'];
 
   // ---- The app wrapper (Windows/Mac or Android) does the file work ----

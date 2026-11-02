@@ -14,7 +14,7 @@ TMP="$(mktemp -d)"
 PY="$(command -v python3 || command -v python)"
 rm -rf "$OUT" && mkdir -p "$OUT/icons" "$OUT/fonts" "$OUT/lib"
 
-cat "$ROOT/db.js" "$ROOT/links.js" "$ROOT/format.js" "$ROOT/docx.js" "$ROOT/books.js" "$ROOT/sync.js" "$ROOT/app.js" > "$TMP/bundle.js"
+cat "$ROOT/db.js" "$ROOT/links.js" "$ROOT/format.js" "$ROOT/docx.js" "$ROOT/books.js" "$ROOT/sync.js" "$ROOT/revise.js" "$ROOT/app.js" > "$TMP/bundle.js"
 "$JSTOOLS/node_modules/.bin/terser" "$TMP/bundle.js" --compress --mangle --toplevel \
   --mangle-props "regex=/^(findLinks|selectedWord|countMentions|PH_RE|PH|MIN_LEN|lookup|types|listNoteMeta|eachNote|eachChapter|bookChapters)$/" \
   -o "$TMP/bundle.min.js"
@@ -35,7 +35,7 @@ PY
 import re, sys
 h = open(sys.argv[1], encoding='utf-8').read()
 h = re.sub(r'\s*<link rel="manifest"[^>]*>', '', h)
-h = re.sub(r'\s*<script src="(db|links|format|docx|books|sync)\.js"></script>', '', h)
+h = re.sub(r'\s*<script src="(db|links|format|docx|books|sync|revise)\.js"></script>', '', h)
 import time
 v = str(int(time.time()))
 h = h.replace('href="style.css"', 'href="style.css?v=' + v + '"').replace('src="app.js"', 'src="app.js?v=' + v + '"')

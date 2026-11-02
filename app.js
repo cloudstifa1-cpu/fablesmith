@@ -608,6 +608,7 @@
         tool('pencil', 'Describe later', describeMenu),
         h('button', { class: 'tool', onmousedown: keepSel, onpointerdown: keepSel, onclick: nextPlaceholder, title: 'Jump to the next Describe later reminder' }, icon('jump'), phLabel),
         tool('search', 'Find & replace', () => openFind()),
+        tool('check', 'Checks', () => toggleChecks()),
         h('span', { class: 'kbd-hint' }, 'Ctrl+L link · Ctrl+B bold · Ctrl+I italic · Ctrl+F find · Ctrl+H replace'))
       : h('div', { class: 'toolbar compact' },
         tool('link', 'Link', createLink),
@@ -695,6 +696,7 @@
       let m;
       while ((m = Links.PH_RE.exec(t))) marks.push({ s: m.index, e: m.index + m[0].length, cls: 'ph', ph: m.index });
       for (const f of formatMarks(t)) marks.push(f);
+      if (checks) for (const x of Revise.find(t, checks.kinds)) marks.push({ s: x.s, e: x.e, cls: 'rv rv-' + x.kind });
       // Described passages: a different underline, around (not over) links and markings inside them.
       dRanges = [];
       for (const rec of described) {
@@ -738,7 +740,7 @@
       todayEl.classList.toggle('met', !!dailyGoal && t >= dailyGoal);
       phLabel.textContent = '[ ] ' + (ta.value.match(Links.PH_RE) || []).length;
     }
-    function refresh() { paint(); counts(); showInChapter(); }
+    function refresh() { paint(); counts(); showInChapter(); if (checks) checks.update(); }
 
     const saver = autosave(() => DB.updateChapter(id, { title: fTitle.value, body: ta.value }), stateEl);
     currentFlush = () => saver.flush();
@@ -1109,7 +1111,7 @@
     }
     function closeFind() {
       if (!findBar) return;
-      findBar.remove(); findBar = null; toolbar.classList.remove('finding');
+      findBar.remove(); findBar = null; if (!checks) toolbar.classList.remove('finding');
       const keep = hit; hit = null; paint();
       if (keep) { ta.focus({ preventScroll: true }); ta.setSelectionRange(keep.s, keep.e); }
     }
@@ -1191,6 +1193,80 @@
       } });
     }
 
+    // ---- Revision checks (Revise mode) ----
+    let checks = null;
+    async function toggleChecks(force) {
+      if (checks && force !== true) { closeChecks(); return; }
+      if (mode !== 'revise') {
+        const ok = await confirmBox({ title: 'Revision checks are part of Revise mode', message: 'Draft mode is for getting words down without anything pointing at them. Switch this chapter to Revise mode and turn the checks on?', ok: 'Switch to Revise' });
+        if (!ok) return;
+        await DB.setSetting('revise:on', true);
+        switchMode();
+        return;
+      }
+      openChecks();
+    }
+    async function openChecks() {
+      if (checks) return;
+      const saved = await DB.getSetting('revise:kinds');
+      const kinds = new Set(Array.isArray(saved) ? saved : Object.keys(Revise.KINDS));
+      const tipEl = h('p', { class: 'checks-tip' }, 'Tap a check to show or hide it. Nothing is changed for you; these are only hints.');
+      const chips = {};
+      const row = h('div', { class: 'find-row find-opts' });
+      for (const k of Object.keys(Revise.KINDS)) {
+        chips[k] = h('button', { class: 'chip rv-chip rv-' + k, 'aria-pressed': String(kinds.has(k)), onclick: () => {
+          if (kinds.has(k)) kinds.delete(k); else kinds.add(k);
+          chips[k].setAttribute('aria-pressed', String(kinds.has(k)));
+          tipEl.textContent = Revise.KINDS[k].tip;
+          DB.setSetting('revise:kinds', [...kinds]);
+          paint(); checks.update();
+        } });
+        row.append(chips[k]);
+      }
+      const topEl = h('div', { class: 'find-row find-opts top-words' });
+      const bar = h('div', { class: 'find-bar checks-bar' },
+        h('div', { class: 'find-row' }, h('b', { class: 'checks-title' }, 'Revision checks'),
+          h('button', { class: 'btn secondary find-act', onclick: nextIssue }, 'Next one'),
+          h('button', { class: 'icon-btn find-btn', 'aria-label': 'Close checks', title: 'Close checks', onclick: () => closeChecks() }, icon('close'))),
+        row, tipEl, topEl);
+      checks = {
+        kinds, bar,
+        update: debounce(() => {
+          if (!checks) return;
+          const all = Revise.find(ta.value, null);
+          const n = {}; for (const x of all) n[x.kind] = (n[x.kind] || 0) + 1;
+          for (const k of Object.keys(chips)) chips[k].textContent = Revise.KINDS[k].label + ' · ' + (n[k] || 0);
+          const top = Revise.topWords(ta.value, 10);
+          topEl.replaceChildren(h('span', { class: 'sub' }, top.length ? 'Most used:' : ''), ...top.map(([w, c]) => h('button', { class: 'chip', title: 'Find "' + w + '"', onclick: () => { findState.q = w; findState.word = true; if (findBar) closeFind(); openFind(); } }, w + ' · ' + c)));
+        }, 150),
+      };
+      checks.update();
+      toolbar.classList.add('finding');
+      toolbar.append(bar);
+      DB.setSetting('revise:on', true);
+      paint();
+    }
+    function closeChecks(keepSetting) {
+      if (!checks) return;
+      checks.bar.remove(); checks = null;
+      if (!findBar) toolbar.classList.remove('finding');
+      if (!keepSetting) DB.setSetting('revise:on', false);
+      paint();
+    }
+    // Select the next highlighted hint after the cursor.
+    function nextIssue() {
+      if (!checks) return;
+      const all = Revise.find(ta.value, checks.kinds);
+      if (!all.length) { toast('Nothing to look at for the checks that are on.'); return; }
+      const c = ta.selectionEnd || 0;
+      const x = all.find((y) => y.s >= c && !(y.s === ta.selectionStart && y.e === ta.selectionEnd)) || all[0];
+      ta.focus({ preventScroll: true }); ta.setSelectionRange(x.s, x.e);
+      const r = caretRect(ta, x.s);
+      if (r) window.scrollBy(0, r.y - innerHeight / 3);
+      const tip = checks.bar.querySelector('.checks-tip');
+      tip.textContent = Revise.KINDS[x.kind].label + ': ' + Revise.KINDS[x.kind].tip;
+    }
+
     // ---- Saved versions ----
     // A version is saved when the chapter opens, every 15 minutes while writing, and when you leave.
     let snapText = ta.value;
@@ -1205,11 +1281,13 @@
     // The ⋯ menu on the writing screen.
     async function writeMenu() {
       const items = [
+        { label: 'Revision checks' + (checks ? ': On' : ''), sub: 'Repeated words, filter words, adverbs, passive voice, long sentences', icon: 'check', value: 'checks' },
         { label: 'Version history', sub: 'Earlier versions of this chapter, saved automatically', icon: 'undo', value: 'history' },
       ];
       items.push({ sep: true }, { label: 'Options', sub: 'Light or dark, page view, page setup, cursor pad', icon: 'setup', value: 'options' });
       const v = await actionSheet(fTitle.value || 'This chapter', items);
-      if (v === 'history') { await saver.flush(); await snapNow('auto'); nav('#/history/' + encodeURIComponent(id)); }
+      if (v === 'checks') toggleChecks();
+      else if (v === 'history') { await saver.flush(); await snapNow('auto'); nav('#/history/' + encodeURIComponent(id)); }
       else if (v === 'options') optionsMenu(book.id);
     }
 
@@ -1255,6 +1333,7 @@
       window.scrollTo(0, writeReturn.scroll);
     }
     writeReturn = null;
+    if (mode === 'revise' && (await DB.getSetting('revise:on'))) openChecks();
     if (await padOn()) view.append(cursorPad(ta));
     let markers = null;
     const fullChapters = (await DB.getSetting('pageMarkers')) === false ? null : await DB.bookChapters(book.id);

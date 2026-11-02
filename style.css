@@ -546,3 +546,29 @@ main.goals-main { max-width: 760px; margin: 0 auto; padding: 8px 0 60px; }
 .today-foot { border: 0; background: none; color: var(--muted); font: inherit; padding: 0; cursor: pointer; }
 .today-foot.met { color: var(--accent); font-weight: 700; }
 .lbl { display: block; margin: 10px 0 4px; font-weight: 600; font-size: .9rem; }
+
+/* ---- Revision checks ---- */
+.rv { text-decoration-line: underline; text-decoration-style: wavy; text-decoration-thickness: 1.5px; text-underline-offset: 4px; text-decoration-skip-ink: none; }
+.rv-repeat { text-decoration-color: #9b59d0; }
+.rv-filter { text-decoration-color: #10a38a; }
+.rv-adverb { text-decoration-color: #e08a1e; }
+.rv-weak { text-decoration-color: #8a94a6; }
+.rv-passive { text-decoration-color: #3a7bd5; }
+.rv-tags { text-decoration-color: #d94f8a; }
+.rv-long { text-decoration: none; background: rgba(224, 180, 40, .16); border-radius: 2px; }
+.rv-chip::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 50%; background: currentColor; vertical-align: -1px; }
+.rv-chip.rv-repeat::before { background: #9b59d0; } .rv-chip.rv-filter::before { background: #10a38a; }
+.rv-chip.rv-adverb::before { background: #e08a1e; } .rv-chip.rv-weak::before { background: #8a94a6; }
+.rv-chip.rv-passive::before { background: #3a7bd5; } .rv-chip.rv-tags::before { background: #d94f8a; }
+.rv-chip.rv-long::before { background: rgba(224, 180, 40, .7); }
+.find-opts .rv-chip[aria-pressed="true"] { background: var(--surface); color: var(--fg); border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.find-opts .rv-chip[aria-pressed="false"] { opacity: .55; }
+.checks-title { flex: 1; }
+.checks-tip { margin: 0; color: var(--muted); font-size: .85rem; line-height: 1.4; }
+.top-words .sub { font-size: .8rem; }
+.top-words .chip { min-height: 30px; font-size: .8rem; }
+@media (max-width: 600px) {
+  .checks-bar .find-opts { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+  .checks-bar .find-opts .chip { flex: none; }
+  .checks-tip { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: .8rem; }
+}
