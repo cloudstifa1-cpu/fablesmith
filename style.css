@@ -520,3 +520,29 @@ main.sync-main { max-width: 760px; margin: 0 auto; padding: 8px 0 60px; }
 .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 10px; }
 .btn-row .btn { display: inline-flex; align-items: center; gap: 6px; }
 .btn-row .btn svg { width: 18px; height: 18px; }
+
+/* ---- Goals ---- */
+.today-card { display: block; width: calc(100% - 24px); margin: 4px 12px 8px; padding: 12px 14px; text-align: left; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--fg); font: inherit; }
+.sync-card .today-card { width: 100%; margin: 0 0 10px; }
+.today-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.today-top b { font-size: 1.15rem; }
+.streak { color: var(--accent); font-weight: 700; font-size: .9rem; }
+.progress { height: 8px; margin-top: 8px; border-radius: 4px; background: var(--chip); overflow: hidden; }
+.progress i { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
+.book-goal { margin: 4px 16px 4px; padding: 10px 0; }
+.goal-book { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.goal-book:last-child { border-bottom: 0; }
+.goal-book .book-goal { margin: 0; padding: 4px 0 0; }
+main.goals-main { max-width: 760px; margin: 0 auto; padding: 8px 0 60px; }
+.chart { position: relative; display: flex; align-items: flex-end; gap: 3px; height: 140px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.chart .col { flex: 1; height: 100%; display: flex; align-items: flex-end; }
+.chart .col i { display: block; width: 100%; min-height: 2px; background: var(--muted); opacity: .45; border-radius: 3px 3px 0 0; }
+.chart .col.met i { background: var(--accent); opacity: 1; }
+.chart .goal-line { position: absolute; left: 0; right: 0; border-top: 2px dashed var(--accent); opacity: .6; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; margin-top: 12px; }
+.stats div { display: flex; flex-direction: column; }
+.stats b { font-size: 1.3rem; }
+.stats span { color: var(--muted); font-size: .85rem; }
+.today-foot { border: 0; background: none; color: var(--muted); font: inherit; padding: 0; cursor: pointer; }
+.today-foot.met { color: var(--accent); font-weight: 700; }
+.lbl { display: block; margin: 10px 0 4px; font-weight: 600; font-size: .9rem; }

@@ -118,6 +118,8 @@
       if ('title' in changes) b.title = clean(changes.title, 'Untitled book');
       if ('lastChapter' in changes) b.lastChapter = changes.lastChapter;
       if ('format' in changes) b.format = Object.assign({}, b.format || {}, changes.format);
+      if ('goal' in changes) b.goal = changes.goal;
+      if ('details' in changes) b.details = Object.assign({}, b.details || {}, changes.details);
       if (!changes.quiet) b.updated = Date.now();
       s.put(b);
       return b;
@@ -161,12 +163,31 @@
     });
     return ch;
   }
+  // Words written today are counted per device (so two devices never overwrite each other's count).
+  const dayKey = (t) => { const d = new Date(t || Date.now()); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+  let deviceId = null;
+  async function devId() {
+    if (deviceId) return deviceId;
+    let v = await getSetting('dev:id');
+    if (!v) { v = uid().slice(0, 8); await setSetting('dev:id', v); }
+    return (deviceId = v);
+  }
   async function updateChapter(id, changes) {
-    return tx(['chapters', 'books'], 'readwrite', async (c, b) => {
+    const dev = 'body' in changes && !changes.noCount ? await devId() : null;
+    return tx(['chapters', 'books', 'settings'], 'readwrite', async (c, b, st) => {
       const ch = await req(c.get(id));
       if (!ch) throw new Error('Chapter not found');
       if ('title' in changes) ch.title = String(changes.title);
-      if ('body' in changes) ch.body = String(changes.body);
+      if ('body' in changes) {
+        const before = words(ch.body);
+        ch.body = String(changes.body);
+        const added = words(ch.body) - before;
+        if (dev && added !== 0) { // net words: cutting and then undoing the cut evens out
+          const key = 'words:' + dayKey() + ':' + dev;
+          const cur = await req(st.get(key));
+          st.put({ key, value: ((cur && cur.value) || 0) + added, at: Date.now() });
+        }
+      }
       ch.updated = Date.now();
       c.put(ch);
       const book = await req(b.get(ch.book_id));
@@ -241,6 +262,15 @@
   // ---- Settings ----
   async function getSetting(key) { const r = await tx('settings', 'readonly', (s) => req(s.get(key))); return r ? r.value : undefined; }
   async function setSetting(key, value) { await tx('settings', 'readwrite', (s) => { s.put({ key, value, at: Date.now() }); }); }
+
+  // ---- Words written per day (all devices added together) ----
+  async function wordsByDay() {
+    const all = await tx('settings', 'readonly', (s) => req(s.getAll(IDBKeyRange.bound('words:', 'words:\uffff'))));
+    const out = new Map();
+    for (const x of all) { const day = x.key.slice(6, 16); out.set(day, (out.get(day) || 0) + (x.value || 0)); }
+    for (const [k, v] of out) if (v < 0) out.set(k, 0);
+    return out;
+  }
 
   // ---- Trash ----
   // Deleted books and chapters, plus deleted vault entries (which stay in place, marked deleted).
@@ -356,6 +386,6 @@
     createNote, getNote, updateNote, listNoteMeta, eachNote,
     getSetting, setSetting, exportAll, importAll,
     listTrash, restoreTrash, purgeTrash, emptyTrash, TRASH_DAYS,
-    addSnapshot, listSnapshots, getSnapshot, lastSnapshotAt, uid, tx, req, toMeta,
+    addSnapshot, listSnapshots, getSnapshot, lastSnapshotAt, uid, tx, req, toMeta, wordsByDay, dayKey,
   };
 })();

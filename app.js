@@ -55,6 +55,7 @@
     upc: '<svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg>',
     downc: '<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>',
     close: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+    target: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><path d="M12 12h.01"/></svg>',
     undo: '<svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>',
     redo: '<svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg>',
   };
@@ -238,6 +239,7 @@
     if (location.hash.startsWith('#/vault')) return { name: 'vault' };
     if (location.hash.startsWith('#/trash')) return { name: 'trash' };
     if (location.hash.startsWith('#/sync')) return { name: 'sync' };
+    if (location.hash.startsWith('#/goals')) return { name: 'goals' };
     return { name: 'library' };
   }
   function setBar({ title, back, actions = [] }) {
@@ -262,6 +264,7 @@
       else if (r.name === 'vault') await showVault(token);
       else if (r.name === 'trash') await showTrash(token);
       else if (r.name === 'sync') await showSync(token);
+      else if (r.name === 'goals') await showGoals(token);
       else if (r.name === 'history') await showHistory(r.id, token);
       else if (r.name === 'pages') await showPages(r.id, token);
       else if (r.name === 'ebook') await showPages(r.id, token, true);
@@ -282,7 +285,7 @@
   const SORTS = { recent: 'Last edited', title: 'Title A–Z', newest: 'Newest first' };
 
   async function showLibrary(token) {
-    const [books, lastId, savedSort] = await Promise.all([DB.listBooks(), DB.getSetting('lastChapter'), DB.getSetting('librarySort')]);
+    const [books, lastId, savedSort, today] = await Promise.all([DB.listBooks(), DB.getSetting('lastChapter'), DB.getSetting('librarySort'), goalStatus()]);
     if (savedSort) librarySort = savedSort;
     const last = lastId ? await DB.getChapter(lastId) : null;
     const lastBook = last ? books.find((b) => b.id === last.book_id) : null;
@@ -300,6 +303,7 @@
       last && lastBook ? h('button', { class: 'continue', onclick: () => nav(writeHash(last.id)) },
         h('span', { class: 'si-text' }, h('small', null, 'Continue writing'), h('b', null, lastBook.title), h('span', null, last.title || 'Untitled chapter')),
         icon('next')) : null,
+      books.length ? todayCard(today) : null,
       h('div', { class: 'section-head' }, h('span', null, books.length ? plural(books.length, 'book') : ''), sortBtn),
       listEl,
       h('button', { class: 'btn fab', onclick: newBook }, icon('plus'), 'New book'));
@@ -344,6 +348,7 @@
       { label: 'Page view', sub: 'See it as finished pages', icon: 'pages', value: 'pages' },
       { label: 'Page setup', sub: 'Page size, font, spacing, margins', icon: 'setup', value: 'setup' },
       { label: 'Rename', icon: 'edit', value: 'rename' },
+      { label: 'Word goal and finish date', icon: 'target', value: 'goal' },
       { label: 'Preview as ebook', sub: 'See it the way an e-reader shows it', icon: 'book', value: 'ebookview' },
       { label: 'Export as ebook (.epub)', sub: 'For Kindle, Apple Books, Google Play Books, Kobo', icon: 'book', value: 'epub' },
       { label: 'Export as PDF', sub: 'Looks exactly like Page view', icon: 'pages', value: 'pdf' },
@@ -360,6 +365,8 @@
       await exportPdf(b.id);
     } else if (v === 'epub') {
       await exportEpub(b.id);
+    } else if (v === 'goal') {
+      if (await setBookGoal(b.id)) route();
     } else if (v === 'ebookview') {
       nav('#/ebook/' + encodeURIComponent(b.id));
     } else if (v === 'docx' || v === 'txt') {
@@ -458,6 +465,7 @@
     const v = await actionSheet(APP, [
       { label: 'Open a document', sub: 'Word, PDF, ePub, text or Markdown, as a new book you can type in', icon: 'upload', value: 'open' },
       { label: 'Options', sub: 'Light or dark, page markers, cursor pad', icon: 'setup', value: 'options' },
+      { label: 'Goals and streaks', sub: 'Words a day, days in a row, book deadlines', icon: 'target', value: 'goals' },
       { label: 'Trash', sub: 'Deleted books, chapters and vault entries, kept ' + DB.TRASH_DAYS + ' days', icon: 'trash', value: 'trash' },
       { label: 'Backups and sync', sub: Sync.available ? 'Automatic backups, and syncing your phone and computer' : 'Save or restore a backup file', icon: 'download', value: 'sync' },
       { label: 'About Writer and updates', sub: 'Version, and checking for a new one', icon: 'book', value: 'about' },
@@ -466,6 +474,8 @@
       pickDocument();
     } else if (v === 'trash') {
       nav('#/trash');
+    } else if (v === 'goals') {
+      nav('#/goals');
     } else if (v === 'options') {
       optionsMenu(null);
     } else if (v === 'sync') {
@@ -493,6 +503,7 @@
     view.replaceChildren(
       lastCh ? h('button', { class: 'continue', onclick: () => nav(writeHash(lastCh.id)) },
         h('span', { class: 'si-text' }, h('small', null, 'Continue writing'), h('b', null, lastCh.title || 'Untitled chapter')), icon('next')) : null,
+      bookGoalLine(book, total),
       h('div', { class: 'section-head' }, h('span', null, plural(chapters.length, 'chapter') + ' · ' + plural(total, 'word'))),
       h('div', { class: 'list' }, ...chapters.map((c, i) => h('div', { class: 'row chapter-row' },
         h('a', { class: 'text', href: writeHash(c.id), onclick: (e) => { e.preventDefault(); nav(writeHash(c.id)); } },
@@ -580,6 +591,11 @@
     updateUndoButtons();
     stateEl.after(undoBtn, redoBtn);
     const wordsEl = h('span');
+    // Today's words, live: what was already counted today plus what this visit adds.
+    const todayEl = h('button', { class: 'today-foot', onclick: () => nav('#/goals'), title: 'Goals' });
+    const startWords = DB.words(ch.body);
+    let todayBase = 0, dailyGoal = 0;
+    goalStatus().then((st) => { todayBase = st.today; dailyGoal = st.goal; counts(); });
     const pagesEl = h('span', { class: 'pages-label' });
     const markLayer = h('div', { class: 'page-marks', 'aria-hidden': 'true' });
     const phLabel = h('span', null, '[ ] 0');
@@ -608,7 +624,7 @@
           ),
         fTitle,
         h('div', { class: 'editor' }, backdrop, markLayer, ta),
-        h('div', { class: 'page-foot' }, pagesEl, wordsEl)),
+        h('div', { class: 'page-foot' }, pagesEl, todayEl, wordsEl)),
       h('div', { class: 'chap-nav' },
         h('button', { class: 'btn secondary', disabled: !prevC, onclick: () => prevC && replace(writeHash(prevC.id)) }, icon('prev'), 'Previous'),
         nextC ? h('button', { class: 'btn secondary', onclick: () => replace(writeHash(nextC.id)) }, 'Next chapter', icon('next'))
@@ -717,6 +733,9 @@
     function counts() {
       const n = DB.words(ta.value);
       wordsEl.textContent = plural(n, 'word');
+      const t = Math.max(0, todayBase + n - startWords);
+      todayEl.textContent = 'Today ' + fmt(t) + (dailyGoal ? ' / ' + fmt(dailyGoal) : '');
+      todayEl.classList.toggle('met', !!dailyGoal && t >= dailyGoal);
       phLabel.textContent = '[ ] ' + (ta.value.match(Links.PH_RE) || []).length;
     }
     function refresh() { paint(); counts(); showInChapter(); }
@@ -1152,7 +1171,7 @@
         undo.push({ id: c.id, body: c.body, desc: JSON.stringify(recs) });
         await DB.addSnapshot(c, 'before-replace');
         fixDescribed(recs, findRe(), r);
-        await DB.updateChapter(c.id, { body: c.body.replace(findRe(), () => r) });
+        await DB.updateChapter(c.id, { body: c.body.replace(findRe(), () => r), noCount: true });
         if (recs.length) await DB.setSetting('desc:' + c.id, recs);
       }
       const old = ta.value, oldDesc = JSON.stringify(described);
@@ -1165,7 +1184,7 @@
       }
       showHit(0); window.scrollTo(0, y);
       toast('Replaced ' + plural(total, 'time') + ' in ' + plural(chs, 'chapter') + '.', { label: 'Undo', fn: async () => {
-        for (const u of undo) { await DB.updateChapter(u.id, { body: u.body }); await DB.setSetting('desc:' + u.id, JSON.parse(u.desc)); }
+        for (const u of undo) { await DB.updateChapter(u.id, { body: u.body, noCount: true }); await DB.setSetting('desc:' + u.id, JSON.parse(u.desc)); }
         if (here) { ta.value = old; described = JSON.parse(oldDesc); saveDescribed(); hit = null; refresh(); saver.changed(); if (markers) markers.later(); }
         await saver.flush();
         toast('Undone. Everything is back the way it was.');
@@ -2040,6 +2059,118 @@
     render();
   }
 
+  // ---- Goals: words per day, streaks, book deadlines ----
+  async function goalStatus() {
+    const [days, goal] = await Promise.all([DB.wordsByDay(), DB.getSetting('goal:daily')]);
+    const g = +goal || 0;
+    const today = DB.dayKey();
+    const met = (w) => (g ? w >= g : w > 0);
+    // Streak: days in a row that met the goal (today counts once it's met; otherwise it starts yesterday).
+    let streak = 0;
+    const d = new Date();
+    if (!met(days.get(today) || 0)) d.setDate(d.getDate() - 1);
+    for (;;) { if (met(days.get(DB.dayKey(d)) || 0)) { streak++; d.setDate(d.getDate() - 1); } else break; }
+    let best = 0, run = 0, prev = null;
+    for (const k of [...days.keys()].sort()) {
+      if (!met(days.get(k))) { run = 0; prev = k; continue; }
+      const p = new Date(k + 'T12:00'); p.setDate(p.getDate() - 1);
+      run = prev === DB.dayKey(p) && run ? run + 1 : 1;
+      best = Math.max(best, run); prev = k;
+    }
+    return { days, goal: g, today: days.get(today) || 0, streak, best: Math.max(best, streak) };
+  }
+  function todayCard(st) {
+    const pct = st.goal ? Math.min(100, Math.round((st.today / st.goal) * 100)) : 0;
+    return h('button', { class: 'today-card', onclick: () => nav('#/goals') },
+      h('div', { class: 'today-top' },
+        h('span', null, h('b', null, fmt(st.today)), st.goal ? ' / ' + fmt(st.goal) : '', ' words today'),
+        st.streak ? h('span', { class: 'streak' }, plural(st.streak, 'day') + ' in a row') : h('span', { class: 'sub' }, st.goal ? '' : 'Set a daily goal')),
+      st.goal ? h('div', { class: 'progress' }, h('i', { style: 'width:' + pct + '%' })) : null);
+  }
+  const GOAL_PRESETS = [[250, 'A page a day'], [500, 'Steady'], [1000, 'Serious'], [1667, 'NaNoWriMo pace (50,000 in a month)'], [2000, 'Full speed']];
+  async function setDailyGoal() {
+    const cur = +(await DB.getSetting('goal:daily')) || 0;
+    const v = await actionSheet('Daily word goal', GOAL_PRESETS.map(([n, l]) => ({ label: fmt(n) + ' words', sub: l, icon: n === cur ? 'check' : 'target', value: String(n) }))
+      .concat([{ label: 'Another number…', icon: 'edit', value: 'other' }, { label: 'No daily goal', icon: cur ? 'trash' : 'check', value: '0' }]));
+    if (v == null) return false;
+    let n = +v;
+    if (v === 'other') {
+      const t = await askText({ title: 'Words a day', value: cur ? String(cur) : '', placeholder: 'For example 750', ok: 'Set goal' });
+      if (!t) return false;
+      n = Math.max(0, Math.round(+t.replace(/[^\d]/g, '')));
+    }
+    await DB.setSetting('goal:daily', n);
+    return true;
+  }
+  // Book goal: total words and (optionally) a finish date.
+  async function setBookGoal(bookId) {
+    const book = await DB.getBook(bookId);
+    const g = book.goal || {};
+    const res = await openDialog((done) => {
+      const words = h('input', { class: 'field', type: 'number', min: '1000', step: '1000', value: g.words || '', placeholder: 'For example 80000' });
+      const date = h('input', { class: 'field', type: 'date', value: g.deadline || '' });
+      return [h('h2', null, 'Goal for "' + book.title + '"'),
+        h('label', { class: 'lbl' }, 'How many words in the finished book?'), words,
+        h('div', { class: 'chips' }, ...[[50000, 'Novella / NaNo'], [80000, 'Novel'], [100000, 'Long novel']].map(([n, l]) => h('button', { type: 'button', class: 'chip', onclick: () => { words.value = n; } }, fmt(n) + ' · ' + l))),
+        h('label', { class: 'lbl' }, 'Finish by (optional)'), date,
+        h('div', { class: 'btns' },
+          g.words ? h('button', { class: 'btn secondary', onclick: () => done({ clear: true }) }, 'Remove goal') : null,
+          h('button', { class: 'btn secondary', onclick: () => done(null) }, 'Cancel'),
+          h('button', { class: 'btn', onclick: () => { const n = Math.round(+words.value); if (n > 0) done({ words: n, deadline: date.value || '' }); else words.focus(); } }, 'Save'))];
+    });
+    if (!res) return false;
+    await DB.updateBook(bookId, { goal: res.clear ? null : { words: res.words, deadline: res.deadline } });
+    return true;
+  }
+  function bookGoalLine(book, words) {
+    const g = book.goal;
+    if (!g || !g.words) return null;
+    const left = Math.max(0, g.words - words);
+    const pct = Math.min(100, Math.round((words / g.words) * 100));
+    let plan = left ? fmt(left) + ' words to go' : 'Goal reached!';
+    if (left && g.deadline) {
+      const end = new Date(g.deadline + 'T23:59');
+      const daysLeft = Math.ceil((end - Date.now()) / 864e5);
+      plan += daysLeft > 0 ? ' · ' + plural(daysLeft, 'day') + ' left · about ' + fmt(Math.ceil(left / daysLeft)) + ' words a day' : ' · the finish date has passed';
+    }
+    return h('div', { class: 'book-goal' }, h('div', { class: 'today-top' }, h('span', null, h('b', null, pct + '%'), ' of ' + fmt(g.words) + ' words'), h('span', { class: 'sub' }, plan)),
+      h('div', { class: 'progress' }, h('i', { style: 'width:' + pct + '%' })));
+  }
+  async function showGoals(token) {
+    const [st, books] = await Promise.all([goalStatus(), DB.listBooks()]);
+    if (stale(token)) return;
+    setBar({ title: 'Goals', back: () => goBack('#/') });
+    const last = [];
+    for (let i = 29; i >= 0; i--) { const d = new Date(); d.setDate(d.getDate() - i); last.push([DB.dayKey(d), d]); }
+    const max = Math.max(st.goal || 0, ...last.map(([k]) => st.days.get(k) || 0), 1);
+    const sum = (n) => last.slice(30 - n).reduce((a, [k]) => a + (st.days.get(k) || 0), 0);
+    let bestDay = 0; for (const v of st.days.values()) bestDay = Math.max(bestDay, v);
+    view.className = 'goals-main';
+    view.replaceChildren(
+      h('section', { class: 'sync-card' },
+        h('h2', null, 'Today'),
+        todayCard(st),
+        h('div', { class: 'btn-row' }, h('button', { class: 'btn secondary', onclick: async () => { if (await setDailyGoal()) route(); } }, icon('target'), st.goal ? 'Change daily goal (' + fmt(st.goal) + ')' : 'Set a daily goal'))),
+      h('section', { class: 'sync-card' },
+        h('h2', null, 'The last 30 days'),
+        h('div', { class: 'chart', role: 'img', 'aria-label': 'Words written each day for the last 30 days' },
+          ...last.map(([k, d]) => { const w = st.days.get(k) || 0; return h('div', { class: 'col' + (st.goal && w >= st.goal ? ' met' : ''), title: d.toLocaleDateString() + ': ' + fmt(w) + ' words' },
+            h('i', { style: 'height:' + Math.round((w / max) * 100) + '%' })); }),
+          st.goal ? h('div', { class: 'goal-line', style: 'bottom:' + Math.round((st.goal / max) * 100) + '%' }) : null),
+        h('div', { class: 'stats' },
+          h('div', null, h('b', null, fmt(sum(7))), h('span', null, 'this week')),
+          h('div', null, h('b', null, fmt(sum(30))), h('span', null, 'last 30 days')),
+          h('div', null, h('b', null, fmt(st.streak)), h('span', null, 'days in a row')),
+          h('div', null, h('b', null, fmt(st.best)), h('span', null, 'best streak')),
+          h('div', null, h('b', null, fmt(bestDay)), h('span', null, 'best day')))),
+      h('section', { class: 'sync-card' },
+        h('h2', null, 'Book goals'),
+        books.length ? h('div', null, ...books.map((b) => h('div', { class: 'goal-book' },
+          h('div', { class: 'today-top' }, h('b', null, b.title), h('button', { class: 'text-btn', onclick: async () => { if (await setBookGoal(b.id)) route(); } }, b.goal && b.goal.words ? 'Change' : 'Set a goal')),
+          bookGoalLine(b, b.words) || h('p', { class: 'sub' }, plural(b.words, 'word') + ' so far. Set a goal and a finish date to see how many words a day it takes.'))))
+          : h('p', { class: 'sub' }, 'Your books will show up here.')));
+  }
+
   // ---- Version history (#/history/:chapterId) ----
   const SNAP_REASONS = {
     auto: 'Saved automatically', 'before-replace': 'Before Replace all', 'before-restore': 'Before going back to an older version',
@@ -2073,7 +2204,7 @@
       if (!ok) return;
       const cur = await DB.getChapter(chId);
       await DB.addSnapshot(cur, 'before-restore');
-      await DB.updateChapter(chId, { title: x.title || cur.title, body: x.body });
+      await DB.updateChapter(chId, { title: x.title || cur.title, body: x.body, noCount: true });
       toast('The chapter is back to the version from ' + when(x.at) + '.');
       replace(writeHash(chId));
     }
