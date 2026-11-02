@@ -786,6 +786,7 @@
     // Passages written with Describe later keep a link back to their questions.
     let described = (await DB.getSetting('desc:' + id)) || [];
     let dRanges = [];
+    let markers = null; // page markers, set up once the chapter is on screen
     // Notes on the text (for yourself; never exported): [{ id, text, note, at }].
     let notes = (await DB.getSetting('notes:' + id)) || [];
     let nRanges = [];
@@ -1794,7 +1795,6 @@
     if (await DB.getSetting('focus:on')) setFocus(true, true);
     updateNotesPanel();
     if (await padOn()) view.append(cursorPad(ta));
-    let markers = null;
     const fullChapters = (await DB.getSetting('pageMarkers')) === false ? null : await DB.bookChapters(book.id);
     if (fullChapters && !stale(token)) {
       markers = pageMarkers(book, fullChapters, id, ta, markLayer, pagesEl);
