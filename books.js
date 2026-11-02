@@ -448,7 +448,107 @@
     };
   }
 
-  const EXTS = ['docx', 'epub', 'txt', 'md', 'markdown', 'text', 'pdf'];
+  const EXTS = ['docx', 'epub', 'txt', 'md', 'markdown', 'text', 'pdf', 'zip', 'scriv'];
+
+  // ---------- Scrivener projects ----------
+  // RTF to Writer's plain text: paragraphs, **bold** and _italic_ kept; everything else dropped.
+  const CP1252 = { 128: 8364, 130: 8218, 131: 402, 132: 8222, 133: 8230, 134: 8224, 135: 8225, 136: 710, 137: 8240, 138: 352, 139: 8249, 140: 338, 142: 381, 145: 8216, 146: 8217, 147: 8220, 148: 8221, 149: 8226, 150: 8211, 151: 8212, 152: 732, 153: 8482, 154: 353, 155: 8250, 156: 339, 158: 382, 159: 376 };
+  const SKIP = new Set(['fonttbl', 'colortbl', 'stylesheet', 'info', 'pict', 'header', 'footer', 'footnote', 'listtable', 'listoverridetable', 'rsidtbl', 'generator', 'xmlnstbl', 'themedata', 'datastore', 'latentstyles', 'pgdsctbl', 'filetbl', 'revtbl', 'object', 'field', 'fldinst', 'shp', 'nonshppict', 'expandedcolortbl']);
+  function rtfToText(rtf) {
+    let out = '', i = 0;
+    const stack = [];
+    let st = { skip: false, b: false, i: false, uc: 1 };
+    let open = { b: false, i: false };
+    const setStyle = (b, it) => {
+      // Close/open marks only around actual text.
+      if (open.i && !it) { out += '_'; open.i = false; }
+      if (open.b && !b) { out += '**'; open.b = false; }
+      if (b && !open.b) { out += '**'; open.b = true; }
+      if (it && !open.i) { out += '_'; open.i = true; }
+    };
+    const emit = (t) => { if (st.skip) return; setStyle(st.b, st.i); out += t; };
+    const endPar = () => { if (st.skip) return; setStyle(false, false); out += '\n'; };
+    let skipChars = 0;
+    while (i < rtf.length) {
+      const c = rtf[i];
+      if (c === '{') { stack.push(st); st = Object.assign({}, st); i++; if (rtf.startsWith('\\*', i)) st.skip = true; continue; }
+      if (c === '}') { st = stack.pop() || st; i++; continue; }
+      if (c === '\\') {
+        const n = rtf[i + 1];
+        if (n === "'") { const code = parseInt(rtf.substr(i + 2, 2), 16); i += 4; if (skipChars) { skipChars--; continue; } emit(String.fromCharCode(CP1252[code] || code)); continue; }
+        if (n === '\\' || n === '{' || n === '}') { emit(n); i += 2; continue; }
+        if (n === '~') { emit(' '); i += 2; continue; }
+        if (n === '\n' || n === '\r') { endPar(); i += 2; continue; }
+        const m = /^\\([a-zA-Z]+)(-?\d+)? ?/.exec(rtf.slice(i, i + 40));
+        if (!m) { i += 2; continue; }
+        i += m[0].length;
+        const w = m[1], arg = m[2] == null ? null : +m[2];
+        if (SKIP.has(w)) st.skip = true;
+        else if (w === 'par' || w === 'line') endPar();
+        else if (w === 'tab') emit(' ');
+        else if (w === 'b') st.b = arg !== 0;
+        else if (w === 'i') st.i = arg !== 0;
+        else if (w === 'plain') { st.b = false; st.i = false; }
+        else if (w === 'uc') st.uc = arg || 0;
+        else if (w === 'u') { emit(String.fromCharCode(arg < 0 ? arg + 65536 : arg)); skipChars = st.uc; }
+        else if (w === 'emdash') emit('—'); else if (w === 'endash') emit('–'); else if (w === 'bullet') emit('•');
+        else if (w === 'lquote') emit('‘'); else if (w === 'rquote') emit('’'); else if (w === 'ldblquote') emit('“'); else if (w === 'rdblquote') emit('”');
+        continue;
+      }
+      if (c === '\r' || c === '\n') { i++; continue; }
+      if (skipChars) { skipChars--; i++; continue; }
+      emit(c); i++;
+    }
+    setStyle(false, false);
+    return out.replace(/\*\*\*\*|__/g, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  }
+
+  // files: Map of path inside the project → () => Promise<string>. Works for a zipped .scriv folder
+  // or a .scriv folder picked on a computer. Draft folders become chapters; "Characters" and
+  // "Places" folders become vault entries.
+  async function fromScrivener(paths, readText) {
+    const scrivx = paths.find((p) => /\.scrivx$/i.test(p));
+    if (!scrivx) throw new Error('That isn\'t a Scrivener project (no .scrivx file inside).');
+    const root = scrivx.slice(0, scrivx.lastIndexOf('/') + 1);
+    const xml = new DOMParser().parseFromString(await readText(scrivx), 'application/xml');
+    const title = scrivx.split('/').pop().replace(/\.scrivx$/i, '');
+    async function textOf(item) {
+      const uuid = item.getAttribute('UUID') || item.getAttribute('ID');
+      const cands = [root + 'Files/Data/' + uuid + '/content.rtf', root + 'Files/Docs/' + uuid + '.rtf', root + 'Files/Data/' + uuid + '/content.txt'];
+      for (const c of cands) if (paths.includes(c)) { const t = await readText(c); return c.endsWith('.txt') ? t : rtfToText(t); }
+      return '';
+    }
+    const kids = (el) => { const c = [...el.children].find((x) => x.tagName === 'Children'); return c ? [...c.children].filter((x) => x.tagName === 'BinderItem') : []; };
+    const titleOf = (el) => { const t = [...el.children].find((x) => x.tagName === 'Title'); return t ? t.textContent.trim() : ''; };
+    async function flatten(el) { // all text inside a folder, scenes separated by scene breaks
+      const parts = [];
+      const own = await textOf(el); if (own.trim()) parts.push(own);
+      for (const k of kids(el)) { const t = await flatten(k); if (t.trim()) parts.push(t); }
+      return parts.join('\n* * *\n');
+    }
+    const binder = xml.getElementsByTagName('Binder')[0];
+    if (!binder) throw new Error('This Scrivener project could not be read.');
+    const top = [...binder.children].filter((x) => x.tagName === 'BinderItem');
+    const draft = top.find((x) => x.getAttribute('Type') === 'DraftFolder') || top[0];
+    const chapters = [];
+    for (const k of kids(draft)) {
+      if (k.getAttribute('Type') === 'Folder' && kids(k).length) chapters.push({ title: titleOf(k), body: await flatten(k) });
+      else chapters.push({ title: titleOf(k), body: await flatten(k) });
+    }
+    const entries = [];
+    for (const f of top) {
+      const name = titleOf(f).toLowerCase();
+      const type = /character|people|cast/.test(name) ? 'character' : /place|location|setting|world/.test(name) ? 'place' : null;
+      if (!type) continue;
+      for (const k of kids(f)) entries.push({ title: titleOf(k), type, body: await flatten(k) });
+    }
+    return { title, chapters, entries };
+  }
+  async function readScrivenerZip(bytes) {
+    const z = await unzip(bytes);
+    const names = z.names.filter((n) => !n.startsWith('__MACOSX/'));
+    return fromScrivener(names, (n) => z.read(n));
+  }
 
   async function read(name, bytes) {
     const ext = (/\.([a-z0-9]+)$/i.exec(name || '') || [])[1];
@@ -456,7 +556,8 @@
     const base = String(name || 'Untitled').replace(/\.[a-z0-9]+$/i, '').replace(/[_-]+/g, ' ').trim();
     const isZip = bytes.length > 4 && bytes[0] === 0x50 && bytes[1] === 0x4b;
     let out;
-    if (kind === 'docx' || (isZip && !kind)) out = await fromDocx(bytes);
+    if (kind === 'zip' || kind === 'scriv') out = await readScrivenerZip(bytes);
+    else if (kind === 'docx' || (isZip && !kind)) out = await fromDocx(bytes);
     else if (kind === 'epub') out = await fromEpub(bytes);
     else if (kind === 'pdf' || (bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46)) out = await fromPdf(bytes);
     else if (kind === 'md' || kind === 'markdown') out = { title: '', chapters: fromText(new TextDecoder().decode(bytes), true) };
@@ -467,5 +568,5 @@
     return out;
   }
 
-  self.Books = { epub, read, EXTS };
+  self.Books = { epub, read, EXTS, fromScrivener, rtfToText };
 })();

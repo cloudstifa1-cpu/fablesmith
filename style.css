@@ -691,3 +691,14 @@ main.board-main { max-width: 1200px; padding: 8px 12px 80px; }
 .details-form textarea.field { min-height: 0; }
 .cover-box { display: flex; align-items: flex-end; gap: 12px; }
 .cover-img { width: 110px; aspect-ratio: 1 / 1.6; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); }
+
+/* ---- App lock ---- */
+body.locked > *:not(.lock-screen):not(#toast):not(dialog) { visibility: hidden; }
+.lock-screen { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; background: var(--bg); }
+.lock-box { display: flex; flex-direction: column; align-items: center; gap: 10px; width: min(320px, 90vw); text-align: center; }
+.lock-box > svg { width: 44px; height: 44px; color: var(--accent); }
+.lock-box h2 { margin: 0; }
+.lock-pin { text-align: center; font-size: 1.4rem; letter-spacing: .3em; }
+.lock-box .btn { width: 100%; }
+.lock-screen.shake .lock-box { animation: shake .35s; }
+@keyframes shake { 25% { transform: translateX(-8px); } 50% { transform: translateX(8px); } 75% { transform: translateX(-4px); } }

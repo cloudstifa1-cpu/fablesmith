@@ -63,6 +63,7 @@
     timeline: '<svg viewBox="0 0 24 24"><path d="M6 3v18"/><circle cx="6" cy="7" r="2"/><circle cx="6" cy="16" r="2"/><path d="M10 7h10M10 16h7"/></svg>',
     board: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="7" rx="1.5"/><rect x="14" y="4" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="6" rx="1.5"/><rect x="14" y="14" width="7" height="6" rx="1.5"/></svg>',
     grip: '<svg viewBox="0 0 24 24"><path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" stroke-width="3"/></svg>',
+    lock: '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
     timer: '<svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6"/></svg>',
     stop: '<svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>',
     target: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><path d="M12 12h.01"/></svg>',
@@ -462,17 +463,62 @@
     download(safeName(book.title) + '.epub', Books.epub(book, chapters, author), 'application/epub+zip');
   }
 
+  // Characters and places brought in from a Scrivener project become vault entries (unless they exist).
+  async function addImportedEntries(entries) {
+    if (!entries || !entries.length) return 0;
+    const have = new Set((await DB.listNoteMeta()).map((m) => m.title.toLowerCase()));
+    let n = 0;
+    for (const e of entries) {
+      if (!e.title || have.has(e.title.toLowerCase())) continue;
+      await DB.createNote({ title: e.title, type: e.type, body: e.body || TYPES[e.type].template });
+      have.add(e.title.toLowerCase()); n++;
+    }
+    if (n) setTimeout(() => toast('Also added ' + plural(n, 'character or place', 'characters and places') + ' to your vault.'), 3500);
+    return n;
+  }
+  // A Scrivener project: a zipped .scriv folder (any device) or the .scriv folder itself (computers).
+  async function importScrivener() {
+    const canFolder = 'webkitdirectory' in document.createElement('input') && !self.AndroidApp;
+    const how = canFolder ? await actionSheet('Import a Scrivener project', [
+      { label: 'Choose the project folder (.scriv)', sub: 'On Windows it is a folder ending in .scriv. On a Mac, zip it first (right-click › Compress).', icon: 'upload', value: 'folder' },
+      { label: 'Choose a zipped project (.zip)', icon: 'upload', value: 'zip' }]) : 'zip';
+    if (!how) return;
+    if (how === 'zip') {
+      if (!canFolder) toast('Pick the project as a .zip file (zip the .scriv folder on your computer first).');
+      const f = await pickFile('.zip,application/zip');
+      if (f) openDocument(f.name.replace(/\.zip$/i, '') + '.zip', new Uint8Array(await f.arrayBuffer()));
+      return;
+    }
+    const files = await new Promise((resolve) => {
+      const inp = h('input', { type: 'file', style: 'display:none' });
+      inp.webkitdirectory = true;
+      inp.addEventListener('change', () => { resolve([...inp.files]); inp.remove(); });
+      inp.addEventListener('cancel', () => { resolve(null); inp.remove(); });
+      document.body.append(inp); inp.click();
+    });
+    if (!files || !files.length) return;
+    const byPath = new Map(files.map((f) => [f.webkitRelativePath || f.name, f]));
+    let doc;
+    try { doc = await Books.fromScrivener([...byPath.keys()], (p) => byPath.get(p).text()); } catch (e) { toast(e.message); return; }
+    if (!doc.chapters.length) doc.chapters = [{ title: 'Chapter 1', body: '' }];
+    const b = await DB.createBookFrom(doc.title, doc.chapters);
+    await addImportedEntries(doc.entries);
+    replace(bookHash(b.id));
+    toast('Imported "' + doc.title + '": ' + plural(doc.chapters.length, 'chapter') + '.');
+  }
+
   // Open a document (Word, ePub, text, Markdown) as a new book.
   async function openDocument(name, bytes) {
     let doc;
     try { doc = await Books.read(name, bytes); } catch (e) { toast(e.message || 'Writer couldn\'t open that file.'); return; }
     const b = await DB.createBookFrom(doc.title, doc.chapters);
+    await addImportedEntries(doc.entries);
     replace(bookHash(b.id));
     const isBook = /\.epub$/i.test(name);
     toast('Opened "' + b.title + '": ' + plural(doc.chapters.length, 'chapter') + '.', isBook ? { label: 'Read it', fn: () => nav('#/ebook/' + encodeURIComponent(b.id)) } : null);
   }
   async function pickDocument() {
-    const f = await pickFile('.docx,.pdf,.epub,.txt,.md,.markdown,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/epub+zip,text/plain,text/markdown');
+    const f = await pickFile('.docx,.pdf,.epub,.txt,.md,.markdown,.zip,application/zip,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/epub+zip,text/plain,text/markdown');
     if (f) openDocument(f.name, new Uint8Array(await f.arrayBuffer()));
   }
   // Files handed over by the phone ("Open with", "Share") or the computer ("Open with").
@@ -506,6 +552,7 @@
   async function libraryMenu() {
     const v = await actionSheet(APP, [
       { label: 'Open a document', sub: 'Word, PDF, ePub, text or Markdown, as a new book you can type in', icon: 'upload', value: 'open' },
+      { label: 'Import a Scrivener project', sub: 'Chapters, scenes, characters and places', icon: 'upload', value: 'scrivener' },
       { label: 'Options', sub: 'Light or dark, page markers, cursor pad', icon: 'setup', value: 'options' },
       { label: 'Goals and streaks', sub: 'Words a day, days in a row, book deadlines', icon: 'target', value: 'goals' },
       { label: 'Trash', sub: 'Deleted books, chapters and vault entries, kept ' + DB.TRASH_DAYS + ' days', icon: 'trash', value: 'trash' },
@@ -516,6 +563,8 @@
       pickDocument();
     } else if (v === 'trash') {
       nav('#/trash');
+    } else if (v === 'scrivener') {
+      importScrivener();
     } else if (v === 'goals') {
       nav('#/goals');
     } else if (v === 'options') {
@@ -1879,6 +1928,8 @@
       items.push({ label: 'Page setup', sub: 'Page size, font, spacing, margins', icon: 'setup', value: 'setup' });
     }
     items.push({ label: 'Page markers while writing: ' + (marks === false ? 'Off' : 'On'), sub: 'A line where each page ends', icon: 'pages', value: 'marks' });
+    const locked = !!(await DB.getSetting('lock:pin'));
+    items.push({ label: 'App lock (PIN): ' + (locked ? 'On' : 'Off'), sub: 'Ask for a PIN when Writer opens', icon: 'lock', value: 'lock' });
     items.push({ label: 'Cursor pad: ' + (pad ? 'On' : 'Off'), sub: 'Arrows at the bottom right for moving the cursor', icon: 'pad', value: 'pad' });
     const v = await actionSheet('Options', items);
     if (v === 'theme') {
@@ -1893,6 +1944,8 @@
       if (await pageSetup(bookId)) route();
     } else if (v === 'marks') {
       await DB.setSetting('pageMarkers', marks === false); route();
+    } else if (v === 'lock') {
+      lockSettings();
     } else if (v === 'pad') {
       await DB.setSetting('cursorPad', !pad); route();
     }
@@ -3313,6 +3366,64 @@
     else if (v === 'page') location.href = DOWNLOAD_PAGE;
   }
 
+  // ---- App lock: a PIN to open Writer on this device ----
+  async function pinHash(pin, salt) {
+    const data = new TextEncoder().encode(salt + ':' + pin);
+    const buf = await crypto.subtle.digest('SHA-256', data);
+    return [...new Uint8Array(buf)].map((x) => x.toString(16).padStart(2, '0')).join('');
+  }
+  let lockedAt = 0, lockEl = null;
+  async function showLock() {
+    const lock = await DB.getSetting('lock:pin');
+    if (!lock || lockEl) return;
+    const input = h('input', { type: 'password', inputmode: 'numeric', autocomplete: 'off', class: 'field lock-pin', placeholder: 'PIN', 'aria-label': 'PIN' });
+    const msg = h('p', { class: 'sub lock-msg' }, 'Enter your PIN to open Writer.');
+    const tryIt = async () => {
+      if ((await pinHash(input.value, lock.salt)) === lock.hash) { lockEl.remove(); lockEl = null; document.body.classList.remove('locked'); }
+      else { msg.textContent = 'That\'s not it. Try again.'; input.value = ''; lockEl.classList.remove('shake'); void lockEl.offsetWidth; lockEl.classList.add('shake'); input.focus(); }
+    };
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') tryIt(); });
+    lockEl = h('div', { class: 'lock-screen', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Writer is locked' },
+      h('div', { class: 'lock-box' }, icon('lock'), h('h2', null, 'Writer is locked'), msg, input, h('button', { class: 'btn', onclick: tryIt }, 'Unlock')));
+    document.body.classList.add('locked');
+    document.body.append(lockEl);
+    setTimeout(() => input.focus(), 50);
+  }
+  async function lockSettings() {
+    const lock = await DB.getSetting('lock:pin');
+    if (!lock) {
+      const res = await openDialog((done) => {
+        const a = h('input', { type: 'password', inputmode: 'numeric', class: 'field', placeholder: 'New PIN (4 or more digits)', autocomplete: 'new-password' });
+        const b = h('input', { type: 'password', inputmode: 'numeric', class: 'field', placeholder: 'The same PIN again', autocomplete: 'new-password' });
+        const err = h('p', { class: 'sub' });
+        return [h('h2', null, 'Lock Writer with a PIN'),
+          h('p', null, 'Writer will ask for this PIN when it opens, and after it has been in the background for 5 minutes.'),
+          h('p', { class: 'seen-warn' }, 'If you forget the PIN, it can\'t be recovered. Your automatic backups are the way back in, so keep them on.'),
+          a, b, err,
+          h('div', { class: 'btns' }, h('button', { class: 'btn secondary', onclick: () => done(null) }, 'Cancel'),
+            h('button', { class: 'btn', onclick: () => {
+              if (!/^\d{4,12}$/.test(a.value)) { err.textContent = 'Use 4 to 12 digits.'; return; }
+              if (a.value !== b.value) { err.textContent = 'The two PINs don\'t match.'; return; }
+              done(a.value);
+            } }, 'Turn on lock'))];
+      });
+      if (!res) return;
+      const salt = DB.uid();
+      await DB.setSetting('lock:pin', { salt, hash: await pinHash(res, salt) });
+      toast('Writer is locked with your PIN.');
+    } else {
+      const pin = await askText({ title: 'Turn off the lock', placeholder: 'Your current PIN', ok: 'Turn off' });
+      if (pin == null) return;
+      if ((await pinHash(pin, lock.salt)) !== lock.hash) { toast('That PIN is not right.'); return; }
+      await DB.setSetting('lock:pin', null);
+      toast('The lock is off.');
+    }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') lockedAt = Date.now();
+    else if (lockedAt && Date.now() - lockedAt > 5 * 60e3) showLock();
+  });
+
   // ---- Startup ----
   if ('serviceWorker' in navigator && !self.AndroidApp && /^https?:$/.test(location.protocol)) {
     window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); });
@@ -3329,6 +3440,7 @@
   if (self.WriterDesktop && WriterDesktop.onOpenFile) WriterDesktop.onOpenFile((f) => openDocument(f.name, fromBase64(f.data)));
   let wasWide = isWide();
   window.addEventListener('resize', debounce(() => { if (isWide() !== wasWide) { wasWide = isWide(); route(); } }, 250));
+  showLock();
   route();
   setTimeout(() => checkUpdate(false), 8000);
   if (Sync.available) {
