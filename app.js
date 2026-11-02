@@ -236,6 +236,7 @@
     if (m) return { name: m[1], id: decodeURIComponent(m[2]) };
     if (location.hash.startsWith('#/search')) return { name: 'search' };
     if (location.hash.startsWith('#/vault')) return { name: 'vault' };
+    if (location.hash.startsWith('#/trash')) return { name: 'trash' };
     return { name: 'library' };
   }
   function setBar({ title, back, actions = [] }) {
@@ -258,6 +259,7 @@
       else if (r.name === 'entry') await showEntry(r.id, token);
       else if (r.name === 'search') await showSearch(token);
       else if (r.name === 'vault') await showVault(token);
+      else if (r.name === 'trash') await showTrash(token);
       else if (r.name === 'pages') await showPages(r.id, token);
       else if (r.name === 'ebook') await showPages(r.id, token, true);
       else await showLibrary(token);
@@ -360,10 +362,11 @@
     } else if (v === 'docx' || v === 'txt') {
       await exportBook(b.id, v);
     } else if (v === 'delete') {
-      const ok = await confirmBox({ title: 'Delete "' + b.title + '"?', message: 'All of its chapters will be permanently removed. Your vault entries are kept.', ok: 'Delete', danger: true });
+      const ok = await confirmBox({ title: 'Delete "' + b.title + '"?', message: 'It moves to the Trash with all its chapters, and stays there for ' + DB.TRASH_DAYS + ' days in case you change your mind. Your vault entries are kept.', ok: 'Delete', danger: true });
       if (!ok) return;
-      await DB.deleteBook(b.id);
+      const tid = await DB.deleteBook(b.id);
       if (parse().name === 'library') route(); else replace('#/');
+      toast('"' + b.title + '" moved to the Trash.', { label: 'Undo', fn: async () => { await DB.restoreTrash(tid); route(); } });
     }
   }
 
@@ -452,11 +455,14 @@
     const v = await actionSheet(APP, [
       { label: 'Open a document', sub: 'Word, PDF, ePub, text or Markdown, as a new book you can type in', icon: 'upload', value: 'open' },
       { label: 'Options', sub: 'Light or dark, page markers, cursor pad', icon: 'setup', value: 'options' },
+      { label: 'Trash', sub: 'Deleted books, chapters and vault entries, kept ' + DB.TRASH_DAYS + ' days', icon: 'trash', value: 'trash' },
       { label: 'Back up everything', sub: 'One file with every book, chapter and vault entry', icon: 'download', value: 'backup' },
       { label: 'Restore a backup', sub: 'Replaces everything here', icon: 'upload', value: 'restore' },
     ]);
     if (v === 'open') {
       pickDocument();
+    } else if (v === 'trash') {
+      nav('#/trash');
     } else if (v === 'options') {
       optionsMenu(null);
     } else if (v === 'backup') {
@@ -518,8 +524,11 @@
         await DB.moveChapter(c.id, v === 'up' ? -1 : 1); route();
       } else if (v === 'delete') {
         if (n === 1) { toast('A book needs at least one chapter.'); return; }
-        const ok = await confirmBox({ title: 'Delete "' + chapterName(c, i) + '"?', message: 'Its text will be permanently removed.', ok: 'Delete', danger: true });
-        if (ok) { await DB.deleteChapter(c.id); route(); }
+        const ok = await confirmBox({ title: 'Delete "' + chapterName(c, i) + '"?', message: 'It moves to the Trash for ' + DB.TRASH_DAYS + ' days in case you change your mind.', ok: 'Delete', danger: true });
+        if (ok) {
+          const tid = await DB.deleteChapter(c.id); route();
+          toast('"' + chapterName(c, i) + '" moved to the Trash.', { label: 'Undo', fn: async () => { await DB.restoreTrash(tid); route(); } });
+        }
       }
     }
   }
@@ -2004,6 +2013,41 @@
     }
     input.addEventListener('input', debounce(() => { vaultUi.q = input.value; render(); }, 150));
     render();
+  }
+
+  // ---- Trash (#/trash) ----
+  async function showTrash(token) {
+    await DB.emptyTrash(DB.TRASH_DAYS); // anything older than 30 days is gone for good
+    const items = await DB.listTrash();
+    if (stale(token)) return;
+    setBar({ title: 'Trash', back: () => goBack('#/') });
+    const kindLabel = (x) => x.kind === 'book' ? 'Book · ' + plural(x.chapters, 'chapter')
+      : x.kind === 'chapter' ? 'Chapter' + (x.bookTitle ? ' from ' + x.bookTitle : '')
+        : 'Vault entry' + (TYPES[x.type] ? ' · ' + TYPES[x.type].label : '');
+    const left = (x) => { const d = Math.max(0, Math.ceil((x.deletedAt + DB.TRASH_DAYS * 864e5 - Date.now()) / 864e5)); return d <= 1 ? 'gone tomorrow' : d + ' days left'; };
+    const rows = items.map((x) => h('div', { class: 'row trash-row' },
+      icon(x.kind === 'book' ? 'book' : x.kind === 'chapter' ? 'list' : 'vault'),
+      h('div', { class: 'text' }, h('div', { class: 't' }, x.title || 'Untitled'),
+        h('div', { class: 'p' }, kindLabel(x) + ' · deleted ' + relTime(x.deletedAt) + ' · ' + left(x))),
+      h('button', { class: 'btn secondary small', onclick: async () => {
+        try {
+          const r = await DB.restoreTrash(x.id);
+          toast('"' + (x.title || 'Untitled') + '" is back.', r.kind === 'book' ? { label: 'Open', fn: () => nav(bookHash(r.id)) } : r.kind === 'chapter' ? { label: 'Open', fn: () => nav(writeHash(r.id)) } : { label: 'Open', fn: () => nav('#/entry/' + encodeURIComponent(r.id)) });
+          route();
+        } catch (e) { toast(e.message); }
+      } }, 'Restore'),
+      h('button', { class: 'icon-btn', 'aria-label': 'Delete forever', title: 'Delete forever', onclick: async () => {
+        if (!await confirmBox({ title: 'Delete forever?', message: '"' + (x.title || 'Untitled') + '" will be gone for good. This cannot be undone.', ok: 'Delete forever', danger: true })) return;
+        await DB.purgeTrash(x.id); route();
+      } }, icon('trash'))));
+    view.replaceChildren(
+      items.length ? h('div', { class: 'section-head' }, h('span', null, plural(items.length, 'item') + ' · kept ' + DB.TRASH_DAYS + ' days'),
+        h('button', { class: 'text-btn', onclick: async () => {
+          if (!await confirmBox({ title: 'Empty the Trash?', message: 'Everything in the Trash will be gone for good. This cannot be undone.', ok: 'Empty Trash', danger: true })) return;
+          await DB.emptyTrash(); route();
+        } }, 'Empty Trash')) : null,
+      items.length ? h('div', { class: 'list' }, ...rows)
+        : h('div', { class: 'empty' }, icon('trash'), h('h2', null, 'The Trash is empty'), h('p', null, 'When you delete a book, chapter or vault entry, it waits here for ' + DB.TRASH_DAYS + ' days so you can bring it back.')));
   }
 
   async function showVault(token) {

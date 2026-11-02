@@ -3,13 +3,18 @@
 //   chapters  { id, book_id, title, body, order, created, updated }   (index: book_id)
 //   notes     vault entries { id, title, type, aliases, body, created, updated, deleted }
 //   meta      the same entries without bodies, for fast lists and the link matcher
-//   settings  { key, value }
+//   settings  { key, value, at }
+//   trash     deleted books/chapters, kept 30 days { id, kind, title, deletedAt, data }
+//   snapshots saved versions of chapters { id, chapter_id, book_id, at, title, body, words, reason }  (index: chapter_id)
+//   gone      what was deleted and when { id, store, at } (so another device can delete it too when syncing)
 // Exposes a global `DB` object (no modules, no build step).
 (function () {
   'use strict';
 
   const DB_NAME = 'writer-app';
-  const DB_VERSION = 1;
+  const DB_VERSION = 2;
+  const TRASH_DAYS = 30;
+  const SNAPSHOTS_PER_CHAPTER = 60;
   const PREVIEW_LEN = 140;
   let dbPromise = null;
 
@@ -37,6 +42,9 @@
         if (!db.objectStoreNames.contains('notes')) db.createObjectStore('notes', { keyPath: 'id' });
         if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta', { keyPath: 'id' });
         if (!db.objectStoreNames.contains('settings')) db.createObjectStore('settings', { keyPath: 'key' });
+        if (!db.objectStoreNames.contains('trash')) db.createObjectStore('trash', { keyPath: 'id' });
+        if (!db.objectStoreNames.contains('snapshots')) db.createObjectStore('snapshots', { keyPath: 'id' }).createIndex('chapter_id', 'chapter_id', { unique: false });
+        if (!db.objectStoreNames.contains('gone')) db.createObjectStore('gone', { keyPath: 'id' });
       };
       r.onsuccess = () => { const db = r.result; db.onversionchange = () => { db.close(); dbPromise = null; }; resolve(db); };
       r.onerror = () => { dbPromise = null; reject(r.error); };
@@ -115,11 +123,18 @@
       return b;
     });
   }
+  // Deleting moves things to the Trash for 30 days.
   async function deleteBook(id) {
-    await tx(['books', 'chapters'], 'readwrite', async (b, c) => {
-      b.delete(id);
-      for (const k of await req(c.index('book_id').getAllKeys(id))) c.delete(k);
+    const now = Date.now(), tid = uid();
+    await tx(['books', 'chapters', 'trash', 'gone'], 'readwrite', async (b, c, t, g) => {
+      const book = await req(b.get(id));
+      if (!book) return;
+      const chapters = await req(c.index('book_id').getAll(id));
+      t.put({ id: tid, kind: 'book', title: book.title, deletedAt: now, data: { book, chapters } });
+      b.delete(id); g.put({ id, store: 'books', at: now });
+      for (const ch of chapters) { c.delete(ch.id); g.put({ id: ch.id, store: 'chapters', at: now }); }
     });
+    return tid;
   }
 
   // ---- Chapters ----
@@ -159,7 +174,17 @@
       return ch;
     });
   }
-  async function deleteChapter(id) { await tx('chapters', 'readwrite', (s) => { s.delete(id); }); }
+  async function deleteChapter(id) {
+    const now = Date.now(), tid = uid();
+    await tx(['chapters', 'books', 'trash', 'gone'], 'readwrite', async (c, b, t, g) => {
+      const ch = await req(c.get(id));
+      if (!ch) return;
+      const book = await req(b.get(ch.book_id));
+      t.put({ id: tid, kind: 'chapter', title: ch.title || 'Untitled chapter', bookTitle: book ? book.title : '', deletedAt: now, data: { chapter: ch } });
+      c.delete(id); g.put({ id, store: 'chapters', at: now });
+    });
+    return tid;
+  }
   // Swap a chapter with its neighbour (dir -1 = up, +1 = down).
   async function moveChapter(id, dir) {
     const ch = await getChapter(id);
@@ -171,6 +196,7 @@
       const a = await req(s.get(list[i].id)), b = await req(s.get(list[j].id));
       const t = a.order; a.order = b.order; b.order = t;
       if (a.order === b.order) { a.order = j; b.order = i; }
+      a.updated = b.updated = Date.now();
       s.put(a); s.put(b);
     });
   }
@@ -214,7 +240,73 @@
 
   // ---- Settings ----
   async function getSetting(key) { const r = await tx('settings', 'readonly', (s) => req(s.get(key))); return r ? r.value : undefined; }
-  async function setSetting(key, value) { await tx('settings', 'readwrite', (s) => { s.put({ key, value }); }); }
+  async function setSetting(key, value) { await tx('settings', 'readwrite', (s) => { s.put({ key, value, at: Date.now() }); }); }
+
+  // ---- Trash ----
+  // Deleted books and chapters, plus deleted vault entries (which stay in place, marked deleted).
+  async function listTrash() {
+    const [items, metas] = await Promise.all([tx('trash', 'readonly', (s) => req(s.getAll())), tx('meta', 'readonly', (s) => req(s.getAll()))]);
+    const out = items.map((x) => ({ id: x.id, kind: x.kind, title: x.title, bookTitle: x.bookTitle, deletedAt: x.deletedAt,
+      chapters: x.kind === 'book' ? x.data.chapters.length : 0 }));
+    for (const m of metas) if (m.deleted) out.push({ id: 'note:' + m.id, kind: 'note', title: m.title, type: m.type, deletedAt: m.updated });
+    return out.sort((a, b) => b.deletedAt - a.deletedAt);
+  }
+  async function restoreTrash(id) {
+    const now = Date.now();
+    if (id.startsWith('note:')) { await updateNote(id.slice(5), { deleted: false }); return { kind: 'note', id: id.slice(5) }; }
+    return tx(['trash', 'books', 'chapters', 'gone'], 'readwrite', async (t, b, c, g) => {
+      const x = await req(t.get(id));
+      if (!x) throw new Error('That is no longer in the Trash.');
+      if (x.kind === 'book') {
+        const book = Object.assign({}, x.data.book, { updated: now });
+        b.put(book); g.delete(book.id);
+        for (const ch of x.data.chapters) { c.put(Object.assign({}, ch, { updated: now })); g.delete(ch.id); }
+        t.delete(id);
+        return { kind: 'book', id: book.id };
+      }
+      const ch = x.data.chapter;
+      const book = await req(b.get(ch.book_id));
+      if (!book) throw new Error('Its book was deleted too. Restore the book "' + (x.bookTitle || '') + '" first.');
+      const others = await req(c.index('book_id').getAll(ch.book_id));
+      // Put it back where it was; if that spot is taken, at the end.
+      const order = others.some((o) => o.order === ch.order) ? Math.max(-1, ...others.map((o) => o.order)) + 1 : ch.order;
+      c.put(Object.assign({}, ch, { order, updated: now })); g.delete(ch.id);
+      t.delete(id);
+      return { kind: 'chapter', id: ch.id, book_id: ch.book_id };
+    });
+  }
+  async function purgeTrash(id) {
+    const now = Date.now();
+    if (id.startsWith('note:')) {
+      const nid = id.slice(5);
+      await tx(['notes', 'meta', 'gone'], 'readwrite', (n, m, g) => { n.delete(nid); m.delete(nid); g.put({ id: nid, store: 'notes', at: now }); });
+      return;
+    }
+    await tx('trash', 'readwrite', (t) => { t.delete(id); });
+  }
+  async function emptyTrash(olderThanDays) {
+    const cut = olderThanDays == null ? Infinity : Date.now() - olderThanDays * 864e5;
+    for (const x of await listTrash()) if (x.deletedAt < cut) await purgeTrash(x.id);
+  }
+
+  // ---- Saved versions of chapters ----
+  async function addSnapshot(ch, reason) {
+    if (!ch || !ch.id) return null;
+    const snap = { id: uid(), chapter_id: ch.id, book_id: ch.book_id, at: Date.now(), title: ch.title || '', body: String(ch.body || ''), words: words(ch.body), reason: reason || 'auto' };
+    await tx('snapshots', 'readwrite', async (s) => {
+      const list = (await req(s.index('chapter_id').getAll(ch.id))).sort((a, b) => b.at - a.at);
+      if (list[0] && list[0].body === snap.body && list[0].title === snap.title) { snap.id = null; return; } // nothing changed
+      s.put(snap);
+      list.slice(SNAPSHOTS_PER_CHAPTER - 1).forEach((x) => s.delete(x.id));
+    });
+    return snap.id ? snap : null;
+  }
+  async function listSnapshots(chapterId) {
+    const all = await tx('snapshots', 'readonly', (s) => req(s.index('chapter_id').getAll(chapterId)));
+    return all.sort((a, b) => b.at - a.at);
+  }
+  async function getSnapshot(id) { return (await tx('snapshots', 'readonly', (s) => req(s.get(id)))) || null; }
+  async function lastSnapshotAt(chapterId) { const l = await listSnapshots(chapterId); return l.length ? l[0].at : 0; }
 
   // ---- Backup ----
   async function exportAll() {
@@ -241,5 +333,7 @@
     listChapters, getChapter, createChapter, updateChapter, deleteChapter, moveChapter, bookChapters, eachChapter,
     createNote, getNote, updateNote, listNoteMeta, eachNote,
     getSetting, setSetting, exportAll, importAll,
+    listTrash, restoreTrash, purgeTrash, emptyTrash, TRASH_DAYS,
+    addSnapshot, listSnapshots, getSnapshot, lastSnapshotAt, uid, tx, req,
   };
 })();
