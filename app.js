@@ -61,6 +61,8 @@
     focus: '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
     map: '<svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="8" r="2.5"/><circle cx="10" cy="18" r="2.5"/><path d="M8.3 7l7.3.7M7 8.3l2.2 7.4M16.4 10l-4.8 6"/></svg>',
     timeline: '<svg viewBox="0 0 24 24"><path d="M6 3v18"/><circle cx="6" cy="7" r="2"/><circle cx="6" cy="16" r="2"/><path d="M10 7h10M10 16h7"/></svg>',
+    board: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="7" rx="1.5"/><rect x="14" y="4" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="6" rx="1.5"/><rect x="14" y="14" width="7" height="6" rx="1.5"/></svg>',
+    grip: '<svg viewBox="0 0 24 24"><path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" stroke-width="3"/></svg>',
     timer: '<svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6"/></svg>',
     stop: '<svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>',
     target: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><path d="M12 12h.01"/></svg>',
@@ -241,7 +243,7 @@
   }
   function replace(hash) { history.replaceState({ d: depth() }, '', hash); route(); }
   function parse() {
-    const m = location.hash.match(/^#\/(book|write|entry|pages|ebook|history|timeline)\/([^/?]+)/);
+    const m = location.hash.match(/^#\/(book|write|entry|pages|ebook|history|timeline|board)\/([^/?]+)/);
     if (m) return { name: m[1], id: decodeURIComponent(m[2]) };
     if (location.hash.startsWith('#/search')) return { name: 'search' };
     if (location.hash.startsWith('#/vault')) return { name: 'vault' };
@@ -276,6 +278,7 @@
       else if (r.name === 'goals') await showGoals(token);
       else if (r.name === 'map') await showMap(token);
       else if (r.name === 'timeline') await showTimeline(r.id, token);
+      else if (r.name === 'board') await showBoard(r.id, token);
       else if (r.name === 'history') await showHistory(r.id, token);
       else if (r.name === 'pages') await showPages(r.id, token);
       else if (r.name === 'ebook') await showPages(r.id, token, true);
@@ -360,6 +363,7 @@
       { label: 'Page setup', sub: 'Page size, font, spacing, margins', icon: 'setup', value: 'setup' },
       { label: 'Rename', icon: 'edit', value: 'rename' },
       { label: 'Word goal and finish date', icon: 'target', value: 'goal' },
+      { label: 'Outline board', sub: 'A card per chapter: summary, status, drag to reorder', icon: 'board', value: 'board' },
       { label: 'Story timeline', sub: 'What happens when, in order', icon: 'timeline', value: 'timeline' },
       { label: 'Preview as ebook', sub: 'See it the way an e-reader shows it', icon: 'book', value: 'ebookview' },
       { label: 'Export as ebook (.epub)', sub: 'For Kindle, Apple Books, Google Play Books, Kobo', icon: 'book', value: 'epub' },
@@ -377,6 +381,8 @@
       await exportPdf(b.id);
     } else if (v === 'epub') {
       await exportEpub(b.id);
+    } else if (v === 'board') {
+      nav('#/board/' + encodeURIComponent(b.id));
     } else if (v === 'timeline') {
       nav('#/timeline/' + encodeURIComponent(b.id));
     } else if (v === 'goal') {
@@ -517,6 +523,10 @@
     view.replaceChildren(
       lastCh ? h('button', { class: 'continue', onclick: () => nav(writeHash(lastCh.id)) },
         h('span', { class: 'si-text' }, h('small', null, 'Continue writing'), h('b', null, lastCh.title || 'Untitled chapter')), icon('next')) : null,
+      h('div', { class: 'book-tools' },
+        h('button', { class: 'chip', onclick: () => nav('#/board/' + encodeURIComponent(book.id)) }, icon('board'), 'Outline board'),
+        h('button', { class: 'chip', onclick: () => nav('#/timeline/' + encodeURIComponent(book.id)) }, icon('timeline'), 'Timeline'),
+        h('button', { class: 'chip', onclick: () => nav('#/pages/' + encodeURIComponent(book.id)) }, icon('pages'), 'Page view')),
       bookGoalLine(book, total),
       h('div', { class: 'section-head' }, h('span', null, plural(chapters.length, 'chapter') + ' · ' + plural(total, 'word'))),
       h('div', { class: 'list' }, ...chapters.map((c, i) => h('div', { class: 'row chapter-row' },
@@ -2679,6 +2689,94 @@
       svg);
   }
 
+  // ---- Outline board (#/board/:bookId): a card per chapter, drag to reorder ----
+  const STATUS = { '': ['Not started', '#8a94a6'], idea: ['Idea', '#8a94a6'], draft: ['First draft', '#e08a1e'], revised: ['Revised', '#3a7bd5'], done: ['Done', '#10a38a'] };
+  const CARD_COLORS = ['', '#e5484d', '#f59e0b', '#10a38a', '#3a7bd5', '#9b59d0', '#d94f8a'];
+  async function showBoard(bookId, token) {
+    const [book, chapters] = await Promise.all([DB.getBook(bookId), DB.listChapters(bookId)]);
+    if (stale(token)) return;
+    if (!book) { setBar({ title: 'Not found', back: () => goBack('#/') }); return; }
+    setBar({ title: 'Outline · ' + book.title, back: () => goBack(bookHash(bookId)),
+      actions: [iconBtn('timeline', 'Story timeline', () => nav('#/timeline/' + encodeURIComponent(bookId)))] });
+    const grid = h('div', { class: 'board' });
+    const counts = {};
+    for (const c of chapters) counts[c.status || ''] = (counts[c.status || ''] || 0) + 1;
+    const summary = h('div', { class: 'board-sum' }, ...Object.keys(STATUS).filter((k) => counts[k]).map((k) => h('span', { class: 'status-pill', style: '--st:' + STATUS[k][1] }, STATUS[k][0] + ' · ' + counts[k])),
+      h('span', { class: 'sub' }, 'Drag a card by its handle to move the chapter. Tap a card to edit its summary.'));
+    function card(c, i) {
+      const st = STATUS[c.status || ''] || STATUS[''];
+      const handle = h('button', { class: 'card-grip', 'aria-label': 'Move "' + chapterName(c, i) + '" (drag, or use arrow keys)', title: 'Drag to move' }, icon('grip'));
+      const el = h('div', { class: 'board-card', 'data-id': c.id, style: c.color ? '--cc:' + c.color : '' },
+        h('div', { class: 'bc-top' }, h('span', { class: 'bc-num' }, String(i + 1)), h('span', { class: 'status-pill', style: '--st:' + st[1] }, st[0]), handle),
+        h('button', { class: 'bc-body', onclick: () => editCard(c) },
+          h('div', { class: 'bc-title' }, c.title || 'Untitled chapter'),
+          c.summary ? h('p', { class: 'bc-sum' }, c.summary) : h('p', { class: 'bc-sum empty-sum' }, 'Tap to add a one-line summary'),
+          h('div', { class: 'bc-foot' }, plural(c.words, 'word'))));
+      drag(handle, el);
+      handle.addEventListener('keydown', (e) => {
+        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown' && e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+        e.preventDefault();
+        const sib = e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? el.previousElementSibling : el.nextElementSibling;
+        if (!sib) return;
+        if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') grid.insertBefore(el, sib); else grid.insertBefore(sib, el);
+        handle.focus(); commit();
+      });
+      return el;
+    }
+    // Drag: the card follows your finger or mouse; the others make room.
+    function drag(handle, el) {
+      handle.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        el.classList.add('dragging');
+        const move = (ev) => {
+          const over = document.elementFromPoint(ev.clientX, ev.clientY);
+          const target = over && over.closest('.board-card');
+          if (target && target !== el) {
+            const r = target.getBoundingClientRect();
+            const after = ev.clientY > r.top + r.height / 2 || (Math.abs(ev.clientY - (r.top + r.height / 2)) < r.height / 3 && ev.clientX > r.left + r.width / 2);
+            grid.insertBefore(el, after ? target.nextSibling : target);
+          }
+          if (ev.clientY < 80) window.scrollBy(0, -12); else if (ev.clientY > innerHeight - 60) window.scrollBy(0, 12);
+        };
+        // Listen on the whole window: moving the card in the page would drop a pointer capture.
+        const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); el.classList.remove('dragging'); commit(); };
+        window.addEventListener('pointermove', move);
+        window.addEventListener('pointerup', up);
+        window.addEventListener('pointercancel', up);
+      });
+    }
+    async function commit() {
+      const ids = [...grid.querySelectorAll('.board-card')].map((x) => x.dataset.id);
+      if (ids.join() === chapters.map((c) => c.id).join()) return;
+      await DB.reorderChapters(bookId, ids);
+      const by = new Map(chapters.map((c) => [c.id, c]));
+      chapters.splice(0, chapters.length, ...ids.map((x) => by.get(x)));
+      grid.querySelectorAll('.bc-num').forEach((n, i) => { n.textContent = String(i + 1); });
+    }
+    async function editCard(c) {
+      const res = await openDialog((done) => {
+        const title = h('input', { class: 'field', value: c.title || '', placeholder: 'Chapter title' });
+        const sum = h('textarea', { class: 'field', rows: 3, placeholder: 'What happens in this chapter, in a line or two' });
+        sum.value = c.summary || '';
+        let status = c.status || '', color = c.color || '';
+        const stRow = h('div', { class: 'chips' }, ...Object.keys(STATUS).map((k) => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(k === status), onclick: (e) => { status = k; stRow.querySelectorAll('.chip').forEach((x) => x.setAttribute('aria-pressed', String(x === e.currentTarget))); } }, STATUS[k][0])));
+        const colRow = h('div', { class: 'swatches' }, ...CARD_COLORS.map((col) => h('button', { type: 'button', class: 'swatch' + (col === color ? ' on' : ''), style: col ? 'background:' + col : '', 'aria-label': col ? 'Color' : 'No color', onclick: (e) => { color = col; colRow.querySelectorAll('.swatch').forEach((x) => x.classList.toggle('on', x === e.currentTarget)); } }, col ? '' : '∅')));
+        return [h('h2', null, 'Chapter card'), title, sum, h('label', { class: 'lbl' }, 'Where it stands'), stRow, h('label', { class: 'lbl' }, 'Color label'), colRow,
+          h('div', { class: 'btns' },
+            h('button', { class: 'btn secondary', onclick: () => done({ open: true }) }, 'Open chapter'),
+            h('button', { class: 'btn secondary', onclick: () => done(null) }, 'Cancel'),
+            h('button', { class: 'btn', onclick: () => done({ title: title.value, summary: sum.value.trim(), status, color }) }, 'Save'))];
+      });
+      if (!res) return;
+      if (res.open) { nav(writeHash(c.id)); return; }
+      await DB.updateChapter(c.id, res);
+      route();
+    }
+    view.className = 'board-main';
+    view.replaceChildren(summary, grid);
+    grid.replaceChildren(...chapters.map(card));
+  }
+
   // ---- Story timeline (#/timeline/:bookId): what happens when ----
   async function showTimeline(bookId, token) {
     const [book, chapters, metas] = await Promise.all([DB.getBook(bookId), DB.listChapters(bookId), DB.listNoteMeta()]);
@@ -2946,7 +3044,7 @@
     syncTimer = setTimeout(() => backgroundSync('changes'), 30e3);
   }
   // Any change to books, chapters, entries or shared settings counts.
-  for (const name of ['createBook', 'createBookFrom', 'deleteBook', 'createChapter', 'updateChapter', 'deleteChapter', 'moveChapter',
+  for (const name of ['createBook', 'createBookFrom', 'deleteBook', 'createChapter', 'updateChapter', 'deleteChapter', 'moveChapter', 'reorderChapters',
     'createNote', 'updateNote', 'restoreTrash', 'purgeTrash', 'importAll']) {
     const fn = DB[name];
     DB[name] = function () { const r = fn.apply(DB, arguments); Promise.resolve(r).then(markChanged, () => {}); return r; };

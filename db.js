@@ -145,7 +145,7 @@
   async function listChapters(bookId) {
     const out = [];
     await tx('chapters', 'readonly', (s) => each(s.index('book_id'), IDBKeyRange.only(bookId), (c) => {
-      out.push({ id: c.id, book_id: c.book_id, title: c.title, order: c.order, words: words(c.body), updated: c.updated });
+      out.push({ id: c.id, book_id: c.book_id, title: c.title, order: c.order, words: words(c.body), updated: c.updated, summary: c.summary || '', status: c.status || '', color: c.color || '' });
     }));
     return out.sort((a, b) => a.order - b.order);
   }
@@ -179,6 +179,7 @@
       const ch = await req(c.get(id));
       if (!ch) throw new Error('Chapter not found');
       if ('title' in changes) ch.title = String(changes.title);
+      for (const k of ['summary', 'status', 'color']) if (k in changes) ch[k] = changes[k] == null ? '' : String(changes[k]);
       if ('body' in changes) {
         const before = words(ch.body);
         ch.body = String(changes.body);
@@ -220,6 +221,16 @@
       if (a.order === b.order) { a.order = j; b.order = i; }
       a.updated = b.updated = Date.now();
       s.put(a); s.put(b);
+    });
+  }
+  // Put a book's chapters in this order (ids from first to last).
+  async function reorderChapters(bookId, ids) {
+    const now = Date.now();
+    await tx('chapters', 'readwrite', async (s) => {
+      for (let i = 0; i < ids.length; i++) {
+        const c = await req(s.get(ids[i]));
+        if (c && c.book_id === bookId && c.order !== i) { c.order = i; c.updated = now; s.put(c); }
+      }
     });
   }
   // Full chapters of a book, in order (for export).
@@ -385,7 +396,7 @@
 
   self.DB = {
     words, createBook, createBookFrom, getBook, listBooks, updateBook, deleteBook,
-    listChapters, getChapter, createChapter, updateChapter, deleteChapter, moveChapter, bookChapters, eachChapter,
+    listChapters, getChapter, createChapter, updateChapter, deleteChapter, moveChapter, reorderChapters, bookChapters, eachChapter,
     createNote, getNote, updateNote, listNoteMeta, eachNote,
     getSetting, setSetting, exportAll, importAll,
     listTrash, restoreTrash, purgeTrash, emptyTrash, TRASH_DAYS,
