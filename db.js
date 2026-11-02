@@ -26,7 +26,8 @@
   const words = (t) => { t = String(t || '').replace(/\[DESCRIBE[^\]]*\]/g, ' ').trim(); return t ? t.split(/\s+/).length : 0; };
 
   function toMeta(n) {
-    return { id: n.id, title: n.title, type: n.type || 'note', aliases: n.aliases, preview: preview(n.body), updated: n.updated, deleted: n.deleted };
+    return { id: n.id, title: n.title, type: n.type || 'note', aliases: n.aliases, preview: preview(n.body), updated: n.updated, deleted: n.deleted,
+      img: !!n.image, links: (n.links || []).map((l) => ({ to: l.to, label: l.label })) };
   }
 
   function open() {
@@ -248,6 +249,8 @@
       if ('aliases' in ch) n.aliases = cleanAliases(ch.aliases);
       if ('body' in ch) n.body = String(ch.body);
       if ('deleted' in ch) n.deleted = !!ch.deleted;
+      if ('image' in ch) n.image = ch.image || null;   // a small picture, as a data: address
+      if ('links' in ch) n.links = (ch.links || []).filter((l) => l && l.to && l.to !== id).map((l) => ({ to: l.to, label: String(l.label || '').trim() }));
       n.updated = Date.now();
       a.put(n); m.put(toMeta(n));
       return n;

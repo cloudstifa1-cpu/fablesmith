@@ -602,3 +602,60 @@ body.focus-mode .sprint-chip { top: 10px; right: 140px; opacity: .7; }
 .note-item { display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left; padding: 8px 10px; margin-bottom: 6px; border: 1px solid var(--line); border-left: 3px solid rgba(90, 160, 60, .7); border-radius: 8px; background: var(--surface); color: var(--fg); font: inherit; font-size: .88rem; }
 .note-item span { color: var(--muted); font-size: .8rem; }
 .danger-text { color: var(--danger) !important; }
+
+/* ---- Vault: pictures, facts, connections ---- */
+.pic-box { margin-bottom: 8px; }
+.pic-wrap { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+.entry-pic { width: 160px; height: 160px; object-fit: cover; border-radius: 12px; border: 1px solid var(--line); background: var(--chip); }
+.entry-pic.small { width: 64px; height: 64px; border-radius: 10px; flex: none; }
+.pic-btns { display: flex; flex-direction: column; }
+.add-pic { display: inline-flex; align-items: center; gap: 6px; }
+.add-pic svg { width: 18px; height: 18px; }
+.conn-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
+.chip.conn { display: inline-flex; align-items: center; padding: 0 4px 0 0; }
+.chip.conn .conn-go { border: 0; background: none; color: inherit; font: inherit; padding: 0 6px 0 12px; min-height: 34px; }
+.chip.conn .conn-x { border: 0; background: none; color: var(--muted); font-size: 1.1rem; width: 26px; height: 26px; border-radius: 13px; }
+.chip.add { border-style: dashed; }
+.chip.static { cursor: default; }
+.seen-warn { margin: 0 0 8px; padding: 8px 10px; border-radius: 8px; background: rgba(224, 160, 40, .14); color: var(--fg); font-size: .88rem; }
+.card-head { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+.card-head h2 { margin: 0; }
+.card-icon { width: 48px; height: 48px; display: grid; place-items: center; border-radius: 12px; background: var(--chip); flex: none; }
+.card-icon svg { width: 26px; height: 26px; }
+.facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0 0 10px; }
+.facts dt { color: var(--muted); font-size: .88rem; }
+.facts dd { margin: 0; }
+
+/* ---- Relationship map ---- */
+main.map-main { max-width: 1100px; }
+.map-legend { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 12px 16px; font-size: .85rem; }
+.map-legend i { display: inline-block; width: 12px; height: 12px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
+.rel-map { display: block; width: 100%; height: auto; max-height: calc(100vh - 120px); }
+.rm-edge { stroke: var(--muted); stroke-width: 1.5; opacity: .6; }
+.rm-label { fill: var(--muted); font: 600 11px system-ui, sans-serif; paint-order: stroke; stroke: var(--bg); stroke-width: 4px; }
+.rm-node { cursor: pointer; }
+.rm-node circle { stroke: var(--bg); stroke-width: 3; }
+.rm-node:hover circle, .rm-node:focus circle { stroke: var(--fg); }
+.rm-initial { fill: #fff; font: 700 15px system-ui, sans-serif; pointer-events: none; }
+.rm-name { fill: var(--fg); font: 600 13px system-ui, sans-serif; paint-order: stroke; stroke: var(--bg); stroke-width: 4px; }
+
+/* ---- Story timeline ---- */
+main.timeline-main { max-width: 760px; padding: 8px 12px 80px; }
+.tl { position: relative; margin-left: 10px; padding-left: 22px; border-left: 2px solid var(--line); }
+.tl .empty { margin-left: -32px; }
+.tl-item { position: relative; margin: 14px 0; }
+.tl-dot { position: absolute; left: -30px; top: 16px; width: 14px; height: 14px; border-radius: 50%; background: var(--accent); border: 3px solid var(--bg); }
+.tl-card { padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.tl-when { color: var(--accent); font-weight: 700; font-size: .85rem; margin-bottom: 2px; }
+.tl-title { font-weight: 650; }
+.tl-detail { margin: 6px 0 0; color: var(--muted); line-height: 1.45; }
+.tl-btns { display: flex; justify-content: flex-end; align-items: center; gap: 2px; margin-top: 4px; }
+.tl-btns .icon-btn { width: 36px; height: 36px; }
+.tl-top { margin: 4px 0 8px; }
+.chip svg { width: 14px; height: 14px; vertical-align: -2px; margin-right: 4px; }
+.rel-map { stroke: none; }
+.rm-initial { stroke: none; }
+dialog.sheet > .card-head, dialog.sheet > .facts, dialog.sheet > .conn-list, dialog.sheet > p, dialog.sheet > .btns { margin-left: 16px; margin-right: 16px; }
+dialog.sheet > .card-head { margin-top: 14px; }
+dialog.sheet .card-head h2 { font-size: 1.2rem; color: var(--fg); padding: 0; margin: 0; text-align: left; }
+dialog.sheet > .btns { margin-bottom: 12px; }

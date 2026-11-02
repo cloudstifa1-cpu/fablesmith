@@ -59,6 +59,8 @@
     play: '<svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7V5z"/></svg>',
     pause: '<svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>',
     focus: '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
+    map: '<svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="8" r="2.5"/><circle cx="10" cy="18" r="2.5"/><path d="M8.3 7l7.3.7M7 8.3l2.2 7.4M16.4 10l-4.8 6"/></svg>',
+    timeline: '<svg viewBox="0 0 24 24"><path d="M6 3v18"/><circle cx="6" cy="7" r="2"/><circle cx="6" cy="16" r="2"/><path d="M10 7h10M10 16h7"/></svg>',
     timer: '<svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6"/></svg>',
     stop: '<svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>',
     target: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><path d="M12 12h.01"/></svg>',
@@ -239,13 +241,14 @@
   }
   function replace(hash) { history.replaceState({ d: depth() }, '', hash); route(); }
   function parse() {
-    const m = location.hash.match(/^#\/(book|write|entry|pages|ebook|history)\/([^/?]+)/);
+    const m = location.hash.match(/^#\/(book|write|entry|pages|ebook|history|timeline)\/([^/?]+)/);
     if (m) return { name: m[1], id: decodeURIComponent(m[2]) };
     if (location.hash.startsWith('#/search')) return { name: 'search' };
     if (location.hash.startsWith('#/vault')) return { name: 'vault' };
     if (location.hash.startsWith('#/trash')) return { name: 'trash' };
     if (location.hash.startsWith('#/sync')) return { name: 'sync' };
     if (location.hash.startsWith('#/goals')) return { name: 'goals' };
+    if (location.hash.startsWith('#/map')) return { name: 'map' };
     return { name: 'library' };
   }
   function setBar({ title, back, actions = [] }) {
@@ -271,6 +274,8 @@
       else if (r.name === 'trash') await showTrash(token);
       else if (r.name === 'sync') await showSync(token);
       else if (r.name === 'goals') await showGoals(token);
+      else if (r.name === 'map') await showMap(token);
+      else if (r.name === 'timeline') await showTimeline(r.id, token);
       else if (r.name === 'history') await showHistory(r.id, token);
       else if (r.name === 'pages') await showPages(r.id, token);
       else if (r.name === 'ebook') await showPages(r.id, token, true);
@@ -355,6 +360,7 @@
       { label: 'Page setup', sub: 'Page size, font, spacing, margins', icon: 'setup', value: 'setup' },
       { label: 'Rename', icon: 'edit', value: 'rename' },
       { label: 'Word goal and finish date', icon: 'target', value: 'goal' },
+      { label: 'Story timeline', sub: 'What happens when, in order', icon: 'timeline', value: 'timeline' },
       { label: 'Preview as ebook', sub: 'See it the way an e-reader shows it', icon: 'book', value: 'ebookview' },
       { label: 'Export as ebook (.epub)', sub: 'For Kindle, Apple Books, Google Play Books, Kobo', icon: 'book', value: 'epub' },
       { label: 'Export as PDF', sub: 'Looks exactly like Page view', icon: 'pages', value: 'pdf' },
@@ -371,6 +377,8 @@
       await exportPdf(b.id);
     } else if (v === 'epub') {
       await exportEpub(b.id);
+    } else if (v === 'timeline') {
+      nav('#/timeline/' + encodeURIComponent(b.id));
     } else if (v === 'goal') {
       if (await setBookGoal(b.id)) route();
     } else if (v === 'ebookview') {
@@ -682,7 +690,7 @@
     }
     async function openInPanel(eid) {
       if (panelEditor) { await panelEditor.stop(); panelEditor = null; }
-      panelEditor = await entryEditor(panel, eid, { panel: true, onBack: showPanelList, onChange: reloadLinks, isStale: () => stale(token) });
+      panelEditor = await entryEditor(panel, eid, { panel: true, onBack: showPanelList, onChange: reloadLinks, open: (x) => openInPanel(x), isStale: () => stale(token) });
     }
     async function reloadLinks() {
       matcher = Links.build(await DB.listNoteMeta());
@@ -949,7 +957,7 @@
       ta.setSelectionRange(r.e, r.e);
       if (wide) { openInPanel(r.id); return; }
       ta.blur();
-      nav('#/entry/' + encodeURIComponent(r.id));
+      entryCard(r.id);
     });
 
     async function createLink() {
@@ -2603,16 +2611,193 @@
   }
 
   async function showVault(token) {
-    setBar({ title: 'Vault', back: () => goBack('#/') });
+    setBar({ title: 'Vault', back: () => goBack('#/'), actions: [iconBtn('map', 'Relationship map', () => nav('#/map'))] });
     view.replaceChildren();
     await vaultList(view, {});
     if (stale(token)) return;
+  }
+
+  // ---- Relationship map (#/map): who and what is connected ----
+  const TYPE_COLOR = { character: '#c47a10', place: '#0d8a72', thing: '#7b4fc9', note: '#6b7280' };
+  async function showMap(token) {
+    const metas = await DB.listNoteMeta();
+    if (stale(token)) return;
+    setBar({ title: 'Relationship map', back: () => goBack('#/vault') });
+    const byId = new Map(metas.map((m) => [m.id, m]));
+    const edges = [];
+    for (const m of metas) for (const l of m.links || []) if (byId.has(l.to)) edges.push({ a: m.id, b: l.to, label: l.label });
+    const ids = [...new Set(edges.flatMap((e) => [e.a, e.b]))];
+    if (!ids.length) {
+      view.replaceChildren(h('div', { class: 'empty' }, icon('map'), h('h2', null, 'No connections yet'),
+        h('p', null, 'Open a vault entry and use "Connect to…" to say how people, places and things are related: sister of, lives in, owns. They show up here as a map.'),
+        h('button', { class: 'btn', onclick: () => nav('#/vault') }, 'Go to the vault')));
+      return;
+    }
+    // A simple spring layout: connected entries pull together, everything else pushes apart.
+    const P = new Map(ids.map((id, i) => { const a = (i / ids.length) * Math.PI * 2; return [id, { x: Math.cos(a) * 200, y: Math.sin(a) * 200, vx: 0, vy: 0 }]; }));
+    for (let it = 0; it < 400; it++) {
+      const cool = 1 - it / 400;
+      for (const a of ids) for (const b of ids) {
+        if (a >= b) continue;
+        const p = P.get(a), q = P.get(b);
+        let dx = p.x - q.x, dy = p.y - q.y; const d2 = Math.max(dx * dx + dy * dy, 25);
+        const f = 9000 / d2; const d = Math.sqrt(d2); dx /= d; dy /= d;
+        p.vx += dx * f; p.vy += dy * f; q.vx -= dx * f; q.vy -= dy * f;
+      }
+      for (const e of edges) {
+        const p = P.get(e.a), q = P.get(e.b);
+        const dx = q.x - p.x, dy = q.y - p.y, d = Math.sqrt(dx * dx + dy * dy) || 1;
+        const f = (d - 150) * 0.05;
+        p.vx += (dx / d) * f; p.vy += (dy / d) * f; q.vx -= (dx / d) * f; q.vy -= (dy / d) * f;
+      }
+      for (const id of ids) { const p = P.get(id); p.vx -= p.x * 0.01; p.vy -= p.y * 0.01; p.x += Math.max(-20, Math.min(20, p.vx)) * cool; p.y += Math.max(-20, Math.min(20, p.vy)) * cool; p.vx *= 0.5; p.vy *= 0.5; }
+    }
+    const xs = ids.map((i) => P.get(i).x), ys = ids.map((i) => P.get(i).y);
+    const pad = 70, minX = Math.min(...xs) - pad, minY = Math.min(...ys) - pad, w = Math.max(...xs) - minX + pad, hgt = Math.max(...ys) - minY + pad;
+    const NS = 'http://www.w3.org/2000/svg';
+    const el = (tag, attrs, text) => { const n = document.createElementNS(NS, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); if (text != null) n.textContent = text; return n; };
+    const svg = el('svg', { viewBox: minX + ' ' + minY + ' ' + w + ' ' + hgt, class: 'rel-map', role: 'img', 'aria-label': 'Map of how your vault entries are connected' });
+    for (const e of edges) {
+      const p = P.get(e.a), q = P.get(e.b);
+      svg.append(el('line', { x1: p.x, y1: p.y, x2: q.x, y2: q.y, class: 'rm-edge' }));
+      if (e.label) svg.append(el('text', { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 - 4, class: 'rm-label', 'text-anchor': 'middle' }, e.label));
+    }
+    for (const id of ids) {
+      const m = byId.get(id), p = P.get(id);
+      const g = el('g', { class: 'rm-node', tabindex: '0', role: 'link', 'aria-label': m.title });
+      g.append(el('circle', { cx: p.x, cy: p.y, r: 22, fill: TYPE_COLOR[m.type] || TYPE_COLOR.note }));
+      g.append(el('text', { x: p.x, y: p.y + 5, 'text-anchor': 'middle', class: 'rm-initial' }, (m.title[0] || '?').toUpperCase()));
+      g.append(el('text', { x: p.x, y: p.y + 40, 'text-anchor': 'middle', class: 'rm-name' }, m.title));
+      const go = () => nav('#/entry/' + encodeURIComponent(id));
+      g.addEventListener('click', go); g.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') go(); });
+      svg.append(g);
+    }
+    view.className = 'map-main';
+    view.replaceChildren(
+      h('div', { class: 'map-legend' }, ...Object.keys(TYPES).map((k) => h('span', null, h('i', { style: 'background:' + TYPE_COLOR[k] }), TYPES[k].plural)),
+        h('span', { class: 'sub' }, 'Tap a circle to open it.')),
+      svg);
+  }
+
+  // ---- Story timeline (#/timeline/:bookId): what happens when ----
+  async function showTimeline(bookId, token) {
+    const [book, chapters, metas] = await Promise.all([DB.getBook(bookId), DB.listChapters(bookId), DB.listNoteMeta()]);
+    if (stale(token)) return;
+    if (!book) { setBar({ title: 'Not found', back: () => goBack('#/') }); return; }
+    let events = (await DB.getSetting('timeline:' + bookId)) || [];
+    const matcher = Links.build(metas);
+    const metaById = new Map(metas.map((m) => [m.id, m]));
+    setBar({ title: 'Timeline · ' + book.title, back: () => goBack(bookHash(bookId)) });
+    const save = () => DB.setSetting('timeline:' + bookId, events);
+    const list = h('div', { class: 'tl' });
+    function render() {
+      if (!events.length) {
+        list.replaceChildren(h('div', { class: 'empty small' }, icon('timeline'), h('h2', null, 'Map out what happens when'),
+          h('p', null, 'Add the events of your story in order: what happened before the book starts, what happens in each chapter, flashbacks too. Names from your vault are linked automatically.')));
+        return;
+      }
+      list.replaceChildren(...events.map((ev, i) => {
+        const who = [...new Set(Links.findLinks(matcher, ev.title + '\n' + (ev.detail || '')).map((r) => r.id))].map((x) => metaById.get(x)).filter(Boolean);
+        const ch = chapters.find((c) => c.id === ev.chapterId);
+        return h('div', { class: 'tl-item' },
+          h('div', { class: 'tl-dot' }),
+          h('div', { class: 'tl-card' },
+            ev.when ? h('div', { class: 'tl-when' }, ev.when) : null,
+            h('div', { class: 'tl-title' }, ev.title),
+            ev.detail ? h('p', { class: 'tl-detail' }, ev.detail) : null,
+            h('div', { class: 'conn-list' },
+              ch ? h('button', { class: 'chip', onclick: () => nav(writeHash(ch.id)) }, icon('book'), chapterName(ch, chapters.indexOf(ch))) : null,
+              ...who.map((m) => h('button', { class: 'chip', onclick: () => nav('#/entry/' + encodeURIComponent(m.id)) }, m.title))),
+            h('div', { class: 'tl-btns' },
+              h('button', { class: 'icon-btn', 'aria-label': 'Earlier', disabled: i === 0, onclick: () => { [events[i - 1], events[i]] = [events[i], events[i - 1]]; save(); render(); } }, icon('upc')),
+              h('button', { class: 'icon-btn', 'aria-label': 'Later', disabled: i === events.length - 1, onclick: () => { [events[i + 1], events[i]] = [events[i], events[i + 1]]; save(); render(); } }, icon('downc')),
+              h('button', { class: 'text-btn', onclick: () => edit(ev) }, 'Edit'))));
+      }));
+    }
+    async function edit(ev) {
+      const res = await openDialog((done) => {
+        const when = h('input', { class: 'field', value: (ev && ev.when) || '', placeholder: 'When? e.g. Day 1, dawn · Spring 1862 · Ten years earlier' });
+        const title = h('input', { class: 'field', value: (ev && ev.title) || '', placeholder: 'What happens' });
+        const detail = h('textarea', { class: 'field', rows: 3, placeholder: 'More detail (optional)' });
+        detail.value = (ev && ev.detail) || '';
+        const chSel = h('select', { class: 'field' }, h('option', { value: '' }, 'Not in a chapter (backstory, off the page)'),
+          ...chapters.map((c, i) => h('option', { value: c.id, selected: ev && ev.chapterId === c.id }, chapterName(c, i))));
+        return [h('h2', null, ev ? 'Edit event' : 'Add an event'),
+          h('label', { class: 'lbl' }, 'When'), when, h('label', { class: 'lbl' }, 'What happens'), title, detail,
+          h('label', { class: 'lbl' }, 'Chapter'), chSel,
+          h('div', { class: 'btns' },
+            ev ? h('button', { class: 'btn secondary danger-text', onclick: () => done({ remove: true }) }, 'Delete') : null,
+            h('button', { class: 'btn secondary', onclick: () => done(null) }, 'Cancel'),
+            h('button', { class: 'btn', onclick: () => { if (!title.value.trim()) { title.focus(); return; } done({ when: when.value.trim(), title: title.value.trim(), detail: detail.value.trim(), chapterId: chSel.value }); } }, 'Save'))];
+      });
+      if (!res) return;
+      if (res.remove) events = events.filter((x) => x !== ev);
+      else if (ev) Object.assign(ev, res);
+      else {
+        // New events go after the last event in the same chapter (or at the end).
+        const after = res.chapterId ? events.map((x) => x.chapterId).lastIndexOf(res.chapterId) : -1;
+        const item = Object.assign({ id: DB.uid() }, res);
+        if (after >= 0) events.splice(after + 1, 0, item); else events.push(item);
+      }
+      events = events.slice(); save(); render();
+    }
+    view.className = 'timeline-main';
+    view.replaceChildren(h('div', { class: 'btn-row tl-top' }, h('button', { class: 'btn', onclick: () => edit(null) }, icon('plus'), 'Add an event')), list);
+    render();
   }
 
   // ---- Entry editor (a full screen on phones, inside the right-hand panel on computers) ----
   let focusEntry = null;
 
   // opts: { panel, onBack, onChange, isStale }. Returns { stop } (saves pending changes).
+  // ---- Vault helpers: pictures, key facts, connections ----
+  // Shrink a picture to at most 800 pixels so it stays small (it lives inside the entry).
+  function resizeImage(file, max = 800) {
+    return new Promise((res, rej) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        const k = Math.min(1, max / Math.max(img.width, img.height));
+        const c = document.createElement('canvas');
+        c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+        const g = c.getContext('2d');
+        g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+        g.drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        res(c.toDataURL('image/jpeg', 0.82));
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('That picture could not be opened.')); };
+      img.src = url;
+    });
+  }
+  // "Age: 30" style lines in an entry's details that have something filled in.
+  const keyFacts = (body) => String(body || '').split('\n').map((l) => /^([^:\n]{1,28}):[ \t]*(\S.*)$/.exec(l)).filter(Boolean).map((m) => [m[1].trim(), m[2].trim()]);
+  // Connections both ways: links this entry made, and links other entries made to it.
+  function connectionsOf(id, metas) {
+    const byId = new Map(metas.map((m) => [m.id, m]));
+    const out = [];
+    const me = byId.get(id);
+    for (const l of (me && me.links) || []) if (byId.has(l.to)) out.push({ other: byId.get(l.to), label: l.label, mine: true });
+    for (const m of metas) for (const l of m.links || []) if (l.to === id && m.id !== id && !out.some((o) => o.other.id === m.id)) out.push({ other: m, label: l.label, mine: false });
+    return out;
+  }
+  // "sister: Mara" for links this entry made; "Kira · works at" for links made to it.
+  const connText = (c) => (c.mine ? (c.label ? c.label + ': ' : '') + c.other.title : c.other.title + (c.label ? ' · ' + c.label : ''));
+  // Quick card when a linked name is tapped on a phone: picture, key facts, connections.
+  async function entryCard(eid) {
+    const [n, metas] = await Promise.all([DB.getNote(eid), DB.listNoteMeta()]);
+    if (!n) return;
+    const facts = keyFacts(n.body);
+    const conns = connectionsOf(eid, metas);
+    const v = await openDialog((done) => [
+      h('div', { class: 'card-head' }, n.image ? h('img', { class: 'entry-pic small', src: n.image, alt: '' }) : h('span', { class: 'card-icon' }, icon(typeOf(n.type).icon)),
+        h('div', null, h('h2', null, n.title), h('div', { class: 'sub' }, typeOf(n.type).label + (n.aliases.length ? ' · also ' + n.aliases.join(', ') : '')))),
+      facts.length ? h('dl', { class: 'facts' }, ...facts.flatMap(([k, val]) => [h('dt', null, k), h('dd', null, val)])) : h('p', { class: 'sub' }, 'No details filled in yet.'),
+      conns.length ? h('div', { class: 'conn-list' }, ...conns.map((c) => h('span', { class: 'chip static' }, connText(c)))) : null,
+      h('div', { class: 'btns' }, h('button', { class: 'btn secondary', onclick: () => done(null) }, 'Close'), h('button', { class: 'btn', onclick: () => done('open') }, 'Open entry'))], { sheet: true });
+    if (v === 'open') nav('#/entry/' + encodeURIComponent(eid));
+  }
+
   async function entryEditor(root, id, opts) {
     const note = await DB.getNote(id);
     const back = opts.onBack;
@@ -2638,13 +2823,57 @@
     const fBody = h('textarea', { class: 'field', placeholder: 'Details…', id: 'e-body', rows: 6 });
     fBody.value = note.body;
     const appears = h('div', { class: 'appears' }, h('p', { class: 'sub' }, 'Looking through your books…'));
+    const seenEl = h('div');
     const head = header(typeOf(note.type).label);
+    // Picture
+    let image = note.image || null;
+    const picBox = h('div', { class: 'pic-box' });
+    function drawPic() {
+      picBox.replaceChildren(image
+        ? h('div', { class: 'pic-wrap' }, h('img', { class: 'entry-pic', src: image, alt: 'Picture of ' + (fTitle.value || note.title) }),
+          h('div', { class: 'pic-btns' }, h('button', { class: 'text-btn', onclick: choosePic }, 'Change picture'), h('button', { class: 'text-btn', onclick: async () => { image = null; await DB.updateNote(id, { image: null }); drawPic(); } }, 'Remove')))
+        : h('button', { class: 'btn secondary add-pic', onclick: choosePic }, icon('plus'), 'Add a picture (a face, a map, a sketch)'));
+    }
+    async function choosePic() {
+      const f = await pickFile('image/*');
+      if (!f) return;
+      try { image = await resizeImage(f); await DB.updateNote(id, { image }); drawPic(); if (opts.onChange) opts.onChange(); } catch (e) { toast(e.message); }
+    }
+    drawPic();
+    // Connections to other entries (sister of, lives in, owns…)
+    let links = (note.links || []).slice();
+    const connBox = h('div', { class: 'conn-list' });
+    async function drawConns() {
+      const metas = await DB.listNoteMeta();
+      const conns = connectionsOf(id, metas.map((m) => (m.id === id ? Object.assign({}, m, { links }) : m)));
+      connBox.replaceChildren(...conns.map((c) => h('span', { class: 'chip conn' },
+        h('button', { class: 'conn-go', title: 'Open ' + c.other.title, onclick: () => (opts.open ? opts.open(c.other.id) : nav('#/entry/' + encodeURIComponent(c.other.id))) }, connText(c)),
+        c.mine ? h('button', { class: 'conn-x', 'aria-label': 'Remove connection', onclick: async () => { links = links.filter((l) => l.to !== c.other.id); await DB.updateNote(id, { links }); drawConns(); } }, '×') : null)),
+      h('button', { class: 'chip add', onclick: addConn }, '+ Connect to…'));
+    }
+    async function addConn() {
+      const metas = (await DB.listNoteMeta()).filter((m) => m.id !== id && !links.some((l) => l.to === m.id));
+      if (!metas.length) { toast('Add more entries to your vault first.'); return; }
+      const to = await actionSheet('Connect ' + (fTitle.value || note.title) + ' to…', metas.sort((a, b) => a.title.localeCompare(b.title)).map((m) => ({ label: m.title, sub: typeOf(m.type).label, icon: typeOf(m.type).icon, value: m.id })));
+      if (!to) return;
+      const other = metas.find((m) => m.id === to);
+      const label = await askText({ title: 'How are they connected?', placeholder: 'For example: sister, lives in, owns, enemy of', ok: 'Connect', allowEmpty: true });
+      if (label == null) return;
+      links = links.concat([{ to, label }]);
+      await DB.updateNote(id, { links });
+      drawConns();
+      if (opts.onChange) opts.onChange();
+      toast((fTitle.value || note.title) + ' is connected to ' + other.title + '.');
+    }
+    drawConns();
     root.replaceChildren(...[head, h('div', { class: 'entry' },
+      picBox,
       h('label', { for: 'e-name' }, 'Name'), fTitle,
       h('label', { for: 'e-type' }, 'Type'), fType,
       h('label', { for: 'e-aliases' }, 'Also called (separate with commas)'), fAliases,
       h('label', { for: 'e-body' }, 'Details'), fBody,
-      h('div', { class: 'label' }, 'Appears in'), appears)].filter(Boolean));
+      h('div', { class: 'label' }, 'Connections'), connBox,
+      h('div', { class: 'label' }, 'Appears in'), seenEl, appears)].filter(Boolean));
     if (!opts.panel) grow(fBody);
     else requestAnimationFrame(() => { fBody.style.height = 'auto'; fBody.style.height = fBody.scrollHeight + 'px'; });
 
@@ -2687,6 +2916,15 @@
     });
     if (opts.isStale && opts.isStale()) return { stop: () => saver.stop() };
     hits.sort((a, b) => (a.c.book_id === b.c.book_id ? a.c.order - b.c.order : 0));
+    // "Hasn't appeared in a while": for each book, how many chapters since the last mention.
+    const warn = [];
+    for (const bid of new Set(hits.map((x) => x.c.book_id))) {
+      const list = await DB.listChapters(bid);
+      const idxs = hits.filter((x) => x.c.book_id === bid).map((x) => list.findIndex((c) => c.id === x.c.id)).filter((i) => i >= 0);
+      const last = Math.max(...idxs), since = list.length - 1 - last;
+      if (since >= 4) warn.push(h('p', { class: 'seen-warn' }, 'Not seen in "' + (bookById.get(bid) || {}).title + '" since chapter ' + (last + 1) + ' (' + plural(since, 'chapter') + ' ago). Readers may wonder where ' + (fTitle.value || note.title) + ' went.'));
+    }
+    seenEl.replaceChildren(...warn);
     if (!hits.length) appears.replaceChildren(h('p', { class: 'sub' }, 'Not mentioned in any chapter yet.'));
     else appears.replaceChildren(...hits.map(({ c, n, word }) => h('button', {
       class: 'chip', onclick: () => { pendingFind = { text: word, nth: 0 }; nav(writeHash(c.id)); },
