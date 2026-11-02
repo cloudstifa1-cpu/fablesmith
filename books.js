@@ -14,7 +14,8 @@
     return Fmt.runs(text).map((r) => {
       let t = xesc(r.t);
       if (/\[DESCRIBE/.test(r.t)) t = '<span class="todo">' + t + '</span>';
-      return r.b ? '<b>' + t + '</b>' : r.i ? '<i>' + t + '</i>' : t;
+      if (r.i) t = '<i>' + t + '</i>';
+      return r.b ? '<b>' + t + '</b>' : t;
     }).join('');
   }
 
@@ -248,6 +249,45 @@
 
   const median = (a) => { if (!a.length) return 0; const b = a.slice().sort((x, y) => x - y); return b[Math.floor(b.length / 2)]; };
 
+  const fontCache = new WeakMap();
+  function fontStyle(page, it, styles) {
+    let cache = fontCache.get(page);
+    if (!cache) { cache = new Map(); fontCache.set(page, cache); }
+    const skew = Math.abs(it.transform[2]) > Math.abs(it.transform[3]) * 0.1; // slanted on purpose
+    let st = cache.get(it.fontName);
+    if (!st) {
+      let f = null;
+      try { f = page.commonObjs.has(it.fontName) ? page.commonObjs.get(it.fontName) : null; } catch (e) { /* not loaded */ }
+      const name = ((f && f.name) || '') + ' ' + ((styles && styles[it.fontName] && styles[it.fontName].fontFamily) || '');
+      st = {
+        b: !!(f && f.bold) || /bold|black|heavy|semibold|demibold|[-,]bd\b|[-,]sb\b/i.test(name),
+        i: !!(f && f.italic) || /italic|oblique|[-,]it\b|[-,]bdit\b|[-,]sbit\b/i.test(name),
+      };
+      cache.set(it.fontName, st);
+    }
+    return { b: st.b, i: st.i || skew };
+  }
+
+  // Turn a line's pieces into text with **bold** and _italic_ marks around the styled words.
+  function styled(segs, useB, useI) {
+    const runs = [];
+    for (const s of segs) {
+      const b = useB && !!s.b && /\S/.test(s.t), i = useI && !!s.i && /\S/.test(s.t);
+      const last = runs[runs.length - 1];
+      if (last && ((last.b === b && last.i === i) || !/\S/.test(s.t))) last.t += s.t;
+      else runs.push({ t: s.t, b, i });
+    }
+    const text = runs.map((r) => {
+      if (!r.b && !r.i) return r.t;
+      const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(r.t);
+      let core = m[2];
+      if (r.i) core = '_' + core + '_';
+      if (r.b) core = '**' + core + '**';
+      return m[1] + core + m[3];
+    }).join('');
+    return text.replace(/^[-·]\s*/, '• ').replace(/\s+/g, ' ').trim();
+  }
+
   async function fromPdf(bytes) {
     const pdfjs = await loadPdfjs();
     const doc = await pdfjs.getDocument({ data: bytes, isEvalSupported: false, useSystemFonts: true }).promise;
@@ -256,22 +296,28 @@
 
     // 1. Lines, page by page: { text, x, y, size, right, page }.
     const pages = [];
-    let chars = 0;
+    let chars = 0, boldChars = 0, italicChars = 0;
     for (let n = 1; n <= doc.numPages; n++) {
       const page = await doc.getPage(n);
       const vp = page.getViewport({ scale: 1 });
       const tc = await page.getTextContent();
+      // Loading the drawing instructions makes the fonts' real names available (e.g. "Calibri-BoldItalic").
+      try { await page.getOperatorList(); } catch (e) { /* styles just won't be known */ }
       const lines = [];
       let cur = null;
       for (const it of tc.items) {
         if (typeof it.str !== 'string') continue;
         const x = it.transform[4], y = vp.height - it.transform[5], size = Math.abs(it.transform[3]) || it.height || 10;
         if (cur && (Math.abs(y - cur.y) > size * 0.45 || (it.str && cur.text && x < cur.right - size))) { lines.push(cur); cur = null; }
-        if (!cur) cur = { text: '', x, y, size, right: x, page: n, w: vp.width, h: vp.height };
+        if (!cur) cur = { text: '', segs: [], x, y, size, right: x, page: n, w: vp.width, h: vp.height };
         if (it.str) {
           const gap = x - cur.right;
-          if (cur.text && gap > size * 0.2 && !/\s$/.test(cur.text) && !/^\s/.test(it.str)) cur.text += ' ';
+          if (cur.text && gap > size * 0.2 && !/\s$/.test(cur.text) && !/^\s/.test(it.str)) { cur.text += ' '; cur.segs.push({ t: ' ' }); }
           cur.text += it.str;
+          const st = fontStyle(page, it, tc.styles);
+          cur.segs.push({ t: it.str, b: st.b, i: st.i });
+          if (st.b) boldChars += it.str.length;
+          if (st.i) italicChars += it.str.length;
           cur.right = Math.max(cur.right, x + (it.width || 0));
           cur.size = Math.max(cur.size, size);
           cur.x = Math.min(cur.x, x);
@@ -284,7 +330,9 @@
       for (let i = 1; i < lines.length; i++) {
         const a = lines[i - 1], c = lines[i];
         if (Math.abs(a.y - c.y) <= Math.min(a.size, c.size) * 0.45) {
-          a.text += (c.x - a.right > a.size * 0.2 && !/\s$/.test(a.text) ? ' ' : '') + c.text;
+          const sp = c.x - a.right > a.size * 0.2 && !/\s$/.test(a.text) ? ' ' : '';
+          a.text += sp + c.text;
+          a.segs = a.segs.concat(sp ? [{ t: sp }] : [], c.segs);
           a.right = Math.max(a.right, c.right); a.size = Math.max(a.size, c.size); a.x = Math.min(a.x, c.x);
           lines.splice(i, 1); i--;
         }
@@ -295,6 +343,10 @@
       pages.push(clean);
     }
     if (chars < 20) throw new Error('This PDF has no text to type into. It is probably a scan (pictures of pages).');
+    // Bold and italic, written the way Writer marks them: **bold**, _italic_, **_both_**.
+    // If nearly everything is in one style, that's just the book's normal font, so it isn't marked.
+    const useB = boldChars < chars * 0.6, useI = italicChars < chars * 0.6;
+    for (const lines of pages) for (const l of lines) l.fmt = styled(l.segs, useB, useI);
 
     // 2. Drop page numbers and repeated headers/footers.
     const edgeCount = new Map();
@@ -319,7 +371,8 @@
     let ch = null, para = null, titleLine = null;
     const biggest = Math.max(...all.map((l) => l.size));
     title = String(title).replace(/\s*·\s*Writer$/, '').trim();
-    const flush = () => { if (para && ch) ch.lines.push(para); para = null; };
+    if (/^\(?(anonymous|untitled)\)?$/i.test(title)) title = '';
+    const flush = () => { if (para && ch) ch.lines.push(para.replace(/\*\* \*\*/g, ' ').replace(/_ _/g, ' ')); para = null; };
     const startChapter = (t) => { flush(); ch = { title: t, lines: [] }; chapters.push(ch); };
     for (let p = 0; p < pages.length; p++) {
       const lines = pages[p];
@@ -350,12 +403,12 @@
         const indented = l.x > left + body * 0.8;
         const bigGap = prev ? l.y - prev.y > step * 1.45 : (p > 0 ? false : true);
         const prevShort = prev ? prev.right < right - body * 3 : false;
-        const continuesFromLastPage = !prev && para && !/[.!?"”’)]$/.test(para);
+        const continuesFromLastPage = !prev && para && !/[.!?"”’)]$/.test(para.replace(/[*_]+$/, ""));
         if (!para || bullet || bigGap || ((indented || prevShort) && !continuesFromLastPage)) {
           flush();
-          para = l.text;
+          para = l.fmt;
         } else {
-          para = /[A-Za-z]-$/.test(para) ? para.slice(0, -1) + l.text : para + ' ' + l.text;
+          para = /[A-Za-z]-$/.test(para) ? para.slice(0, -1) + l.fmt : para + ' ' + l.fmt;
         }
       }
     }

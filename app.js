@@ -1333,7 +1333,7 @@
         if (z > a) {
           const t = r.t.slice(a - p, z - p);
           const ph = /\[DESCRIBE/.test(t);
-          n.append(r.b || r.i || ph ? h(r.b ? 'b' : r.i ? 'i' : 'span', { class: ph ? 'pv-ph' : null }, t) : t);
+          n.append(r.b || r.i || ph ? h(r.b ? 'b' : r.i ? 'i' : 'span', { class: ph ? 'pv-ph' : null }, r.b && r.i ? h('i', {}, t) : t) : t);
         }
         p += r.t.length;
       }

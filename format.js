@@ -52,7 +52,8 @@
     while ((m = re.exec(text))) {
       if (m[1] != null) {
         if (m.index > last) out.push({ t: text.slice(last, m.index) });
-        out.push({ t: m[1], b: true });
+        const bi = /^_(.+)_$/.exec(m[1]); // **_bold italic_**
+        out.push(bi ? { t: bi[1], b: true, i: true } : { t: m[1], b: true });
       } else {
         const s = m.index + m[2].length;
         if (s > last) out.push({ t: text.slice(last, s) });
