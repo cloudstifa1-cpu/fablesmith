@@ -1,5 +1,5 @@
 // Bump CACHE_VERSION whenever any precached file changes.
-const CACHE_VERSION = 'v8';
+const CACHE_VERSION = 'v9';
 const CACHE_NAME = 'writer-shell-' + CACHE_VERSION;
 
 const PRECACHE = [
@@ -11,6 +11,7 @@ const PRECACHE = [
   './links.js',
   './format.js',
   './docx.js',
+  './books.js',
   './fonts/arimo-latin-400-italic.woff2',
   './fonts/arimo-latin-400-normal.woff2',
   './fonts/arimo-latin-700-italic.woff2',

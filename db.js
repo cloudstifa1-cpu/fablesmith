@@ -81,6 +81,17 @@
     await tx(['books', 'chapters'], 'readwrite', (b, c) => { b.add(book); c.add(ch); });
     return book;
   }
+  // A new book with its chapters already filled in (used when opening a document).
+  async function createBookFrom(title, chapters) {
+    const now = Date.now();
+    const book = { id: uid(), title: clean(title, 'Untitled book'), created: now, updated: now, lastChapter: null };
+    const list = (chapters && chapters.length ? chapters : [{ title: 'Chapter 1', body: '' }]).map((c, i) => ({
+      id: uid(), book_id: book.id, title: String(c.title || ''), body: String(c.body || ''), order: i, created: now, updated: now,
+    }));
+    book.lastChapter = list[0].id;
+    await tx(['books', 'chapters'], 'readwrite', (b, c) => { b.add(book); list.forEach((x) => c.add(x)); });
+    return book;
+  }
   async function getBook(id) { return (await tx('books', 'readonly', (s) => req(s.get(id)))) || null; }
 
   // Books with chapter count and word count, without keeping chapter text around.
@@ -226,7 +237,7 @@
   }
 
   self.DB = {
-    words, createBook, getBook, listBooks, updateBook, deleteBook,
+    words, createBook, createBookFrom, getBook, listBooks, updateBook, deleteBook,
     listChapters, getChapter, createChapter, updateChapter, deleteChapter, moveChapter, bookChapters, eachChapter,
     createNote, getNote, updateNote, listNoteMeta, eachNote,
     getSetting, setSetting, exportAll, importAll,

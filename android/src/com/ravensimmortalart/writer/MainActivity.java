@@ -35,6 +35,7 @@ public class MainActivity extends Activity {
     private WebView web;
     private ValueCallback<Uri[]> pickCallback;
     private byte[] pendingSave;
+    private String pendingFile; // a document handed to Writer by another app, as JSON
 
     @Override
     protected void onCreate(Bundle state) {
@@ -107,6 +108,7 @@ public class MainActivity extends Activity {
             }
         });
 
+        handleIntent(getIntent());
         setContentView(web);
         if (state != null) web.restoreState(state);
         else web.loadUrl(START);
@@ -129,6 +131,14 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void saveFile(String name, String type, String content) {
             askWhereToSave(name, type, content == null ? new byte[0] : content.getBytes(StandardCharsets.UTF_8));
+        }
+
+        /** The document another app asked Writer to open, once (JSON: name, data in base64), or "". */
+        @JavascriptInterface
+        public String takePendingFile() {
+            String f = pendingFile;
+            pendingFile = null;
+            return f == null ? "" : f;
         }
 
         @JavascriptInterface
@@ -190,6 +200,70 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 Toast.makeText(this, "Couldn't save the file.", Toast.LENGTH_LONG).show();
             }
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleIntent(intent);
+        if (pendingFile != null) web.evaluateJavascript("window.__writerCheckFile && window.__writerCheckFile()", null);
+    }
+
+    // "Open with Writer" / "Share to Writer": read the document and keep it for the app to pick up.
+    private void handleIntent(Intent intent) {
+        if (intent == null) return;
+        String action = intent.getAction();
+        Uri uri = null;
+        if (Intent.ACTION_VIEW.equals(action) || Intent.ACTION_EDIT.equals(action)) uri = intent.getData();
+        else if (Intent.ACTION_SEND.equals(action)) uri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+        if (uri == null) {
+            if (Intent.ACTION_SEND.equals(action) && intent.getStringExtra(Intent.EXTRA_TEXT) != null) {
+                String t = intent.getStringExtra(Intent.EXTRA_TEXT);
+                pendingFile = json("Shared text.txt", Base64.encodeToString(t.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP));
+            }
+            return;
+        }
+        String name = "Document";
+        try (android.database.Cursor c = getContentResolver().query(uri, new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst() && c.getString(0) != null) name = c.getString(0);
+        } catch (Exception ignored) {
+            if (uri.getLastPathSegment() != null) name = uri.getLastPathSegment();
+        }
+        if (!name.matches("(?i).*\\.(docx|epub|txt|md|markdown|text)$")) {
+            String type = getContentResolver().getType(uri);
+            if (type == null) type = intent.getType();
+            if (type != null) {
+                if (type.contains("wordprocessingml")) name += ".docx";
+                else if (type.contains("epub")) name += ".epub";
+                else if (type.contains("markdown")) name += ".md";
+                else if (type.startsWith("text/")) name += ".txt";
+            }
+        }
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[65536];
+            int n, total = 0;
+            while ((n = in.read(buf)) > 0) {
+                total += n;
+                if (total > 40 * 1024 * 1024) { Toast.makeText(this, "That file is too big to open.", Toast.LENGTH_LONG).show(); return; }
+                out.write(buf, 0, n);
+            }
+            pendingFile = json(name, Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP));
+        } catch (Exception e) {
+            Toast.makeText(this, "Writer couldn't read that file.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private static String json(String name, String b64) {
+        try {
+            org.json.JSONObject o = new org.json.JSONObject();
+            o.put("name", name);
+            o.put("data", b64);
+            return o.toString();
+        } catch (Exception e) {
+            return null;
         }
     }
 

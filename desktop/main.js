@@ -12,6 +12,26 @@ protocol.registerSchemesAsPrivileged([
 
 const ROOT = path.join(__dirname, 'app');
 
+// Documents opened with Writer (double-click, "Open with", or dropped on the icon).
+const OPENABLE = /\.(docx|epub|txt|md|markdown|text)$/i;
+let pendingFile = null;
+function readDoc(p) {
+  try {
+    const st = fs.statSync(p);
+    if (!st.isFile() || st.size > 40 * 1024 * 1024) return null;
+    return { name: path.basename(p), data: fs.readFileSync(p).toString('base64') };
+  } catch (e) { return null; }
+}
+function openDoc(p) {
+  const f = readDoc(p);
+  if (!f) return;
+  const w = BrowserWindow.getAllWindows()[0];
+  if (w && !w.webContents.isLoading()) { w.webContents.send('open-file', f); if (w.isMinimized()) w.restore(); w.focus(); }
+  else pendingFile = f;
+}
+const argFile = (argv) => argv.slice(1).find((a) => OPENABLE.test(a) && !a.startsWith('--'));
+app.on('open-file', (e, p) => { e.preventDefault(); if (app.isReady()) openDoc(p); else pendingFile = readDoc(p); });
+
 function createWindow() {
   const win = new BrowserWindow({
     width: 1440, height: 920, minWidth: 900, minHeight: 600,
@@ -30,7 +50,12 @@ function createWindow() {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', () => { const w = BrowserWindow.getAllWindows()[0]; if (w) { if (w.isMinimized()) w.restore(); w.focus(); } });
+  app.on('second-instance', (e, argv) => {
+    const f = argFile(argv);
+    if (f) { openDoc(f); return; }
+    const w = BrowserWindow.getAllWindows()[0]; if (w) { if (w.isMinimized()) w.restore(); w.focus(); }
+  });
+  { const f = argFile(process.argv); if (f) pendingFile = readDoc(f); }
   app.whenReady().then(() => {
     protocol.handle('app', (req) => {
       const { pathname } = new URL(req.url);
@@ -43,6 +68,7 @@ if (!app.requestSingleInstanceLock()) {
     } else {
       Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: 'editMenu' }, { role: 'viewMenu' }]));
     }
+    ipcMain.handle('take-pending-file', () => { const f = pendingFile; pendingFile = null; return f; });
     // Export as PDF: print the laid-out pages (page size comes from the book's page setup).
     ipcMain.handle('print-pdf', async (e, name) => {
       const win = BrowserWindow.fromWebContents(e.sender);

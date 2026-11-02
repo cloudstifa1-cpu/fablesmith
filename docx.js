@@ -133,5 +133,5 @@
     ]);
   }
 
-  self.Docx = { build };
+  self.Docx = { build, zip };
 })();

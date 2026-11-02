@@ -229,7 +229,7 @@
   }
   function replace(hash) { history.replaceState({ d: depth() }, '', hash); route(); }
   function parse() {
-    const m = location.hash.match(/^#\/(book|write|entry|pages)\/([^/?]+)/);
+    const m = location.hash.match(/^#\/(book|write|entry|pages|ebook)\/([^/?]+)/);
     if (m) return { name: m[1], id: decodeURIComponent(m[2]) };
     if (location.hash.startsWith('#/search')) return { name: 'search' };
     if (location.hash.startsWith('#/vault')) return { name: 'vault' };
@@ -256,6 +256,7 @@
       else if (r.name === 'search') await showSearch(token);
       else if (r.name === 'vault') await showVault(token);
       else if (r.name === 'pages') await showPages(r.id, token);
+      else if (r.name === 'ebook') await showPages(r.id, token, true);
       else await showLibrary(token);
     } catch (e) {
       console.error(e);
@@ -335,6 +336,8 @@
       { label: 'Page view', sub: 'See it as finished pages', icon: 'pages', value: 'pages' },
       { label: 'Page setup', sub: 'Page size, font, spacing, margins', icon: 'setup', value: 'setup' },
       { label: 'Rename', icon: 'edit', value: 'rename' },
+      { label: 'Preview as ebook', sub: 'See it the way an e-reader shows it', icon: 'book', value: 'ebookview' },
+      { label: 'Export as ebook (.epub)', sub: 'For Kindle, Apple Books, Google Play Books, Kobo', icon: 'book', value: 'epub' },
       { label: 'Export as PDF', sub: 'Looks exactly like Page view', icon: 'pages', value: 'pdf' },
       { label: 'Export to Word (.docx)', icon: 'word', value: 'docx' },
       { label: 'Export as text (.txt)', icon: 'download', value: 'txt' },
@@ -347,6 +350,10 @@
       if (t && t !== b.title) { await DB.updateBook(b.id, { title: t }); route(); }
     } else if (v === 'pdf') {
       await exportPdf(b.id);
+    } else if (v === 'epub') {
+      await exportEpub(b.id);
+    } else if (v === 'ebookview') {
+      nav('#/ebook/' + encodeURIComponent(b.id));
     } else if (v === 'docx' || v === 'txt') {
       await exportBook(b.id, v);
     } else if (v === 'delete') {
@@ -385,6 +392,44 @@
     }
   }
 
+  async function exportEpub(bookId) {
+    const [book, chapters, saved] = await Promise.all([DB.getBook(bookId), DB.bookChapters(bookId), DB.getSetting('authorName')]);
+    if (!book) return;
+    const author = await askText({ title: 'Author name for the ebook', value: saved || '', placeholder: 'Your name or pen name', ok: 'Make ebook', allowEmpty: true });
+    if (author == null) return;
+    await DB.setSetting('authorName', author);
+    download(safeName(book.title) + '.epub', Books.epub(book, chapters, author), 'application/epub+zip');
+  }
+
+  // Open a document (Word, ePub, text, Markdown) as a new book.
+  async function openDocument(name, bytes) {
+    let doc;
+    try { doc = await Books.read(name, bytes); } catch (e) { toast(e.message || 'Writer couldn\'t open that file.'); return; }
+    const b = await DB.createBookFrom(doc.title, doc.chapters);
+    replace(bookHash(b.id));
+    const isBook = /\.epub$/i.test(name);
+    toast('Opened "' + b.title + '": ' + plural(doc.chapters.length, 'chapter') + '.', isBook ? { label: 'Read it', fn: () => nav('#/ebook/' + encodeURIComponent(b.id)) } : null);
+  }
+  async function pickDocument() {
+    const f = await pickFile('.docx,.epub,.txt,.md,.markdown,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/epub+zip,text/plain,text/markdown');
+    if (f) openDocument(f.name, new Uint8Array(await f.arrayBuffer()));
+  }
+  // Files handed over by the phone ("Open with", "Share") or the computer ("Open with").
+  function fromBase64(b64) { const bin = atob(b64); const out = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i); return out; }
+  self.__writerOpenFile = (name, b64) => openDocument(name, fromBase64(b64));
+  async function checkHandedFile() {
+    try {
+      if (self.AndroidApp && AndroidApp.takePendingFile) {
+        const j = AndroidApp.takePendingFile();
+        if (j) { const f = JSON.parse(j); await openDocument(f.name, fromBase64(f.data)); }
+      } else if (self.WriterDesktop && WriterDesktop.takePendingFile) {
+        const f = await WriterDesktop.takePendingFile();
+        if (f) await openDocument(f.name, fromBase64(f.data));
+      }
+    } catch (e) { console.error(e); }
+  }
+  self.__writerCheckFile = checkHandedFile;
+
   async function exportBook(bookId, kind) {
     const [book, chapters] = await Promise.all([DB.getBook(bookId), DB.bookChapters(bookId)]);
     if (!book) return;
@@ -399,11 +444,14 @@
 
   async function libraryMenu() {
     const v = await actionSheet(APP, [
+      { label: 'Open a document', sub: 'Word, ePub, text or Markdown, as a new book', icon: 'upload', value: 'open' },
       { label: 'Options', sub: 'Light or dark, page markers, cursor pad', icon: 'setup', value: 'options' },
       { label: 'Back up everything', sub: 'One file with every book, chapter and vault entry', icon: 'download', value: 'backup' },
       { label: 'Restore a backup', sub: 'Replaces everything here', icon: 'upload', value: 'restore' },
     ]);
-    if (v === 'options') {
+    if (v === 'open') {
+      pickDocument();
+    } else if (v === 'options') {
       optionsMenu(null);
     } else if (v === 'backup') {
       const d = await DB.exportAll();
@@ -1225,8 +1273,8 @@
   // which character its text starts at.
   function paginator(book, holder, opts) {
     opts = opts || {};
-    const s = Fmt.settings(book);
-    const P = Fmt.PAGES[s.page] || Fmt.PAGES.letter;
+    const s = opts.settings || Fmt.settings(book);
+    const P = opts.page || Fmt.PAGES[s.page] || Fmt.PAGES.letter;
     const DPI = 96, pageW = P.w * DPI, pageH = P.h * DPI, mar = s.margin * DPI;
     const contentH = pageH - 2 * mar, fontPx = s.size * DPI / 72, lineH = fontPx * 1.15 * s.spacing;
     const scale = opts.scale || 1, flip = !!opts.flip;
@@ -1362,21 +1410,32 @@
 
   // ---- Page view (#/pages/:bookId): the book as finished pages ----
   let pvZoom = 1; // scroll mode: 1 = fit the screen width
-  async function showPages(bookId, token) {
-    const [book, chapters] = await Promise.all([DB.getBook(bookId), DB.bookChapters(bookId)]);
+  async function showPages(bookId, token, ebook) {
+    const [book, chapters, ebookSize] = await Promise.all([DB.getBook(bookId), DB.bookChapters(bookId), DB.getSetting('ebookSize')]);
     if (stale(token)) return;
     const back = () => goBack(bookHash(bookId));
     if (!book) { setBar({ title: 'Not found', back }); view.replaceChildren(h('div', { class: 'notice' }, 'This book no longer exists.')); return; }
-    const s = Fmt.settings(book);
+    let s = Fmt.settings(book);
+    let P = Fmt.PAGES[s.page] || Fmt.PAGES.letter;
+    if (ebook) {
+      // Ebook preview: pages the size of an e-reader screen, with adjustable text size, like a reading app.
+      const size = ebookSize || 12;
+      s = Object.assign({}, s, { font: 'garamond', size, spacing: 1.35, margin: 0.3, indent: true, border: false, pageNumbers: true, chapterNewPage: true, view: 'flip' });
+      P = { w: Math.min(innerWidth - 24, 560) / 96, h: Math.min(innerHeight - 56 - 64, 860) / 96 };
+    }
     const flip = s.view === 'flip';
-    const P = Fmt.PAGES[s.page] || Fmt.PAGES.letter;
     const pageW = P.w * 96, pageH = P.h * 96;
     const maxW = Math.min(innerWidth, isWide() ? 1100 : 720) - 24;
-    const fit = Math.min(1, maxW / pageW, flip ? (innerHeight - 56 - 64) / pageH : 9);
+    const fit = ebook ? 1 : Math.min(1, maxW / pageW, flip ? (innerHeight - 56 - 64) / pageH : 9);
     const scale = flip ? fit : Math.min(1.5, fit * pvZoom);
 
     const zoomBtn = flip ? null : h('button', { class: 'text-btn zoom-btn', 'aria-label': 'Zoom', onclick: () => { pvZoom = pvZoom >= 2.2 ? 1 : pvZoom >= 1.6 ? 2.2 : 1.6; route(); } }, pvZoom === 1 ? 'Zoom' : pvZoom + '×');
-    setBar({ title: book.title, back, actions: [zoomBtn, iconBtn('goto', 'Go to page', goToPage), iconBtn('more', 'Options', () => optionsMenu(bookId))] });
+    const sizeBtn = (label, d) => h('button', { class: 'text-btn', 'aria-label': d < 0 ? 'Smaller text' : 'Bigger text', onclick: async () => {
+      await DB.setSetting('ebookSize', Math.max(9, Math.min(22, (ebookSize || 12) + d))); route();
+    } }, label);
+    setBar(ebook
+      ? { title: 'Ebook preview', back, actions: [sizeBtn('A−', -1), sizeBtn('A+', 1), iconBtn('goto', 'Go to page', goToPage), iconBtn('download', 'Export as ebook', () => exportEpub(bookId))] }
+      : { title: book.title, back, actions: [zoomBtn, iconBtn('goto', 'Go to page', goToPage), iconBtn('more', 'Options', () => optionsMenu(bookId))] });
 
     const holder = h('div', { class: 'pv ' + (flip ? 'pv-flip' : 'pv-scroll') });
     // Turning pages: the pages sit side by side on a strip that follows your finger.
@@ -1389,7 +1448,7 @@
     view.className = 'pages-main';
     view.replaceChildren(holder, footer);
 
-    const L = paginator(book, track, { scale, flip });
+    const L = paginator(book, track, { scale, flip, settings: s, page: P });
     view.style.setProperty('--pv-font', L.font);
     const pages = L.pages;
     const q = L.steps(chapters);
@@ -1811,6 +1870,9 @@
   DB.getSetting('theme').then((t) => { if (t) applyTheme(t); });
   if (!history.state) history.replaceState({ d: 0 }, '', location.hash || '#/');
   window.addEventListener('popstate', route);
+  setTimeout(checkHandedFile, 300);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkHandedFile(); });
+  if (self.WriterDesktop && WriterDesktop.onOpenFile) WriterDesktop.onOpenFile((f) => openDocument(f.name, fromBase64(f.data)));
   let wasWide = isWide();
   window.addEventListener('resize', debounce(() => { if (isWide() !== wasWide) { wasWide = isWide(); route(); } }, 250));
   route();
