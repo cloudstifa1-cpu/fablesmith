@@ -34,6 +34,10 @@ public class MainActivity extends Activity {
     private static final int SYNC_PICK = 3;
     private static final String BACKUP_DIR = "Writer backups";
     private int syncPickId = 0;
+    // Read aloud: the phone's own text-to-speech voice.
+    private android.speech.tts.TextToSpeech tts;
+    private boolean ttsReady = false;
+    private final java.util.ArrayList<Object[]> ttsWaiting = new java.util.ArrayList<>();
 
     private WebView web;
     private ValueCallback<Uri[]> pickCallback;
@@ -161,6 +165,41 @@ public class MainActivity extends Activity {
         return out.toByteArray();
     }
 
+    private void speakNow(final int id, final String text, final float rate) {
+        if (tts == null) {
+            ttsWaiting.add(new Object[]{id, text, rate});
+            tts = new android.speech.tts.TextToSpeech(this, new android.speech.tts.TextToSpeech.OnInitListener() {
+                @Override public void onInit(int status) {
+                    if (status != android.speech.tts.TextToSpeech.SUCCESS) {
+                        for (Object[] w : ttsWaiting) callJs((Integer) w[0], false, "This phone has no reading voice set up. Look in Settings › Text-to-speech.");
+                        ttsWaiting.clear(); tts = null; return;
+                    }
+                    ttsReady = true;
+                    tts.setOnUtteranceProgressListener(new android.speech.tts.UtteranceProgressListener() {
+                        @Override public void onStart(String u) { }
+                        @Override public void onDone(String u) { try { callJs(Integer.parseInt(u), true, ""); } catch (Exception ignored) { } }
+                        @Override public void onError(String u) { try { callJs(Integer.parseInt(u), false, "The voice stopped."); } catch (Exception ignored) { } }
+                        @Override public void onStop(String u, boolean interrupted) { try { callJs(Integer.parseInt(u), true, "stopped"); } catch (Exception ignored) { } }
+                    });
+                    java.util.ArrayList<Object[]> w = new java.util.ArrayList<>(ttsWaiting);
+                    ttsWaiting.clear();
+                    for (Object[] x : w) speakNow((Integer) x[0], (String) x[1], (Float) x[2]);
+                }
+            });
+            return;
+        }
+        if (!ttsReady) { ttsWaiting.add(new Object[]{id, text, rate}); return; }
+        tts.setSpeechRate(rate <= 0 ? 1f : rate);
+        Bundle b = new Bundle();
+        tts.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, b, String.valueOf(id));
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (tts != null) { tts.shutdown(); tts = null; }
+        super.onDestroy();
+    }
+
     // ---- Automatic backups: Downloads > Writer backups, one file per day, the newest 14 kept ----
     private String writeBackup(String name, byte[] data) throws Exception {
         if (android.os.Build.VERSION.SDK_INT >= 29) {
@@ -212,6 +251,17 @@ public class MainActivity extends Activity {
                 try { callJs(id, true, writeBackup(name, text.getBytes(StandardCharsets.UTF_8))); }
                 catch (Exception e) { callJs(id, false, "Backup failed: " + e.getMessage()); }
             }});
+        }
+
+        /** Speak one piece of text; answers when it's finished (or stopped). */
+        @JavascriptInterface
+        public void speak(final int id, final String text, final float rate) {
+            runOnUiThread(new Runnable() { @Override public void run() { speakNow(id, text, rate); } });
+        }
+
+        @JavascriptInterface
+        public void stopSpeaking() {
+            runOnUiThread(new Runnable() { @Override public void run() { ttsWaiting.clear(); if (tts != null) tts.stop(); } });
         }
 
         @JavascriptInterface

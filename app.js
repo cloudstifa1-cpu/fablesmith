@@ -55,6 +55,10 @@
     upc: '<svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg>',
     downc: '<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>',
     close: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+    speaker: '<svg viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10H4z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></svg>',
+    play: '<svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7V5z"/></svg>',
+    pause: '<svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>',
+    stop: '<svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>',
     target: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><path d="M12 12h.01"/></svg>',
     undo: '<svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>',
     redo: '<svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg>',
@@ -609,6 +613,7 @@
         h('button', { class: 'tool', onmousedown: keepSel, onpointerdown: keepSel, onclick: nextPlaceholder, title: 'Jump to the next Describe later reminder' }, icon('jump'), phLabel),
         tool('search', 'Find & replace', () => openFind()),
         tool('check', 'Checks', () => toggleChecks()),
+        tool('speaker', 'Read aloud', () => readAloud()),
         h('span', { class: 'kbd-hint' }, 'Ctrl+L link · Ctrl+B bold · Ctrl+I italic · Ctrl+F find · Ctrl+H replace'))
       : h('div', { class: 'toolbar compact' },
         tool('link', 'Link', createLink),
@@ -1193,6 +1198,63 @@
       } });
     }
 
+    // ---- Read aloud, sentence by sentence from the cursor, showing where it is ----
+    let reader = null;
+    function readAloud() {
+      if (reader) { reader.stop(); return; }
+      if (!Speech.available()) { toast('This device has no reading voice.'); return; }
+      // Reminders are blanked out first, so their question marks don't split sentences and they aren't read.
+      const v = ta.value.replace(/\[DESCRIBE[^\]]*\]/g, (x) => ' '.repeat(x.length));
+      const parts = [];
+      const re = /[^.!?\n]+[.!?…]*["”’)]*/g;
+      let m;
+      while ((m = re.exec(v))) { const lead = m[0].length - m[0].trimStart().length; const s0 = m.index + lead, e0 = m.index + m[0].trimEnd().length; if (e0 > s0 && /\w/.test(m[0])) parts.push({ s: s0, e: e0 }); }
+      if (!parts.length) { toast('Nothing to read yet.'); return; }
+      const c = ta.selectionStart || 0;
+      let i = Math.max(0, parts.findIndex((p) => p.e > c));
+      let playing = true, rate = 1, gen = 0;
+      const playBtn = h('button', { class: 'icon-btn', 'aria-label': 'Pause', title: 'Pause', onclick: () => (playing ? pause() : play()) }, icon('pause'));
+      const rateBtn = h('button', { class: 'chip', title: 'Reading speed', onclick: () => { rate = rate === 1 ? 1.25 : rate === 1.25 ? 1.5 : rate === 1.5 ? 0.8 : 1; rateBtn.textContent = rate + '×'; if (playing) { gen++; Speech.stop(); setTimeout(run, 60); } } }, '1×');
+      const label = h('span', { class: 'reader-label' }, 'Reading aloud');
+      const bar = h('div', { class: 'reader-bar', role: 'region', 'aria-label': 'Read aloud' },
+        playBtn, label, rateBtn,
+        h('button', { class: 'icon-btn', 'aria-label': 'Stop reading', title: 'Stop', onclick: () => reader.stop() }, icon('stop')));
+      document.body.append(bar);
+      function show() {
+        const p = parts[i];
+        hit = { s: p.s, e: p.e }; paint();
+        const mk = backdrop.querySelector('mark.hit');
+        if (mk) { const r = mk.getBoundingClientRect(); if (r.top < 140 || r.bottom > innerHeight - 120) window.scrollBy({ top: r.top - innerHeight / 3, behavior: 'smooth' }); }
+        label.textContent = 'Reading ' + (i + 1) + ' of ' + parts.length;
+      }
+      async function run() {
+        const my = ++gen;
+        while (playing && my === gen && i < parts.length) {
+          show();
+          const text = speakable(v.slice(parts[i].s, parts[i].e));
+          if (text) {
+            try { await Speech.say(text, rate); } catch (e) { toast(e.message); reader.stop(); return; }
+          }
+          if (!playing || my !== gen) return;
+          i++;
+        }
+        if (i >= parts.length) { reader.stop(); toast('Finished reading the chapter.'); }
+      }
+      function pause() { playing = false; gen++; Speech.stop(); playBtn.replaceChildren(icon('play')); playBtn.setAttribute('aria-label', 'Play'); label.textContent = 'Paused'; }
+      function play() { playing = true; playBtn.replaceChildren(icon('pause')); playBtn.setAttribute('aria-label', 'Pause'); run(); }
+      reader = {
+        stop() {
+          playing = false; gen++; Speech.stop(); bar.remove(); reader = null;
+          const p = parts[Math.min(i, parts.length - 1)];
+          hit = null; paint();
+          ta.focus({ preventScroll: true }); ta.setSelectionRange(p.s, p.s);
+        },
+      };
+      run();
+    }
+    // Typing stops the reading.
+    ta.addEventListener('input', () => { if (reader) reader.stop(); });
+
     // ---- Revision checks (Revise mode) ----
     let checks = null;
     async function toggleChecks(force) {
@@ -1281,12 +1343,14 @@
     // The ⋯ menu on the writing screen.
     async function writeMenu() {
       const items = [
+        { label: reader ? 'Stop reading aloud' : 'Read aloud from the cursor', sub: 'Hear your words in the device\'s voice. Great for catching mistakes.', icon: 'speaker', value: 'read' },
         { label: 'Revision checks' + (checks ? ': On' : ''), sub: 'Repeated words, filter words, adverbs, passive voice, long sentences', icon: 'check', value: 'checks' },
         { label: 'Version history', sub: 'Earlier versions of this chapter, saved automatically', icon: 'undo', value: 'history' },
       ];
       items.push({ sep: true }, { label: 'Options', sub: 'Light or dark, page view, page setup, cursor pad', icon: 'setup', value: 'options' });
       const v = await actionSheet(fTitle.value || 'This chapter', items);
-      if (v === 'checks') toggleChecks();
+      if (v === 'read') readAloud();
+      else if (v === 'checks') toggleChecks();
       else if (v === 'history') { await saver.flush(); await snapNow('auto'); nav('#/history/' + encodeURIComponent(id)); }
       else if (v === 'options') optionsMenu(book.id);
     }
@@ -1362,6 +1426,7 @@
       window.removeEventListener('resize', onViewport);
       if (window.visualViewport) visualViewport.removeEventListener('resize', onViewport);
       document.removeEventListener('keydown', onKey);
+      if (reader) reader.stop();
       clearInterval(snapTimer);
       currentFlush = null;
       if (markers) markers.stop();
@@ -1370,6 +1435,24 @@
       await snapNow('auto');
     };
   }
+
+  // ---- Read aloud: the device's own voice (Windows, Mac, Android) ----
+  const Speech = {
+    available: () => !!((self.AndroidApp && AndroidApp.speak) || ('speechSynthesis' in self)),
+    say(text, rate) {
+      if (self.AndroidApp && AndroidApp.speak && Sync.call) return Sync.call('speak', text, rate || 1);
+      return new Promise((res, rej) => {
+        const u = new SpeechSynthesisUtterance(text);
+        u.rate = rate || 1;
+        u.onend = () => res('');
+        u.onerror = (e) => (e.error === 'interrupted' || e.error === 'canceled' ? res('stopped') : rej(new Error(e.error === 'synthesis-unavailable' ? 'This device has no reading voice set up.' : 'The voice stopped.')));
+        speechSynthesis.speak(u);
+      });
+    },
+    stop() { if (self.AndroidApp && AndroidApp.stopSpeaking) AndroidApp.stopSpeaking(); else if ('speechSynthesis' in self) speechSynthesis.cancel(); },
+  };
+  // What to say for a stretch of chapter text: no formatting marks or reminders.
+  const speakable = (t) => t.replace(/\[DESCRIBE[^\]]*\]/g, ' ').replace(/\*\*|(^|\s)_|_(?=\s|[.,;:!?]|$)/g, '$1').replace(/^\s*(#{1,2}|>|[•◦▪–➤✓☐☑\-*]|\d{1,3}[.)]|[a-zA-Z][.)])\s+/gm, '').replace(/\*\s*\*\s*\*/g, ' ').trim();
 
   // ---- Undo and redo ----
   // The browser forgets its own undo history whenever the app changes the text (Format, Describe

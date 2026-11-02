@@ -36,7 +36,7 @@
       self.__writerNative = (id, ok, data) => { const c = calls.get(id); if (c) { calls.delete(id); ok ? c.res(data) : c.rej(new Error(data || 'failed')); } };
       const call = (fn, ...args) => new Promise((res, rej) => { const id = ++n; calls.set(id, { res, rej }); a[fn](id, ...args); });
       return {
-        kind: 'android',
+        kind: 'android', call,
         backup: (name, text) => call('autoBackup', name, text),
         backupPlace: () => Promise.resolve(a.backupPlace()),
         openBackups: () => Promise.resolve(false),
@@ -174,6 +174,7 @@
 
   self.Sync = {
     available: !!native, kind: native ? native.kind : null,
+    call: native && native.call ? native.call : null, // Android: ask the phone for something that answers later
     syncNow, autoBackup, merge, collect,
     label: () => (native ? native.label() : Promise.resolve('')),
     pick: (mode) => native.pick(mode),
