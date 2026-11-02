@@ -58,6 +58,8 @@
     speaker: '<svg viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10H4z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></svg>',
     play: '<svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7V5z"/></svg>',
     pause: '<svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>',
+    focus: '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
+    timer: '<svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6"/></svg>',
     stop: '<svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>',
     target: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><path d="M12 12h.01"/></svg>',
     undo: '<svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>',
@@ -578,6 +580,7 @@
 
     const keepSel = (e) => e.preventDefault(); // toolbar taps keep the text selection
     const tool = (ic, label, onclick) => h('button', { class: 'tool', onmousedown: keepSel, onpointerdown: keepSel, onclick }, icon(ic), label);
+    const itool = (ic, label, onclick) => h('button', { class: 'tool icon-only', title: label, 'aria-label': label, onmousedown: keepSel, onpointerdown: keepSel, onclick }, icon(ic));
     const fTitle = h('input', { class: 'page-title', value: ch.title, placeholder: 'Chapter ' + (idx + 1), autocomplete: 'off', 'aria-label': 'Chapter title' });
     const backdrop = h('div', { class: 'backdrop', 'aria-hidden': 'true' });
     // Draft mode: no red lines, no corrections, just writing. Revise mode turns spell check on.
@@ -607,14 +610,15 @@
 
     const toolbar = wide
       ? h('div', { class: 'toolbar desk-tools' },
-        tool('link', 'Create link', createLink),
+        h('button', { class: 'tool', title: 'Create link (Ctrl+L)', onmousedown: keepSel, onpointerdown: keepSel, onclick: createLink }, icon('link'), 'Link'),
         tool('format', 'Format', formatMenu),
-        tool('pencil', 'Describe later', describeMenu),
+        h('button', { class: 'tool', title: 'Describe later', onmousedown: keepSel, onpointerdown: keepSel, onclick: describeMenu }, icon('pencil'), 'Describe'),
         h('button', { class: 'tool', onmousedown: keepSel, onpointerdown: keepSel, onclick: nextPlaceholder, title: 'Jump to the next Describe later reminder' }, icon('jump'), phLabel),
-        tool('search', 'Find & replace', () => openFind()),
+        h('button', { class: 'tool', title: 'Find and replace (Ctrl+F)', onmousedown: keepSel, onpointerdown: keepSel, onclick: () => openFind() }, icon('search'), 'Find'),
         tool('check', 'Checks', () => toggleChecks()),
-        tool('speaker', 'Read aloud', () => readAloud()),
-        h('span', { class: 'kbd-hint' }, 'Ctrl+L link · Ctrl+B bold · Ctrl+I italic · Ctrl+F find · Ctrl+H replace'))
+        itool('speaker', 'Read aloud from the cursor', () => readAloud()),
+        itool('timer', 'Writing sprint', () => startSprint()),
+        itool('focus', 'Focus mode', () => setFocus(true)),)
       : h('div', { class: 'toolbar compact' },
         tool('link', 'Link', createLink),
         tool('format', 'Format', formatMenu),
@@ -1198,6 +1202,68 @@
       } });
     }
 
+    // ---- Focus mode: only the page. Typewriter scrolling keeps the line you're on in one place ----
+    let focusOn = false, typewriter = (await DB.getSetting('focus:typewriter')) === true;
+    const focusExit = h('button', { class: 'focus-exit', onclick: () => setFocus(false), title: 'Leave focus mode (Esc)' }, icon('close'), 'Leave focus');
+    function setFocus(on, quiet) {
+      focusOn = on;
+      document.body.classList.toggle('focus-mode', on);
+      if (on) { document.body.append(focusExit); if (!quiet) toast('Focus mode. Press Esc or tap "Leave focus" to come back.'); ta.focus({ preventScroll: true }); keepLine(); }
+      else focusExit.remove();
+      DB.setSetting('focus:on', on);
+    }
+    function keepLine() {
+      if (!typewriter && !focusOn) return;
+      if (!typewriter) return;
+      const r = caretRect(ta, ta.selectionEnd);
+      if (!r) return;
+      const vh = window.visualViewport ? visualViewport.height : innerHeight;
+      const want = vh * 0.42;
+      if (Math.abs(r.y - want) > 4) window.scrollBy(0, r.y - want);
+    }
+    ta.addEventListener('input', () => { if (typewriter) requestAnimationFrame(keepLine); });
+    ta.addEventListener('keyup', (e) => { if (typewriter && /^Arrow|^Page|Home|End/.test(e.key)) keepLine(); });
+    const onFocusKey = (e) => { if (e.key === 'Escape' && focusOn && !document.querySelector('dialog[open]')) setFocus(false); };
+    document.addEventListener('keydown', onFocusKey);
+
+    // ---- Writing sprint: a timer and the words written during it ----
+    let sprint = null;
+    async function startSprint() {
+      if (sprint) { const ok = await confirmBox({ title: 'Stop the sprint?', message: 'You have written ' + plural(Math.max(0, DB.words(ta.value) - sprint.start), 'word') + ' so far.', ok: 'Stop' }); if (ok) endSprint(true); return; }
+      const v = await actionSheet('Writing sprint', [5, 10, 15, 25, 45, 60].map((n) => ({ label: n + ' minutes', sub: n === 25 ? 'A classic: 25 minutes, no stopping' : null, icon: 'timer', value: String(n) })));
+      if (!v) return;
+      const mins = +v;
+      const el = h('button', { class: 'sprint-chip', title: 'Writing sprint (tap to stop)', onclick: startSprint });
+      sprint = { mins, start: DB.words(ta.value), end: Date.now() + mins * 60e3, el };
+      document.body.append(el);
+      const tick = () => {
+        if (!sprint) return;
+        const left = Math.max(0, sprint.end - Date.now());
+        const m = Math.floor(left / 60e3), sec = Math.floor((left % 60e3) / 1000);
+        el.replaceChildren(icon('timer'), m + ':' + String(sec).padStart(2, '0') + ' · ' + plural(Math.max(0, DB.words(ta.value) - sprint.start), 'word'));
+        if (!left) endSprint(false);
+      };
+      sprint.timer = setInterval(tick, 1000); tick();
+      ta.focus({ preventScroll: true });
+    }
+    async function endSprint(stopped) {
+      if (!sprint) return;
+      const sp = sprint; sprint = null;
+      clearInterval(sp.timer); sp.el.remove();
+      const words = Math.max(0, DB.words(ta.value) - sp.start);
+      const mins = stopped ? Math.max(1, Math.round((Date.now() - (sp.end - sp.mins * 60e3)) / 60e3)) : sp.mins;
+      const best = (await DB.getSetting('sprint:best')) || 0;
+      const perHour = Math.round(words / mins * 60);
+      if (words > best) await DB.setSetting('sprint:best', words);
+      await DB.setSetting('sprint:count', ((await DB.getSetting('sprint:count')) || 0) + 1);
+      if (stopped) { toast('Sprint stopped: ' + plural(words, 'word') + ' in ' + plural(mins, 'minute') + '.'); return; }
+      try { if (navigator.vibrate) navigator.vibrate(200); } catch (e) { /* no buzz */ }
+      await openDialog((done) => [h('h2', null, 'Time!'),
+        h('p', null, 'You wrote ', h('b', null, plural(words, 'word')), ' in ' + plural(mins, 'minute') + ' (about ' + fmt(perHour) + ' an hour).'),
+        words > best && best ? h('p', null, 'That\'s your best sprint yet.') : null,
+        h('div', { class: 'btns' }, h('button', { class: 'btn secondary', onclick: () => { done(null); startSprint(); } }, 'Another one'), h('button', { class: 'btn', onclick: () => done(null) }, 'Done'))]);
+    }
+
     // ---- Read aloud, sentence by sentence from the cursor, showing where it is ----
     let reader = null;
     function readAloud() {
@@ -1343,13 +1409,19 @@
     // The ⋯ menu on the writing screen.
     async function writeMenu() {
       const items = [
+        { label: 'Focus mode', sub: 'Just the page. Everything else hides.', icon: 'focus', value: 'focus' },
+        { label: 'Typewriter scrolling: ' + (typewriter ? 'On' : 'Off'), sub: 'Keeps the line you are typing in the same spot', icon: 'scroll', value: 'typewriter' },
+        { label: sprint ? 'Stop the writing sprint' : 'Writing sprint', sub: 'A timer, and how many words you write before it rings', icon: 'timer', value: 'sprint' },
         { label: reader ? 'Stop reading aloud' : 'Read aloud from the cursor', sub: 'Hear your words in the device\'s voice. Great for catching mistakes.', icon: 'speaker', value: 'read' },
         { label: 'Revision checks' + (checks ? ': On' : ''), sub: 'Repeated words, filter words, adverbs, passive voice, long sentences', icon: 'check', value: 'checks' },
         { label: 'Version history', sub: 'Earlier versions of this chapter, saved automatically', icon: 'undo', value: 'history' },
       ];
       items.push({ sep: true }, { label: 'Options', sub: 'Light or dark, page view, page setup, cursor pad', icon: 'setup', value: 'options' });
       const v = await actionSheet(fTitle.value || 'This chapter', items);
-      if (v === 'read') readAloud();
+      if (v === 'focus') setFocus(true);
+      else if (v === 'typewriter') { typewriter = !typewriter; await DB.setSetting('focus:typewriter', typewriter); toast('Typewriter scrolling ' + (typewriter ? 'on.' : 'off.')); if (typewriter) keepLine(); }
+      else if (v === 'sprint') startSprint();
+      else if (v === 'read') readAloud();
       else if (v === 'checks') toggleChecks();
       else if (v === 'history') { await saver.flush(); await snapNow('auto'); nav('#/history/' + encodeURIComponent(id)); }
       else if (v === 'options') optionsMenu(book.id);
@@ -1398,6 +1470,7 @@
     }
     writeReturn = null;
     if (mode === 'revise' && (await DB.getSetting('revise:on'))) openChecks();
+    if (await DB.getSetting('focus:on')) setFocus(true, true);
     if (await padOn()) view.append(cursorPad(ta));
     let markers = null;
     const fullChapters = (await DB.getSetting('pageMarkers')) === false ? null : await DB.bookChapters(book.id);
@@ -1427,6 +1500,9 @@
       if (window.visualViewport) visualViewport.removeEventListener('resize', onViewport);
       document.removeEventListener('keydown', onKey);
       if (reader) reader.stop();
+      if (sprint) endSprint(true);
+      if (focusOn) { document.body.classList.remove('focus-mode'); focusExit.remove(); }
+      document.removeEventListener('keydown', onFocusKey);
       clearInterval(snapTimer);
       currentFlush = null;
       if (markers) markers.stop();

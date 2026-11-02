@@ -416,8 +416,8 @@ main.pages-main { max-width: none; padding-bottom: 72px; }
   .side-foot > span { padding: 0 8px 6px; }
   .desk-center { min-width: 0; padding-bottom: 30vh; }
   .desk-center .toolbar { top: 57px; }
-  .toolbar.desk-tools { flex-wrap: nowrap; align-items: center; }
-  .toolbar.desk-tools .tool { flex: 0 0 auto; min-height: 40px; padding: 0 14px; }
+  .toolbar.desk-tools { flex-wrap: wrap; align-items: center; gap: 6px; }
+  .toolbar.desk-tools .tool { flex: 0 0 auto; min-height: 40px; padding: 0 12px; }
   .kbd-hint { display: block; margin-left: auto; color: var(--muted); font-size: .78rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .desk-center .paper { max-width: 816px; margin: 24px auto; padding: 56px 72px 40px; }
   .desk-center .editor .backdrop, .desk-center .editor textarea { font-size: 1.2rem; line-height: 1.8; }
@@ -577,3 +577,20 @@ main.goals-main { max-width: 760px; margin: 0 auto; padding: 8px 0 60px; }
 .reader-bar { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 30; display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 28px; background: var(--surface); border: 1px solid var(--line); box-shadow: 0 6px 24px rgba(0,0,0,.25); max-width: calc(100vw - 24px); }
 .reader-label { font-size: .9rem; font-weight: 600; min-width: 9em; text-align: center; white-space: nowrap; }
 .reader-bar .chip { min-height: 32px; padding: 0 10px; }
+
+/* ---- Focus mode and sprints ---- */
+body.focus-mode header.bar, body.focus-mode .toolbar, body.focus-mode .side, body.focus-mode .chap-nav,
+body.focus-mode .chap-num, body.focus-mode .page-marks, body.focus-mode .cursor-pad { display: none !important; }
+body.focus-mode .desk-grid { grid-template-columns: minmax(0, 1fr) !important; }
+body.focus-mode .paper { max-width: 760px; margin: 40px auto; box-shadow: none; background: transparent; }
+body.focus-mode main { padding-top: 0; }
+body.focus-mode .page-foot { opacity: .45; }
+.focus-exit { position: fixed; top: 10px; right: 10px; z-index: 30; display: inline-flex; align-items: center; gap: 4px; padding: 6px 12px 6px 8px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); color: var(--muted); font: 600 .8rem system-ui, sans-serif; opacity: .55; }
+.focus-exit:hover, .focus-exit:focus { opacity: 1; }
+.focus-exit svg { width: 16px; height: 16px; }
+.sprint-chip { position: fixed; top: 64px; right: 12px; z-index: 30; display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border: 1px solid var(--accent); border-radius: 18px; background: var(--surface); color: var(--fg); font: 600 .85rem system-ui, sans-serif; font-variant-numeric: tabular-nums; box-shadow: 0 4px 14px rgba(0,0,0,.18); }
+.sprint-chip svg { width: 16px; height: 16px; color: var(--accent); }
+body.focus-mode .sprint-chip { top: 10px; right: 140px; opacity: .7; }
+@media (min-width: 1000px) {
+  .desk-tools .tool.icon-only { flex: 0 0 auto; padding: 0 10px; }
+}
