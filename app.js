@@ -13,7 +13,7 @@
   const titleEl = $('title');
   const actionsEl = $('actions');
 
-  const APP = 'Writer';
+  const APP = 'Fablesmith';
   const SAVE_DELAY = 500;
   const MAX_HITS = 300; // snippets shown in search results
 
@@ -364,7 +364,7 @@
       if (!sorted.length) {
         listEl.replaceChildren(script
           ? h('div', { class: 'empty' }, icon('film'), h('h2', null, 'Start your first screenplay'),
-            h('p', null, 'Type, and Writer formats it as a screenplay: Tab or the buttons switch between scene heading, action, character and dialogue.'),
+            h('p', null, 'Type, and Fablesmith formats it as a screenplay: Tab or the buttons switch between scene heading, action, character and dialogue.'),
             h('button', { class: 'btn', onclick: () => newBook(kind) }, icon('plus'), 'New screenplay'))
           : h('div', { class: 'empty' }, icon('book'),
             h('h2', null, 'Start your first book'),
@@ -550,7 +550,7 @@
   // Open a document (Word, ePub, text, Markdown) as a new book.
   async function openDocument(name, bytes) {
     let doc;
-    try { doc = await Books.read(name, bytes); } catch (e) { toast(e.message || 'Writer couldn\'t open that file.'); return; }
+    try { doc = await Books.read(name, bytes); } catch (e) { toast(e.message || 'Fablesmith couldn\'t open that file.'); return; }
     const b = await DB.createBookFrom(doc.title, doc.chapters, doc.kind);
     await addImportedEntries(doc.entries);
     replace(bookHash(b.id));
@@ -597,7 +597,7 @@
       { label: 'Goals and streaks', sub: 'Words a day, days in a row, book deadlines', icon: 'target', value: 'goals' },
       { label: 'Trash', sub: 'Deleted books, chapters and vault entries, kept ' + DB.TRASH_DAYS + ' days', icon: 'trash', value: 'trash' },
       { label: 'Backups and sync', sub: Sync.available ? 'Automatic backups, and syncing your phone and computer' : 'Save or restore a backup file', icon: 'download', value: 'sync' },
-      { label: 'About Writer and updates', sub: 'Version, and checking for a new one', icon: 'book', value: 'about' },
+      { label: 'About Fablesmith and updates', sub: 'Version, and checking for a new one', icon: 'book', value: 'about' },
     ]);
     if (v === 'open') {
       pickDocument();
@@ -2106,7 +2106,7 @@
       const c = caret();
       await openDialog((done) => [h('h2', null, 'Typing a screenplay'),
         h('ul', { class: 'sp-help' },
-          h('li', null, h('b', null, 'Each line is one element: '), 'scene heading, action, character, parenthetical, dialogue or transition. Writer lays each one out where it belongs on the page.'),
+          h('li', null, h('b', null, 'Each line is one element: '), 'scene heading, action, character, parenthetical, dialogue or transition. Fablesmith lays each one out where it belongs on the page.'),
           h('li', null, h('b', null, 'Enter '), 'starts the next element: after a scene heading comes action; after a character name comes dialogue; after dialogue comes action. Enter on an empty line after dialogue starts a new character.'),
           h('li', null, h('b', null, 'Tab '), '(on a keyboard) or the buttons at the top change the element you are on. In dialogue, Tab makes a parenthetical.'),
           h('li', null, h('b', null, 'Type INT. or EXT. '), 'at the start of a line and it becomes a scene heading.'),
@@ -2368,7 +2368,7 @@
     }
     items.push({ label: 'Page markers while writing: ' + (marks === false ? 'Off' : 'On'), sub: 'A line where each page ends', icon: 'pages', value: 'marks' });
     const locked = !!(await DB.getSetting('lock:pin'));
-    items.push({ label: 'App lock (PIN): ' + (locked ? 'On' : 'Off'), sub: 'Ask for a PIN when Writer opens', icon: 'lock', value: 'lock' });
+    items.push({ label: 'App lock (PIN): ' + (locked ? 'On' : 'Off'), sub: 'Ask for a PIN when Fablesmith opens', icon: 'lock', value: 'lock' });
     items.push({ label: 'Cursor pad: ' + (pad ? 'On' : 'Off'), sub: 'Arrows at the bottom right for moving the cursor', icon: 'pad', value: 'pad' });
     const v = await actionSheet('Options', items);
     if (v === 'theme') {
@@ -3299,7 +3299,7 @@
     }
     if (!list.length) {
       view.replaceChildren(h('div', { class: 'empty' }, icon('undo'), h('h2', null, 'No earlier versions yet'),
-        h('p', null, 'Writer saves a version of each chapter when you open it, every 15 minutes while you write, and before big changes like Replace all. They will show up here.')));
+        h('p', null, 'Fablesmith saves a version of each chapter when you open it, every 15 minutes while you write, and before big changes like Replace all. They will show up here.')));
       return;
     }
     view.className = 'history' + (isWide() ? ' wide' : '');
@@ -3826,13 +3826,13 @@
     const manual = [
       h('button', { class: 'btn secondary', onclick: async () => {
         const d = await DB.exportAll();
-        download('Writer backup ' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify(d), 'application/json');
+        download('Fablesmith backup ' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify(d), 'application/json');
       } }, icon('download'), 'Save a backup file'),
       h('button', { class: 'btn secondary', onclick: restoreBackup }, icon('upload'), 'Restore a backup'),
     ];
     if (!Sync.available) {
       view.replaceChildren(section('Backups',
-        h('p', null, 'Save a backup file now and then, and keep it somewhere safe like Google Drive or email. Automatic backups and sync work in the Writer app for Windows, Mac and Android.'),
+        h('p', null, 'Save a backup file now and then, and keep it somewhere safe like Google Drive or email. Automatic backups and sync work in the Fablesmith app for Windows, Mac and Android.'),
         h('div', { class: 'btn-row' }, ...manual)));
       return;
     }
@@ -3847,13 +3847,13 @@
     showStatus();
     const steps = phone
       ? h('ol', { class: 'sync-steps' },
-        h('li', null, 'On your computer, open Writer, choose ', h('b', null, 'Backups and sync'), ', and pick a folder inside Google Drive, Dropbox or OneDrive. Writer puts a file called ', h('b', null, 'Writer sync.json'), ' there.'),
+        h('li', null, 'On your computer, open Fablesmith, choose ', h('b', null, 'Backups and sync'), ', and pick a folder inside Google Drive, Dropbox or OneDrive. Fablesmith puts a file called ', h('b', null, 'Fablesmith sync.json'), ' there.'),
         h('li', null, 'Wait a minute for it to upload, then tap ', h('b', null, 'Use the sync file from my computer'), ' below and pick that file in Drive (or Dropbox or OneDrive).'),
-        h('li', null, 'That\'s it. Writer syncs when you open it, while you write, and when you leave.'))
+        h('li', null, 'That\'s it. Fablesmith syncs when you open it, while you write, and when you leave.'))
       : h('ol', { class: 'sync-steps' },
         h('li', null, 'Install Google Drive, Dropbox or OneDrive on this computer if you haven\'t already, so it has a folder that copies itself to the internet.'),
-        h('li', null, 'Click ', h('b', null, 'Choose a sync folder'), ' and pick a folder inside it (for example "My Drive"). Writer keeps a file called ', h('b', null, 'Writer sync.json'), ' there.'),
-        h('li', null, 'On your phone, open Writer, choose ', h('b', null, 'Backups and sync'), ', tap ', h('b', null, 'Use the sync file from my computer'), ', and pick that file.'));
+        h('li', null, 'Click ', h('b', null, 'Choose a sync folder'), ' and pick a folder inside it (for example "My Drive"). Fablesmith keeps a file called ', h('b', null, 'Fablesmith sync.json'), ' there.'),
+        h('li', null, 'On your phone, open Fablesmith, choose ', h('b', null, 'Backups and sync'), ', tap ', h('b', null, 'Use the sync file from my computer'), ', and pick that file.'));
     const pickBtns = phone
       ? [h('button', { class: 'btn', onclick: () => pick('open') }, 'Use the sync file from my computer'),
         h('button', { class: 'btn secondary', onclick: () => pick('create') }, 'Start a new sync file here')]
@@ -3870,14 +3870,14 @@
     view.className = 'sync-main';
     view.replaceChildren(
       section('Automatic backups',
-        h('p', null, 'Every day you write, Writer saves a copy of everything (all books, chapters and vault entries) to ', h('code', null, place || 'this device'), '. The last 14 days are kept.'),
+        h('p', null, 'Every day you write, Fablesmith saves a copy of everything (all books, chapters and vault entries) to ', h('code', null, place || 'this device'), '. The last 14 days are kept.'),
         h('p', { class: 'sub' }, 'Last backup: ' + ago(lastBackup) + '.'),
         h('div', { class: 'btn-row' },
           h('button', { class: 'btn secondary', onclick: async () => { const w = await Sync.autoBackup(true); toast(w ? 'Backed up to ' + w : 'Backed up.'); route(); } }, icon('download'), 'Back up now'),
           Sync.kind === 'desktop' ? h('button', { class: 'btn secondary', onclick: () => Sync.openBackups() }, 'Show backups folder') : null,
           ...manual.slice(1))),
       section('Sync your phone and computer',
-        h('p', null, 'Write on one, pick up on the other. Writer itself never sends your writing anywhere: it keeps one sync file in a folder that Google Drive, Dropbox or OneDrive already copies between your devices.'),
+        h('p', null, 'Write on one, pick up on the other. Fablesmith itself never sends your writing anywhere: it keeps one sync file in a folder that Google Drive, Dropbox or OneDrive already copies between your devices.'),
         status,
         label ? h('div', { class: 'btn-row' },
           h('button', { class: 'btn', onclick: async () => {
@@ -3919,7 +3919,7 @@
   const newer = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
   async function checkUpdate(manual) {
     const me = await appVersion();
-    if (!me) { if (manual) toast('Updates are checked in the Writer app for Windows, Mac and Android.'); return null; }
+    if (!me) { if (manual) toast('Updates are checked in the Fablesmith app for Windows, Mac and Android.'); return null; }
     if (!manual) {
       if (await DB.getSetting('update:off')) return null;
       const last = (await DB.getSetting('update:last')) || 0;
@@ -3933,26 +3933,26 @@
     await DB.setSetting('update:last', Date.now());
     const latest = info && info[me.kind];
     if (latest && newer(latest, me.v)) {
-      toast('Writer ' + latest + ' is out (you have ' + me.v + ').', { label: 'Get it', fn: () => { location.href = DOWNLOAD_PAGE; } });
+      toast('Fablesmith ' + latest + ' is out (you have ' + me.v + ').', { label: 'Get it', fn: () => { location.href = DOWNLOAD_PAGE; } });
       return latest;
     }
-    if (manual) toast('You have the newest Writer (' + me.v + ').');
+    if (manual) toast('You have the newest Fablesmith (' + me.v + ').');
     return null;
   }
   async function aboutMenu() {
     const me = await appVersion();
     const off = await DB.getSetting('update:off');
-    const v = await actionSheet('Writer' + (me ? ' ' + me.v : ''), [
+    const v = await actionSheet('Fablesmith' + (me ? ' ' + me.v : '') + ' · © 2026 Immortal Art Studios LLC', [
       { label: 'Check for a new version', icon: 'download', value: 'check' },
       { label: 'Check automatically: ' + (off ? 'Off' : 'On'), sub: 'Once a day. Only a version number is downloaded.', icon: 'setup', value: 'auto' },
       { label: 'Open the download page', icon: 'next', value: 'page' },
     ]);
     if (v === 'check') checkUpdate(true);
-    else if (v === 'auto') { await DB.setSetting('update:off', !off); toast(off ? 'Writer will check for new versions once a day.' : 'Automatic checks are off.'); }
+    else if (v === 'auto') { await DB.setSetting('update:off', !off); toast(off ? 'Fablesmith will check for new versions once a day.' : 'Automatic checks are off.'); }
     else if (v === 'page') location.href = DOWNLOAD_PAGE;
   }
 
-  // ---- App lock: a PIN to open Writer on this device ----
+  // ---- App lock: a PIN to open Fablesmith on this device ----
   async function pinHash(pin, salt) {
     const data = new TextEncoder().encode(salt + ':' + pin);
     const buf = await crypto.subtle.digest('SHA-256', data);
@@ -3963,14 +3963,14 @@
     const lock = await DB.getSetting('lock:pin');
     if (!lock || lockEl) return;
     const input = h('input', { type: 'password', inputmode: 'numeric', autocomplete: 'off', class: 'field lock-pin', placeholder: 'PIN', 'aria-label': 'PIN' });
-    const msg = h('p', { class: 'sub lock-msg' }, 'Enter your PIN to open Writer.');
+    const msg = h('p', { class: 'sub lock-msg' }, 'Enter your PIN to open Fablesmith.');
     const tryIt = async () => {
       if ((await pinHash(input.value, lock.salt)) === lock.hash) { lockEl.remove(); lockEl = null; document.body.classList.remove('locked'); }
       else { msg.textContent = 'That\'s not it. Try again.'; input.value = ''; lockEl.classList.remove('shake'); void lockEl.offsetWidth; lockEl.classList.add('shake'); input.focus(); }
     };
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') tryIt(); });
-    lockEl = h('div', { class: 'lock-screen', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Writer is locked' },
-      h('div', { class: 'lock-box' }, icon('lock'), h('h2', null, 'Writer is locked'), msg, input, h('button', { class: 'btn', onclick: tryIt }, 'Unlock')));
+    lockEl = h('div', { class: 'lock-screen', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Fablesmith is locked' },
+      h('div', { class: 'lock-box' }, icon('lock'), h('h2', null, 'Fablesmith is locked'), msg, input, h('button', { class: 'btn', onclick: tryIt }, 'Unlock')));
     document.body.classList.add('locked');
     document.body.append(lockEl);
     setTimeout(() => input.focus(), 50);
@@ -3982,8 +3982,8 @@
         const a = h('input', { type: 'password', inputmode: 'numeric', class: 'field', placeholder: 'New PIN (4 or more digits)', autocomplete: 'new-password' });
         const b = h('input', { type: 'password', inputmode: 'numeric', class: 'field', placeholder: 'The same PIN again', autocomplete: 'new-password' });
         const err = h('p', { class: 'sub' });
-        return [h('h2', null, 'Lock Writer with a PIN'),
-          h('p', null, 'Writer will ask for this PIN when it opens, and after it has been in the background for 5 minutes.'),
+        return [h('h2', null, 'Lock Fablesmith with a PIN'),
+          h('p', null, 'Fablesmith will ask for this PIN when it opens, and after it has been in the background for 5 minutes.'),
           h('p', { class: 'seen-warn' }, 'If you forget the PIN, it can\'t be recovered. Your automatic backups are the way back in, so keep them on.'),
           a, b, err,
           h('div', { class: 'btns' }, h('button', { class: 'btn secondary', onclick: () => done(null) }, 'Cancel'),
@@ -3996,7 +3996,7 @@
       if (!res) return;
       const salt = DB.uid();
       await DB.setSetting('lock:pin', { salt, hash: await pinHash(res, salt) });
-      toast('Writer is locked with your PIN.');
+      toast('Fablesmith is locked with your PIN.');
     } else {
       const pin = await askText({ title: 'Turn off the lock', placeholder: 'Your current PIN', ok: 'Turn off' });
       if (pin == null) return;

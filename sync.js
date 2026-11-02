@@ -1,7 +1,7 @@
 // Automatic backups, and keeping the phone and the computer in step through one sync file.
 //
 // The sync file sits in a folder that Google Drive, Dropbox or OneDrive already copies between
-// devices (Writer never talks to the internet itself). Each device merges the file with what it
+// devices (Fablesmith never talks to the internet itself). Each device merges the file with what it
 // has: for every book, chapter and vault entry the newest change wins, deletions carry over, and
 // any chapter text that gets replaced is kept in Version history first, so nothing is lost.
 // Exposes a global `Sync`.
@@ -67,7 +67,7 @@
   // ---- Merge a sync file into this device ----
   // Returns { changed, conflicts: [chapter titles changed on both devices], touched: Set of ids }.
   async function merge(remote, lastSync) {
-    if (!remote || remote.app !== 'writer-app') throw new Error('That is not a Writer sync file.');
+    if (!remote || remote.app !== 'writer-app') throw new Error('That is not a Fablesmith sync file.');
     const stats = { changed: 0, conflicts: [], touched: new Set() };
     const now = Date.now();
     await DB.tx(['books', 'chapters', 'notes', 'meta', 'settings', 'gone', 'trash', 'snapshots'], 'readwrite', async (b, c, n, m, s, g, t, sn) => {
@@ -150,7 +150,7 @@
       let stats = { changed: 0, conflicts: [], touched: new Set() };
       if (text) {
         let remote;
-        try { remote = JSON.parse(text); } catch (e) { throw new Error('The sync file is damaged. Writer did not change it.'); }
+        try { remote = JSON.parse(text); } catch (e) { throw new Error('The sync file is damaged. Fablesmith did not change it.'); }
         stats = await merge(remote, lastSync);
       }
       await native.write(JSON.stringify(await collect()));
@@ -167,7 +167,7 @@
     const last = (await DB.getSetting('backup:last')) || 0;
     if (!force && Date.now() - last < 30 * 60e3) return null; // at most every half hour
     const d = await DB.exportAll();
-    const where = await native.backup('Writer backup ' + today + '.json', JSON.stringify(d));
+    const where = await native.backup('Fablesmith backup ' + today + '.json', JSON.stringify(d));
     await DB.setSetting('backup:last', Date.now());
     return where;
   }

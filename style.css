@@ -274,7 +274,7 @@ dialog hr { border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
   :root:not([data-theme="light"]) .lk.lk-note { color: #d9c9a3; }
 }
 
-/* ---- Writer additions ---- */
+/* ---- Fablesmith additions ---- */
 .search-btn { width: 100%; border: 0; text-align: left; font-size: 1rem; }
 .continue {
   display: flex; align-items: center; gap: 12px; width: calc(100% - 24px); margin: 4px 12px 8px;

@@ -1,4 +1,4 @@
-// Writer for Windows and Mac. Runs the same app as the phone version, from
+// Fablesmith for Windows and Mac. Runs the same app as the phone version, from
 // files packed inside the program (no internet needed, nothing is uploaded).
 const { app, BrowserWindow, protocol, net, shell, Menu, ipcMain, dialog } = require('electron');
 const fs = require('fs');
@@ -11,13 +11,16 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 const ROOT = path.join(__dirname, 'app');
+// The app was first called "Writer": keep its storage in the same folder, so nothing written
+// before the name changed is left behind.
+app.setPath('userData', path.join(app.getPath('appData'), 'Writer'));
 
 // ---- Settings kept by the desktop app itself (where the sync folder is) ----
 const CONFIG = () => path.join(app.getPath('userData'), 'writer-desktop.json');
 function config() { try { return JSON.parse(fs.readFileSync(CONFIG(), 'utf8')); } catch (e) { return {}; } }
 function saveConfig(c) { try { fs.writeFileSync(CONFIG(), JSON.stringify(c)); } catch (e) { /* ignore */ } }
-const SYNC_NAME = 'Writer sync.json';
-const backupDir = () => path.join(app.getPath('documents'), 'Writer', 'Backups');
+const SYNC_NAME = 'Fablesmith sync.json';
+const backupDir = () => path.join(app.getPath('documents'), 'Fablesmith', 'Backups');
 // Write through a temporary file, so a crash never leaves half a file behind.
 function writeSafely(file, text) {
   const tmp = file + '.saving';
@@ -25,7 +28,7 @@ function writeSafely(file, text) {
   fs.renameSync(tmp, file);
 }
 
-// Documents opened with Writer (double-click, "Open with", or dropped on the icon).
+// Documents opened with Fablesmith (double-click, "Open with", or dropped on the icon).
 const OPENABLE = /\.(docx|pdf|epub|txt|md|markdown|text|fountain|fdx)$/i;
 let pendingFile = null;
 function readDoc(p) {
@@ -49,7 +52,7 @@ function createWindow() {
   const win = new BrowserWindow({
     width: 1440, height: 920, minWidth: 900, minHeight: 600,
     backgroundColor: '#000000',
-    title: 'Writer',
+    title: 'Fablesmith',
     autoHideMenuBar: true,
     icon: path.join(ROOT, 'icons', 'icon-512.png'),
     webPreferences: { contextIsolation: true, sandbox: true, spellcheck: true, preload: path.join(__dirname, 'preload.js') },
@@ -92,19 +95,19 @@ if (!app.requestSingleInstanceLock()) {
     } else {
       Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: 'editMenu' }, { role: 'viewMenu' }]));
     }
-    // ---- Automatic backups: Documents/Writer/Backups, one file a day, newest 14 kept ----
+    // ---- Automatic backups: Documents/Fablesmith/Backups, one file a day, newest 14 kept ----
     ipcMain.handle('auto-backup', (e, name, text) => {
       const dir = backupDir();
       fs.mkdirSync(dir, { recursive: true });
       writeSafely(path.join(dir, path.basename(String(name))), String(text));
-      const old = fs.readdirSync(dir).filter((f) => /^Writer backup .*\.json$/.test(f)).sort().reverse().slice(14);
+      const old = fs.readdirSync(dir).filter((f) => /^Fablesmith backup .*\.json$/.test(f)).sort().reverse().slice(14);
       old.forEach((f) => { try { fs.unlinkSync(path.join(dir, f)); } catch (err) { /* ignore */ } });
       return dir;
     });
     ipcMain.handle('backup-place', () => backupDir());
     ipcMain.handle('app-version', () => app.getVersion());
     ipcMain.handle('open-backups', () => { fs.mkdirSync(backupDir(), { recursive: true }); return shell.openPath(backupDir()); });
-    // ---- Sync: a "Writer sync.json" file in a folder that Drive/Dropbox/OneDrive copies ----
+    // ---- Sync: a "Fablesmith sync.json" file in a folder that Drive/Dropbox/OneDrive copies ----
     ipcMain.handle('sync-pick', async (e) => {
       const win = BrowserWindow.fromWebContents(e.sender);
       const r = await dialog.showOpenDialog(win, { title: 'Choose a folder inside Google Drive, Dropbox or OneDrive', properties: ['openDirectory', 'createDirectory'] });

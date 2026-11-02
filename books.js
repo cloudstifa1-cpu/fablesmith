@@ -1,7 +1,7 @@
-// Ebooks and documents in and out of Writer, all on the device.
+// Ebooks and documents in and out of Fablesmith, all on the device.
 //   Books.epub(book, chapters, author) -> Uint8Array   (ePub 3, readable by ePub 2 readers too)
 //   Books.read(name, bytes) -> Promise<{ title, chapters: [{ title, body }] }>
-//       opens .docx, .pdf, .epub, .txt and .md files and turns them into Writer chapters.
+//       opens .docx, .pdf, .epub, .txt and .md files and turns them into Fablesmith chapters.
 // Exposes a global `Books`.
 (function () {
   'use strict';
@@ -102,7 +102,7 @@
     const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     let eocd = -1;
     for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
-    if (eocd < 0) throw new Error('This file is damaged or is not a ' + 'document Writer can open.');
+    if (eocd < 0) throw new Error('This file is damaged or is not a ' + 'document Fablesmith can open.');
     const count = dv.getUint16(eocd + 10, true);
     let p = dv.getUint32(eocd + 16, true);
     const entries = new Map();
@@ -154,7 +154,7 @@
   async function fromDocx(bytes) {
     const z = await unzip(bytes);
     const xml = await z.read('word/document.xml');
-    if (!xml) throw new Error('This Word file has no text Writer can read.');
+    if (!xml) throw new Error('This Word file has no text Fablesmith can read.');
     const doc = new DOMParser().parseFromString(xml, 'application/xml');
     const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
     const attr = (el, name) => el ? el.getAttributeNS(W, name) || el.getAttribute('w:' + name) : null;
@@ -372,7 +372,7 @@
       pages.push(clean);
     }
     if (chars < 20) throw new Error('This PDF has no text to type into. It is probably a scan (pictures of pages).');
-    // Bold and italic, written the way Writer marks them: **bold**, _italic_, **_both_**.
+    // Bold and italic, written the way Fablesmith marks them: **bold**, _italic_, **_both_**.
     // If nearly everything is in one style, that's just the book's normal font, so it isn't marked.
     const useB = boldChars < chars * 0.6, useI = italicChars < chars * 0.6;
     for (const lines of pages) for (const l of lines) l.fmt = styled(l.segs, useB, useI);
@@ -399,7 +399,7 @@
     const chapters = [];
     let ch = null, para = null, titleLine = null;
     const biggest = Math.max(...all.map((l) => l.size));
-    title = String(title).replace(/\s*·\s*Writer$/, '').trim();
+    title = String(title).replace(/\s*·\s*(Fablesmith|Writer)$/, '').trim();
     if (/^\(?(anonymous|untitled)\)?$/i.test(title)) title = '';
     const flush = () => { if (para && ch) ch.lines.push(para.replace(/\*\* \*\*/g, ' ').replace(/_ _/g, ' ')); para = null; };
     const startChapter = (t) => { flush(); ch = { title: t, lines: [] }; chapters.push(ch); };
@@ -451,7 +451,7 @@
   const EXTS = ['docx', 'epub', 'txt', 'md', 'markdown', 'text', 'pdf', 'zip', 'scriv', 'fountain', 'spmd', 'fdx'];
 
   // ---------- Scrivener projects ----------
-  // RTF to Writer's plain text: paragraphs, **bold** and _italic_ kept; everything else dropped.
+  // RTF to Fablesmith's plain text: paragraphs, **bold** and _italic_ kept; everything else dropped.
   const CP1252 = { 128: 8364, 130: 8218, 131: 402, 132: 8222, 133: 8230, 134: 8224, 135: 8225, 136: 710, 137: 8240, 138: 352, 139: 8249, 140: 338, 142: 381, 145: 8216, 146: 8217, 147: 8220, 148: 8221, 149: 8226, 150: 8211, 151: 8212, 152: 732, 153: 8482, 154: 353, 155: 8250, 156: 339, 158: 382, 159: 376 };
   const SKIP = new Set(['fonttbl', 'colortbl', 'stylesheet', 'info', 'pict', 'header', 'footer', 'footnote', 'listtable', 'listoverridetable', 'rsidtbl', 'generator', 'xmlnstbl', 'themedata', 'datastore', 'latentstyles', 'pgdsctbl', 'filetbl', 'revtbl', 'object', 'field', 'fldinst', 'shp', 'nonshppict', 'expandedcolortbl']);
   function rtfToText(rtf) {
@@ -569,7 +569,7 @@
     else if (kind === 'pdf' || (bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46)) out = await fromPdf(bytes);
     else if (kind === 'md' || kind === 'markdown') out = { title: '', chapters: fromText(new TextDecoder().decode(bytes), true) };
     else if (kind === 'txt' || kind === 'text' || !isZip) out = { title: '', chapters: fromText(new TextDecoder().decode(bytes), false) };
-    else throw new Error('Writer can open Word (.docx), PDF, ePub, text and Markdown files.');
+    else throw new Error('Fablesmith can open Word (.docx), PDF, ePub, text and Markdown files.');
     out.title = (out.title || '').trim() || base;
     if (!out.chapters.length) out.chapters = [{ title: 'Chapter 1', body: '' }];
     return out;

@@ -63,5 +63,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release view desktop-latest >/dev/null 2>&1 || gh release create desktop-latest --title "Writer for Windows and Mac" --notes "Latest desktop builds of Writer." --prerelease
+          gh release view desktop-latest >/dev/null 2>&1 || gh release create desktop-latest --title "Fablesmith for Windows and Mac" --notes "Latest desktop builds of Fablesmith." --prerelease
           gh release upload desktop-latest out/* --clobber

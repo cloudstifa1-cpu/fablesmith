@@ -32,7 +32,7 @@ public class MainActivity extends Activity {
     private static final int PICK_FILE = 1;
     private static final int SAVE_FILE = 2;
     private static final int SYNC_PICK = 3;
-    private static final String BACKUP_DIR = "Writer backups";
+    private static final String BACKUP_DIR = "Fablesmith backups";
     private int syncPickId = 0;
     // Read aloud: the phone's own text-to-speech voice.
     private android.speech.tts.TextToSpeech tts;
@@ -42,7 +42,7 @@ public class MainActivity extends Activity {
     private WebView web;
     private ValueCallback<Uri[]> pickCallback;
     private byte[] pendingSave;
-    private String pendingFile; // a document handed to Writer by another app, as JSON
+    private String pendingFile; // a document handed to Fablesmith by another app, as JSON
 
     @Override
     protected void onCreate(Bundle state) {
@@ -155,7 +155,7 @@ public class MainActivity extends Activity {
         try (android.database.Cursor c = getContentResolver().query(uri, new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
             if (c != null && c.moveToFirst() && c.getString(0) != null) return c.getString(0);
         } catch (Exception ignored) { }
-        return "Writer sync.json";
+        return "Fablesmith sync.json";
     }
     private static byte[] readAll(InputStream in) throws java.io.IOException {
         java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
@@ -200,7 +200,7 @@ public class MainActivity extends Activity {
         super.onDestroy();
     }
 
-    // ---- Automatic backups: Downloads > Writer backups, one file per day, the newest 14 kept ----
+    // ---- Automatic backups: Downloads > Fablesmith backups, one file per day, the newest 14 kept ----
     private String writeBackup(String name, byte[] data) throws Exception {
         if (android.os.Build.VERSION.SDK_INT >= 29) {
             android.content.ContentResolver cr = getContentResolver();
@@ -214,7 +214,7 @@ public class MainActivity extends Activity {
                     String id = c.getString(0), n = c.getString(1);
                     if (n == null) continue;
                     if (n.equals(name)) target = android.content.ContentUris.withAppendedId(col, Long.parseLong(id));
-                    else if (n.startsWith("Writer backup ")) mine.add(new String[]{n, id});
+                    else if (n.startsWith("Fablesmith backup ")) mine.add(new String[]{n, id});
                 }
             }
             if (target == null) {
@@ -271,7 +271,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String backupPlace() {
-            return android.os.Build.VERSION.SDK_INT >= 29 ? "Downloads › " + BACKUP_DIR : "Writer's folder on this phone";
+            return android.os.Build.VERSION.SDK_INT >= 29 ? "Downloads › " + BACKUP_DIR : "Fablesmith's folder on this phone";
         }
 
         /** mode "open": pick the sync file the computer made. "create": start a new one. */
@@ -281,7 +281,7 @@ public class MainActivity extends Activity {
                 syncPickId = id;
                 Intent i = new Intent("create".equals(mode) ? Intent.ACTION_CREATE_DOCUMENT : Intent.ACTION_OPEN_DOCUMENT);
                 i.addCategory(Intent.CATEGORY_OPENABLE);
-                if ("create".equals(mode)) { i.setType("application/json"); i.putExtra(Intent.EXTRA_TITLE, "Writer sync.json"); }
+                if ("create".equals(mode)) { i.setType("application/json"); i.putExtra(Intent.EXTRA_TITLE, "Fablesmith sync.json"); }
                 else { i.setType("*/*"); }
                 i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
                 try { startActivityForResult(i, SYNC_PICK); }
@@ -299,7 +299,7 @@ public class MainActivity extends Activity {
                 if (u == null) { callJs(id, true, ""); return; }
                 try (InputStream in = getContentResolver().openInputStream(Uri.parse(u))) {
                     callJs(id, true, in == null ? "" : new String(readAll(in), StandardCharsets.UTF_8));
-                } catch (Exception e) { callJs(id, false, "Writer can't open the sync file any more. Choose it again in Backups and sync."); }
+                } catch (Exception e) { callJs(id, false, "Fablesmith can't open the sync file any more. Choose it again in Backups and sync."); }
             }});
         }
 
@@ -316,7 +316,7 @@ public class MainActivity extends Activity {
                     catch (Exception e) { out = getContentResolver().openOutputStream(uri, "w"); }
                     try { out.write(data); } finally { out.close(); }
                     callJs(id, true, "");
-                } catch (Exception e) { callJs(id, false, "Writer can't save to the sync file. Choose it again in Backups and sync."); }
+                } catch (Exception e) { callJs(id, false, "Fablesmith can't save to the sync file. Choose it again in Backups and sync."); }
             }});
         }
 
@@ -335,7 +335,7 @@ public class MainActivity extends Activity {
             askWhereToSave(name, type, content == null ? new byte[0] : content.getBytes(StandardCharsets.UTF_8));
         }
 
-        /** The document another app asked Writer to open, once (JSON: name, data in base64), or "". */
+        /** The document another app asked Fablesmith to open, once (JSON: name, data in base64), or "". */
         @JavascriptInterface
         public String takePendingFile() {
             String f = pendingFile;
@@ -396,7 +396,7 @@ public class MainActivity extends Activity {
             try {
                 getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
             } catch (Exception e) {
-                callJs(id, false, "That app doesn't let Writer keep using the file. Try Google Drive, Dropbox or a folder on this phone.");
+                callJs(id, false, "That app doesn't let Fablesmith keep using the file. Try Google Drive, Dropbox or a folder on this phone.");
                 return;
             }
             String label = displayName(uri) + " (" + providerName(uri) + ")";
@@ -428,7 +428,7 @@ public class MainActivity extends Activity {
         if (pendingFile != null) web.evaluateJavascript("window.__writerCheckFile && window.__writerCheckFile()", null);
     }
 
-    // "Open with Writer" / "Share to Writer": read the document and keep it for the app to pick up.
+    // "Open with Fablesmith" / "Share to Fablesmith": read the document and keep it for the app to pick up.
     private void handleIntent(Intent intent) {
         if (intent == null) return;
         String action = intent.getAction();
@@ -470,7 +470,7 @@ public class MainActivity extends Activity {
             }
             pendingFile = json(name, Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP));
         } catch (Exception e) {
-            Toast.makeText(this, "Writer couldn't read that file.", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "Fablesmith couldn't read that file.", Toast.LENGTH_LONG).show();
         }
     }
 
