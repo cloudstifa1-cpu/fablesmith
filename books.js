@@ -41,9 +41,24 @@
     'p { margin: 0; text-indent: 1.5em; text-align: justify; } p.first, p.li, p.break { text-indent: 0; }\n' +
     'p.break { text-align: center; margin: 1em 0; } p.li { margin-left: 1.5em; } p.lv1 { margin-left: 3em; } p.lv2 { margin-left: 4.5em; }\n' +
     'blockquote { margin: 1em 2em; font-style: italic; } blockquote p { text-indent: 0; }\n' +
-    '.todo { color: #8a6514; } .title { text-align: center; margin-top: 30%; } .title h1 { page-break-before: auto; font-size: 2em; } .title p { text-align: center; text-indent: 0; }\n';
+    '.todo { color: #8a6514; } .title { text-align: center; margin-top: 30%; } .title h1 { page-break-before: auto; font-size: 2em; } .title p { text-align: center; text-indent: 0; }\n' +
+    '.subtitle { font-style: italic; } .author { margin-top: 2em; } .front p { text-indent: 0; text-align: center; }\n' +
+    '.copyright { margin-top: 60%; font-size: .85em; } .copyright p { text-indent: 0; text-align: left; margin: 0 0 .5em; }\n' +
+    '.dedication { margin-top: 30%; font-style: italic; } .cover { margin: 0; padding: 0; text-align: center; } .cover img { max-width: 100%; max-height: 100%; }\n';
+
+  const page = (title, cls, inner, type) => '<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="en" lang="en"><head><meta charset="utf-8"/><title>' + xesc(title) + '</title><link rel="stylesheet" type="text/css" href="style.css"/></head><body' + (type ? ' epub:type="' + type + '"' : '') + '><div class="' + cls + '">' + inner + '</div></body></html>\n';
+  function dataUrlBytes(u) {
+    const m = /^data:([^;]+);base64,(.*)$/.exec(u || '');
+    if (!m) return null;
+    const bin = atob(m[2]), out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return { type: m[1], bytes: out };
+  }
 
   function epub(book, chapters, author) {
+    const d = Fmt.details(book);
+    author = d.author || author;
+    chapters = chapters.concat(Fmt.backMatter(book));
     const lang = 'en', id = 'urn:uuid:' + String(book.id).replace(/[^a-z0-9-]/gi, '');
     const title = book.title || 'Untitled book';
     const modified = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
@@ -51,7 +66,20 @@
     files.push(['mimetype', 'application/epub+zip']);
     files.push(['META-INF/container.xml', '<?xml version="1.0" encoding="UTF-8"?>\n<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>\n']);
     files.push(['OEBPS/style.css', CSS]);
-    files.push(['OEBPS/title.xhtml', '<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" lang="en"><head><meta charset="utf-8"/><title>' + xesc(title) + '</title><link rel="stylesheet" type="text/css" href="style.css"/></head><body><div class="title"><h1>' + xesc(title) + '</h1>' + (author ? '<p>' + xesc(author) + '</p>' : '') + '</div></body></html>\n']);
+    files.push(['OEBPS/title.xhtml', page(title, 'title front', '<h1>' + xesc(title) + '</h1>' + (d.subtitle ? '<p class="subtitle">' + xesc(d.subtitle) + '</p>' : '') + (author ? '<p class="author">' + xesc(author) + '</p>' : ''), 'titlepage')]);
+    // Front matter: cover, copyright page, dedication.
+    const front = [], extra = [];
+    const cov = dataUrlBytes(d.cover);
+    if (cov) {
+      const ext = cov.type === 'image/png' ? 'png' : 'jpg';
+      files.push(['OEBPS/cover.' + ext, cov.bytes]);
+      files.push(['OEBPS/cover.xhtml', page('Cover', 'cover', '<img src="cover.' + ext + '" alt="' + xesc(title) + '"/>', 'cover')]);
+      extra.push('<item id="cover-img" href="cover.' + ext + '" media-type="' + cov.type + '" properties="cover-image"/><item id="cover" href="cover.xhtml" media-type="application/xhtml+xml"/>');
+    }
+    const cr = Fmt.copyrightLines(book);
+    if (cr.length) { files.push(['OEBPS/copyright.xhtml', page('Copyright', 'copyright', cr.map((l) => '<p>' + xesc(l) + '</p>').join(''), 'copyright-page')]); front.push('copyright'); }
+    if (d.dedication.trim()) { files.push(['OEBPS/dedication.xhtml', page('Dedication', 'dedication front', d.dedication.split('\n').map((l) => '<p>' + xesc(l) + '</p>').join(''), 'dedication')]); front.push('dedication'); }
+    for (const f of front) extra.push('<item id="' + f + '" href="' + f + '.xhtml" media-type="application/xhtml+xml"/>');
     const names = chapters.map((c, i) => c.title || 'Chapter ' + (i + 1));
     chapters.forEach((c, i) => files.push(['OEBPS/ch' + (i + 1) + '.xhtml', chapterXhtml(names[i], c.body, lang)]));
     const navLis = names.map((n, i) => '<li><a href="ch' + (i + 1) + '.xhtml">' + xesc(n) + '</a></li>').join('');
@@ -62,9 +90,10 @@
     const spine = chapters.map((c, i) => '<itemref idref="ch' + (i + 1) + '"/>').join('');
     files.push(['OEBPS/content.opf', '<?xml version="1.0" encoding="UTF-8"?>\n<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bookid" xml:lang="en">' +
       '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="bookid">' + id + '</dc:identifier><dc:title>' + xesc(title) + '</dc:title><dc:language>' + lang + '</dc:language>' +
-      (author ? '<dc:creator>' + xesc(author) + '</dc:creator>' : '') + '<meta property="dcterms:modified">' + modified + '</meta></metadata>' +
-      '<manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/><item id="css" href="style.css" media-type="text/css"/><item id="title" href="title.xhtml" media-type="application/xhtml+xml"/>' + items + '</manifest>' +
-      '<spine toc="ncx"><itemref idref="title"/>' + spine + '</spine></package>\n']);
+      (author ? '<dc:creator>' + xesc(author) + '</dc:creator>' : '') + (d.isbn ? '<dc:source>urn:isbn:' + xesc(d.isbn.replace(/[^0-9Xx]/g, '')) + '</dc:source>' : '') +
+      (cov ? '<meta name="cover" content="cover-img"/>' : '') + '<meta property="dcterms:modified">' + modified + '</meta></metadata>' +
+      '<manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/><item id="css" href="style.css" media-type="text/css"/><item id="title" href="title.xhtml" media-type="application/xhtml+xml"/>' + extra.join('') + items + '</manifest>' +
+      '<spine toc="ncx">' + (cov ? '<itemref idref="cover"/>' : '') + '<itemref idref="title"/>' + front.map((f) => '<itemref idref="' + f + '"/>').join('') + spine + '</spine></package>\n']);
     return Docx.zip(files);
   }
 

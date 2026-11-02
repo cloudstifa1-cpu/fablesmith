@@ -344,7 +344,7 @@ main.pages-main { max-width: none; padding-bottom: 72px; }
   position: absolute; left: 0; top: 0; transform-origin: 0 0; box-sizing: border-box;
   background: #fff; color: #111; font-family: var(--pv-font, serif); overflow: hidden;
 }
-.pv-content { overflow: hidden; }
+.pv-content { overflow: hidden; position: relative; }
 .pv-content p, .pv-content h3, .pv-content h4, .pv-content blockquote { margin: 0; font-weight: 400; font-size: 1em; }
 .pv-content.indent .pv-p { text-indent: .5in; }
 .pv-content.indent .pv-p.first, .pv-content .pv-p.cont { text-indent: 0; }
@@ -358,6 +358,12 @@ main.pages-main { max-width: none; padding-bottom: 72px; }
 .pv-mark { position: absolute; margin-left: -.3in; }
 .pv-ph { color: #8a6514; background: #f6ecd2; }
 .pv-title { text-align: center; font-size: 1.75em; padding-top: 35%; }
+.pv-subtitle { font-size: .6em; font-style: italic; margin-top: .6em; }
+.pv-author { font-size: .65em; margin-top: 3em; letter-spacing: .04em; }
+.pv-copyright { position: absolute; left: 0; right: 0; bottom: 0; font-size: .75em; line-height: 1.5; }
+.pv-copyright p { margin: 0 0 .4em; text-indent: 0 !important; }
+.pv-dedication { text-align: center; font-style: italic; padding-top: 30%; }
+.pv-dedication p { margin: 0 0 .3em; text-indent: 0 !important; }
 .pv-gap { height: 2em; }
 .pv-num { position: absolute; left: 0; right: 0; text-align: center; font-size: .9em; }
 .pv-border { position: absolute; border: 1.5px solid #222; pointer-events: none; }
@@ -682,3 +688,6 @@ main.board-main { max-width: 1200px; padding: 8px 12px 80px; }
 .swatch { width: 32px; height: 32px; border-radius: 50%; border: 2px solid var(--line); background: var(--surface); color: var(--muted); }
 .swatch.on { outline: 3px solid var(--accent); outline-offset: 2px; }
 .book-tools { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 16px 4px; }
+.details-form textarea.field { min-height: 0; }
+.cover-box { display: flex; align-items: flex-end; gap: 12px; }
+.cover-img { width: 110px; aspect-ratio: 1 / 1.6; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); }

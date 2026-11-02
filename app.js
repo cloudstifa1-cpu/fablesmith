@@ -362,6 +362,7 @@
       { label: 'Page view', sub: 'See it as finished pages', icon: 'pages', value: 'pages' },
       { label: 'Page setup', sub: 'Page size, font, spacing, margins', icon: 'setup', value: 'setup' },
       { label: 'Rename', icon: 'edit', value: 'rename' },
+      { label: 'Book details and front matter', sub: 'Author, copyright, dedication, about the author, cover', icon: 'edit', value: 'details' },
       { label: 'Word goal and finish date', icon: 'target', value: 'goal' },
       { label: 'Outline board', sub: 'A card per chapter: summary, status, drag to reorder', icon: 'board', value: 'board' },
       { label: 'Story timeline', sub: 'What happens when, in order', icon: 'timeline', value: 'timeline' },
@@ -369,6 +370,7 @@
       { label: 'Export as ebook (.epub)', sub: 'For Kindle, Apple Books, Google Play Books, Kobo', icon: 'book', value: 'epub' },
       { label: 'Export as PDF', sub: 'Looks exactly like Page view', icon: 'pages', value: 'pdf' },
       { label: 'Export to Word (.docx)', icon: 'word', value: 'docx' },
+      { label: 'Manuscript for agents and publishers (.docx)', sub: 'Standard manuscript format: double spaced, title page, word count, page headers', icon: 'word', value: 'manuscript' },
       { label: 'Export as text (.txt)', icon: 'download', value: 'txt' },
       { label: 'Delete book', icon: 'trash', value: 'delete', danger: true },
     ]);
@@ -381,6 +383,8 @@
       await exportPdf(b.id);
     } else if (v === 'epub') {
       await exportEpub(b.id);
+    } else if (v === 'details') {
+      if (await bookDetails(b.id) && parse().name !== 'library') route();
     } else if (v === 'board') {
       nav('#/board/' + encodeURIComponent(b.id));
     } else if (v === 'timeline') {
@@ -389,6 +393,8 @@
       if (await setBookGoal(b.id)) route();
     } else if (v === 'ebookview') {
       nav('#/ebook/' + encodeURIComponent(b.id));
+    } else if (v === 'manuscript') {
+      await exportManuscript(b.id);
     } else if (v === 'docx' || v === 'txt') {
       await exportBook(b.id, v);
     } else if (v === 'delete') {
@@ -431,12 +437,28 @@
     }
   }
 
+  async function exportManuscript(bookId) {
+    let book = await DB.getBook(bookId);
+    if (!book) return;
+    const d = Fmt.details(book);
+    if (!d.author || !d.contact) {
+      const ok = await confirmBox({ title: 'Your name and contact details', message: 'A manuscript\'s first page has your name, address, email and phone, so agents can reach you. Add them now? (You can also skip this.)', ok: 'Add them' });
+      if (ok) { await bookDetails(bookId); book = await DB.getBook(bookId); }
+    }
+    const chapters = await DB.bookChapters(bookId);
+    download(safeName(book.title) + ' - manuscript.docx', Docx.manuscript(book, chapters, { author: Fmt.details(book).author || (await DB.getSetting('authorName')) }), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+  }
+
   async function exportEpub(bookId) {
     const [book, chapters, saved] = await Promise.all([DB.getBook(bookId), DB.bookChapters(bookId), DB.getSetting('authorName')]);
     if (!book) return;
-    const author = await askText({ title: 'Author name for the ebook', value: saved || '', placeholder: 'Your name or pen name', ok: 'Make ebook', allowEmpty: true });
-    if (author == null) return;
-    await DB.setSetting('authorName', author);
+    let author = Fmt.details(book).author;
+    if (!author) {
+      author = await askText({ title: 'Author name for the ebook', value: saved || '', placeholder: 'Your name or pen name', ok: 'Make ebook', allowEmpty: true });
+      if (author == null) return;
+      await DB.setSetting('authorName', author);
+      if (author) await DB.updateBook(bookId, { details: { author }, quiet: true });
+    }
     download(safeName(book.title) + '.epub', Books.epub(book, chapters, author), 'application/epub+zip');
   }
 
@@ -1892,7 +1914,8 @@
         e.preventDefault();
         const f = new FormData(form);
         done({ page: f.get('page'), font: f.get('font'), size: +f.get('size'), spacing: +f.get('spacing'), margin: +f.get('margin'),
-          indent: f.has('indent'), border: f.has('border'), pageNumbers: f.has('pageNumbers'), chapterNewPage: f.has('chapterNewPage') });
+          indent: f.has('indent'), border: f.has('border'), pageNumbers: f.has('pageNumbers'), chapterNewPage: f.has('chapterNewPage'),
+          print: f.has('print'), chapterRight: f.has('chapterRight') });
       } },
       h('h2', null, 'Page setup'),
       h('label', null, 'Page size'), sel('page', pages, s.page),
@@ -1905,6 +1928,8 @@
       check('border', 'Draw a border line around the text', s.border),
       check('pageNumbers', 'Page numbers', s.pageNumbers),
       check('chapterNewPage', 'Start each chapter on a new page', s.chapterNewPage),
+      check('print', 'Printed book (Amazon KDP and others): wider inside margin for the binding, sized to the page count', s.print),
+      check('chapterRight', 'Printed book: start chapters on a right-hand page', s.chapterRight),
       h('p', { class: 'lines' }),
       h('div', { class: 'btns' },
         h('button', { type: 'button', class: 'btn secondary', onclick: () => done(null) }, 'Cancel'),
@@ -1933,12 +1958,17 @@
     const DPI = 96, pageW = P.w * DPI, pageH = P.h * DPI, mar = s.margin * DPI;
     const contentH = pageH - 2 * mar, fontPx = s.size * DPI / 72, lineH = fontPx * 1.15 * s.spacing;
     const scale = opts.scale || 1, flip = !!opts.flip;
+    // Printed books: a wider inside margin, on the left of right-hand pages and the right of left-hand pages.
+    const print = !!s.print && !opts.ebook;
+    let gutter = 0; // set from the book's length when the layout starts
     const pages = [];
     let content = null, pending = null;
 
     function newPage(isTitle) {
+      const n = pages.length + 1, recto = n % 2 === 1;
+      const pad = mar + 'px ' + (mar + (print && !recto ? gutter : 0)) + 'px ' + mar + 'px ' + (mar + (print && recto ? gutter : 0)) + 'px';
       const wrap = h('div', { class: 'pv-wrap', style: 'width:' + pageW * scale + 'px;height:' + pageH * scale + 'px' });
-      const page = h('div', { class: 'pv-page', style: 'width:' + pageW + 'px;height:' + pageH + 'px;padding:' + mar + 'px;transform:scale(' + scale + ');font-size:' + fontPx + 'px;line-height:' + lineH + 'px' });
+      const page = h('div', { class: 'pv-page', style: 'width:' + pageW + 'px;height:' + pageH + 'px;padding:' + pad + ';transform:scale(' + scale + ');font-size:' + fontPx + 'px;line-height:' + lineH + 'px' });
       content = h('div', { class: 'pv-content' + (s.indent ? ' indent' : ' blocks'), style: 'height:' + contentH + 'px' });
       page.append(content);
       if (s.border) page.append(h('div', { class: 'pv-border', style: 'inset:' + (mar - 24) + 'px' }));
@@ -2027,11 +2057,30 @@
     // Steps (small functions) that lay out the title page and chapters, run a few at a time.
     function steps(chapters, onlyFrom) {
       const q = [];
-      if (onlyFrom == null) q.push(() => { newPage(true); content.append(h('div', { class: 'pv-title' }, book.title)); });
-      chapters.forEach((c, i) => {
+      const d = Fmt.details(book);
+      if (print) gutter = Fmt.gutterFor(Fmt.estimatePages(s, chapters.reduce((n, c) => n + DB.words(c.body), 0))) * DPI;
+      if (onlyFrom == null) {
+        q.push(() => {
+          newPage(true);
+          content.append(h('div', { class: 'pv-title' }, book.title, d.subtitle ? h('div', { class: 'pv-subtitle' }, d.subtitle) : null, d.author ? h('div', { class: 'pv-author' }, d.author) : null));
+          // Copyright page (on the back of the title page), then the dedication on a right-hand page.
+          const cr = Fmt.copyrightLines(book);
+          if (cr.length) { newPage(true); content.append(h('div', { class: 'pv-copyright' }, ...cr.map((l) => h('p', null, l)))); }
+          if (d.dedication.trim()) {
+            if (print && (pages.length + 1) % 2 === 0) newPage(true);
+            newPage(true); content.append(h('div', { class: 'pv-dedication' }, ...d.dedication.split('\n').map((l) => h('p', null, l))));
+          }
+        });
+      }
+      const all = opts.noBack ? chapters : chapters.concat(Fmt.backMatter(book));
+      all.forEach((c, i) => {
         if (onlyFrom != null && i < onlyFrom) return;
         q.push(() => {
-          if (s.chapterNewPage || i === 0 || !content) newPage();
+          if (s.chapterNewPage || i === 0 || !content) {
+            // Printed books can start every chapter on a right-hand (odd) page.
+            if (print && s.chapterRight && (pages.length + 1) % 2 === 0) newPage(true);
+            newPage();
+          }
           else if (content.childNodes.length) content.append(h('div', { class: 'pv-gap' }));
           const hb = { kind: 'h1ch', text: '', at: 0, runs: [{ t: c.title || 'Chapter ' + (i + 1) }] };
           add(hb, c.id);
@@ -2103,7 +2152,7 @@
     view.className = 'pages-main';
     view.replaceChildren(holder, footer);
 
-    const L = paginator(book, track, { scale, flip, settings: s, page: P });
+    const L = paginator(book, track, { scale, flip, settings: s, page: P, ebook: !!ebook });
     view.style.setProperty('--pv-font', L.font);
     const pages = L.pages;
     const q = L.steps(chapters);
@@ -2204,6 +2253,7 @@
       if (dragged) { dragged = false; return; }
       const p = e.target.closest('[data-ch]');
       if (!p) return;
+      if (!p.dataset.ch) { toast('This is from the book details. Change it in Book details and front matter.'); return; }
       const at = +p.dataset.at;
       pendingFind = { s: at, e: at + (+p.dataset.len || 0) };
       nav(writeHash(p.dataset.ch));
@@ -2237,7 +2287,7 @@
       const my = ++gen;
       const chs = chapters.map((c) => c.id === chapterId ? Object.assign({}, c, { body: ta.value }) : c);
       measure.replaceChildren();
-      const L = paginator(book, measure, { scale: 1 });
+      const L = paginator(book, measure, { scale: 1, noBack: true });
       measure.style.setProperty('--pv-font', L.font);
       await L.fontsReady();
       // Earlier chapters can't change while this one is open, so after the first
@@ -2414,6 +2464,49 @@
     }
     input.addEventListener('input', debounce(() => { vaultUi.q = input.value; render(); }, 150));
     render();
+  }
+
+  // ---- Book details and front matter: author, copyright, dedication, cover… ----
+  async function bookDetails(bookId) {
+    const book = await DB.getBook(bookId);
+    const d = Fmt.details(book);
+    const saved = await DB.getSetting('authorName');
+    let cover = d.cover || '';
+    const res = await openDialog((done) => {
+      const f = (name, label, value, ph, rows) => [h('label', { class: 'lbl' }, label), rows
+        ? Object.assign(h('textarea', { class: 'field', name, rows, placeholder: ph || '' }), { value: value || '' })
+        : h('input', { class: 'field', name, value: value || '', placeholder: ph || '' })];
+      const coverBox = h('div', { class: 'cover-box' });
+      const drawCover = () => coverBox.replaceChildren(cover ? h('img', { class: 'cover-img', src: cover, alt: 'Cover' }) : h('span', { class: 'sub' }, 'No cover yet.'),
+        h('div', { class: 'pic-btns' }, h('button', { type: 'button', class: 'text-btn', onclick: pickCover }, cover ? 'Change cover' : 'Add a cover picture'),
+          cover ? h('button', { type: 'button', class: 'text-btn', onclick: () => { cover = ''; drawCover(); } }, 'Remove') : null));
+      async function pickCover() {
+        const file = await pickFile('image/*');
+        if (!file) return;
+        try { cover = await resizeImage(file, 2560); drawCover(); } catch (e) { toast(e.message); }
+      }
+      drawCover();
+      const form = h('form', { class: 'details-form', onsubmit: (e) => { e.preventDefault(); const x = Object.fromEntries(new FormData(form)); x.cover = cover; done(x); } },
+        h('h2', null, 'Book details'),
+        h('p', { class: 'sub' }, 'These make the title page, copyright page, dedication and back pages in Page view, PDF, Word and ebook exports. Leave anything blank to skip it.'),
+        ...f('subtitle', 'Subtitle', d.subtitle),
+        ...f('author', 'Author name (or pen name)', d.author || saved, 'Your name'),
+        ...f('copyright', 'Copyright line', d.copyright, 'Copyright © ' + new Date().getFullYear() + ' Your Name. All rights reserved.', 2),
+        ...f('isbn', 'ISBN (if you have one)', d.isbn),
+        ...f('dedication', 'Dedication', d.dedication, 'For…', 2),
+        ...f('ack', 'Acknowledgments (at the back)', d.ack, '', 3),
+        ...f('about', 'About the author (at the back)', d.about, '', 3),
+        ...f('contact', 'Your contact details (for the manuscript you send to agents)', d.contact, 'Name\nStreet address\nCity, State ZIP\nemail@example.com · phone', 4),
+        h('label', { class: 'lbl' }, 'Cover (for the ebook)'), coverBox,
+        h('p', { class: 'sub' }, 'Ebook stores like a cover 1600 × 2560 pixels or bigger.'),
+        h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn secondary', onclick: () => done(null) }, 'Cancel'), h('button', { class: 'btn' }, 'Save')));
+      return [form];
+    });
+    if (!res) return false;
+    await DB.updateBook(bookId, { details: res });
+    if (res.author) await DB.setSetting('authorName', res.author);
+    toast('Book details saved.');
+    return true;
   }
 
   // ---- Goals: words per day, streaks, book deadlines ----

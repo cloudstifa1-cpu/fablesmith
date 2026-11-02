@@ -70,6 +70,8 @@
     letter: { label: 'Letter (8.5 × 11 in)', w: 8.5, h: 11 },
     a4: { label: 'A4 (8.27 × 11.69 in)', w: 8.27, h: 11.69 },
     trade: { label: 'Book 6 × 9 in', w: 6, h: 9 },
+    digest: { label: 'Book 5.5 × 8.5 in', w: 5.5, h: 8.5 },
+    novel: { label: 'Book 5.25 × 8 in', w: 5.25, h: 8 },
     pocket: { label: 'Book 5 × 8 in', w: 5, h: 8 },
   };
   // css: font used on screen (bundled, works offline); word: font name in the Word file.
@@ -80,7 +82,40 @@
     arial: { label: 'Arial style', css: 'Arimo', word: 'Arial' },
   };
   const SPACING = { 1: 'Single', 1.5: '1.5 lines', 2: 'Double' };
-  const DEFAULTS = { page: 'letter', font: 'times', size: 12, spacing: 2, margin: 1, indent: true, border: false, pageNumbers: true, chapterNewPage: true, view: 'flip' };
+  const DEFAULTS = { page: 'letter', font: 'times', size: 12, spacing: 2, margin: 1, indent: true, border: false, pageNumbers: true, chapterNewPage: true, view: 'flip',
+    print: false, chapterRight: false };
+
+  // ---- Printed books: the inside margin (gutter) grows with the page count, as Amazon KDP asks ----
+  function gutterFor(pages) {
+    if (pages <= 150) return 0.375;
+    if (pages <= 300) return 0.5;
+    if (pages <= 500) return 0.625;
+    if (pages <= 700) return 0.75;
+    return 0.875;
+  }
+  // A rough page count before laying out (words per page from the page size, font and spacing).
+  function estimatePages(s, words) {
+    const p = PAGES[s.page] || PAGES.letter;
+    const perLine = ((p.w - 2 * s.margin) * 72) / (s.size * 0.5) / 5.8;
+    return Math.max(1, Math.ceil(words / Math.max(1, perLine * linesPerPage(s))));
+  }
+
+  // ---- Front and back matter from a book's details ----
+  function details(book) { return Object.assign({ subtitle: '', author: '', copyright: '', isbn: '', dedication: '', ack: '', about: '', contact: '', cover: '' }, (book && book.details) || {}); }
+  function copyrightLines(book) {
+    const d = details(book);
+    if (!d.author && !d.copyright && !d.isbn) return [];
+    const lines = (d.copyright || ('Copyright © ' + new Date().getFullYear() + ' ' + (d.author || '') + '. All rights reserved.')).split('\n');
+    if (d.isbn) lines.push('ISBN ' + d.isbn);
+    return lines.filter((l) => l.trim());
+  }
+  // Extra sections that go after the last chapter.
+  function backMatter(book) {
+    const d = details(book), out = [];
+    if (d.ack.trim()) out.push({ id: '', title: 'Acknowledgments', body: d.ack, back: true });
+    if (d.about.trim()) out.push({ id: '', title: 'About the Author', body: d.about, back: true });
+    return out;
+  }
 
   function settings(book) { return Object.assign({}, DEFAULTS, (book && book.format) || {}); }
 
@@ -91,5 +126,5 @@
     return Math.max(1, Math.floor(contentPt / (s.size * 1.15 * s.spacing)));
   }
 
-  self.Fmt = { BULLETS, parse, runs, PAGES, FONTS, SPACING, DEFAULTS, settings, linesPerPage };
+  self.Fmt = { BULLETS, parse, runs, PAGES, FONTS, SPACING, DEFAULTS, settings, linesPerPage, gutterFor, estimatePages, details, copyrightLines, backMatter };
 })();

@@ -18,7 +18,7 @@
     const parts = [], central = [];
     let offset = 0;
     for (const [name, text] of files) {
-      const nameB = enc.encode(name), data = enc.encode(text), crc = crc32(data);
+      const nameB = enc.encode(name), data = typeof text === 'string' ? enc.encode(text) : text, crc = crc32(data);
       const head = new DataView(new ArrayBuffer(30));
       head.setUint32(0, 0x04034b50, true); head.setUint16(4, 20, true); head.setUint16(6, 0x0800, true);
       head.setUint16(8, 0, true); head.setUint16(10, 0, true); head.setUint16(12, 0x21, true);
@@ -73,9 +73,19 @@
     }
   }
 
+  const plainRun = (t) => '<w:r><w:t xml:space="preserve">' + esc(t) + '</w:t></w:r>';
+  const pageBreak = '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
+
   function documentXml(book, chapters, s) {
     const p = Fmt.PAGES[s.page] || Fmt.PAGES.letter;
+    const d = Fmt.details(book);
     let body = para('Title', runsXml(book.title || 'Untitled book'));
+    if (d.subtitle) body += para('Subtitle', plainRun(d.subtitle));
+    if (d.author) body += para('Byline', plainRun(d.author));
+    const cr = Fmt.copyrightLines(book);
+    if (cr.length) { body += pageBreak + para('Spacer', '') + cr.map((l) => para('Small', plainRun(l))).join(''); }
+    if (d.dedication.trim()) body += pageBreak + d.dedication.split('\n').map((l, i) => para('Dedication', plainRun(l), i === 0 ? '<w:spacing w:before="2880"/>' : '')).join('');
+    chapters = chapters.concat(Fmt.backMatter(book));
     chapters.forEach((c, i) => {
       body += para('Heading1', runsXml(c.title || 'Chapter ' + (i + 1)), s.chapterNewPage || i === 0 ? '<w:pageBreakBefore/>' : '');
       let afterBreak = true;
@@ -87,10 +97,12 @@
     });
     const border = s.border ? '<w:pgBorders w:offsetFrom="text"><w:top w:val="single" w:sz="6" w:space="24" w:color="000000"/><w:left w:val="single" w:sz="6" w:space="24" w:color="000000"/><w:bottom w:val="single" w:sz="6" w:space="24" w:color="000000"/><w:right w:val="single" w:sz="6" w:space="24" w:color="000000"/></w:pgBorders>' : '';
     const m = tw(s.margin);
+    // Printed books: Word's "mirror margins" plus a gutter on the inside edge, sized by page count.
+    const g = s.print ? tw(Fmt.gutterFor(Fmt.estimatePages(s, chapters.reduce((n, c) => n + c.body.split(/\s+/).length, 0)))) : 0;
     return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ' + W + '><w:body>' + body +
       '<w:sectPr>' + (s.pageNumbers ? '<w:footerReference w:type="default" r:id="rId2"/>' : '') +
       '<w:pgSz w:w="' + tw(p.w) + '" w:h="' + tw(p.h) + '"/>' +
-      '<w:pgMar w:top="' + m + '" w:right="' + m + '" w:bottom="' + m + '" w:left="' + m + '" w:header="' + Math.round(m / 2) + '" w:footer="' + Math.round(m / 2) + '" w:gutter="0"/>' +
+      '<w:pgMar w:top="' + m + '" w:right="' + m + '" w:bottom="' + m + '" w:left="' + m + '" w:header="' + Math.round(m / 2) + '" w:footer="' + Math.round(m / 2) + '" w:gutter="' + g + '"/>' +
       border + '<w:titlePg/></w:sectPr></w:body></w:document>';
   }
 
@@ -111,6 +123,11 @@
       '<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="NoIndent"/><w:pPr><w:keepNext/><w:jc w:val="center"/><w:ind w:firstLine="0"/><w:spacing w:before="1440" w:after="480"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/><w:sz w:val="' + Math.round(sz * 1.3) + '"/></w:rPr></w:style>' +
       '<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:next w:val="NoIndent"/><w:pPr><w:keepNext/><w:ind w:firstLine="0"/><w:spacing w:before="240" w:after="120"/><w:outlineLvl w:val="1"/></w:pPr><w:rPr><w:b/><w:sz w:val="' + Math.round(sz * 1.15) + '"/></w:rPr></w:style>' +
       '<w:style w:type="paragraph" w:styleId="Heading3"><w:name w:val="heading 3"/><w:basedOn w:val="Normal"/><w:next w:val="NoIndent"/><w:pPr><w:keepNext/><w:ind w:firstLine="0"/><w:spacing w:before="240" w:after="120"/><w:outlineLvl w:val="2"/></w:pPr><w:rPr><w:b/><w:i/></w:rPr></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="Subtitle"><w:name w:val="Subtitle"/><w:basedOn w:val="Normal"/><w:pPr><w:jc w:val="center"/><w:ind w:firstLine="0"/><w:spacing w:before="240"/></w:pPr><w:rPr><w:i/><w:sz w:val="' + Math.round(sz * 1.2) + '"/></w:rPr></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="Byline"><w:name w:val="Byline"/><w:basedOn w:val="Normal"/><w:pPr><w:jc w:val="center"/><w:ind w:firstLine="0"/><w:spacing w:before="1440"/></w:pPr></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="Spacer"><w:name w:val="Spacer"/><w:basedOn w:val="Normal"/><w:pPr><w:ind w:firstLine="0"/><w:spacing w:before="7200"/></w:pPr></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="Small"><w:name w:val="Small"/><w:basedOn w:val="Normal"/><w:pPr><w:ind w:firstLine="0"/><w:spacing w:line="276" w:lineRule="auto" w:after="120"/></w:pPr><w:rPr><w:sz w:val="' + Math.round(sz * 0.8) + '"/></w:rPr></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="Dedication"><w:name w:val="Dedication"/><w:basedOn w:val="Normal"/><w:pPr><w:jc w:val="center"/><w:ind w:firstLine="0"/></w:pPr><w:rPr><w:i/></w:rPr></w:style>' +
       '<w:style w:type="paragraph" w:styleId="Footer"><w:name w:val="footer"/><w:basedOn w:val="Normal"/><w:pPr><w:jc w:val="center"/><w:ind w:firstLine="0"/><w:spacing w:line="240" w:lineRule="auto"/></w:pPr></w:style>' +
       '</w:styles>';
   }
@@ -118,20 +135,81 @@
   const FOOTER = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:pPr><w:pStyle w:val="Footer"/></w:pPr>' +
     '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:ftr>';
 
-  function build(book, chapters) {
-    const s = Fmt.settings(book);
+  // Put a Word file together. parts: document, styles, settings, and a footer or header.
+  function pack(doc, styles, settings, hf) {
     const rels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
       '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
-      '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/></Relationships>';
+      '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/' + hf.kind + '" Target="' + hf.kind + '1.xml"/>' +
+      '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/></Relationships>';
     return zip([
-      ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/></Types>'],
+      ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/><Override PartName="/word/' + hf.kind + '1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.' + hf.kind + '+xml"/></Types>'],
       ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'],
       ['word/_rels/document.xml.rels', rels],
-      ['word/document.xml', documentXml(book, chapters, s)],
-      ['word/styles.xml', stylesXml(s)],
-      ['word/footer1.xml', FOOTER],
+      ['word/document.xml', doc],
+      ['word/styles.xml', styles],
+      ['word/settings.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' + settings + '</w:settings>'],
+      ['word/' + hf.kind + '1.xml', hf.xml],
     ]);
   }
 
-  self.Docx = { build, zip };
+  function build(book, chapters) {
+    const s = Fmt.settings(book);
+    return pack(documentXml(book, chapters, s), stylesXml(s), s.print ? '<w:mirrorMargins/>' : '', { kind: 'footer', xml: FOOTER });
+  }
+
+  // ---- Standard manuscript format (what literary agents and publishers ask for) ----
+  // Times New Roman 12, double spaced, 1-inch margins, a header "Surname / TITLE / page" on every
+  // page but the first, a title page with contact details and word count, chapters starting a
+  // third of the way down a new page, and "#" for scene breaks.
+  function manuscript(book, chapters, opts) {
+    const d = Fmt.details(book);
+    const author = (opts && opts.author) || d.author || '';
+    const surname = author.trim().split(/\s+/).pop() || 'Author';
+    const keyword = (book.title || 'Untitled').toUpperCase().split(/\s+/).filter((w) => !/^(THE|A|AN|OF)$/.test(w)).slice(0, 3).join(' ') || 'UNTITLED';
+    const words = chapters.reduce((n, c) => n + (c.body.replace(/\[DESCRIBE[^\]]*\]/g, ' ').trim() ? c.body.replace(/\[DESCRIBE[^\]]*\]/g, ' ').trim().split(/\s+/).length : 0), 0);
+    const rounded = words < 1000 ? Math.max(100, Math.round(words / 100) * 100) : Math.round(words / 1000) * 1000;
+    const contact = (d.contact || author).split('\n').filter((l) => l.trim());
+    const font = opts && opts.courier ? 'Courier New' : 'Times New Roman';
+    const single = '<w:spacing w:line="240" w:lineRule="auto"/>';
+    let body = '';
+    // Title page: contact top left, word count top right, title and byline halfway down.
+    body += '<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="4680"/><w:gridCol w:w="4680"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="4680" w:type="dxa"/></w:tcPr>' +
+      (contact.length ? contact.map((l) => para('Plain', plainRun(l), single)).join('') : para('Plain', '', single)) +
+      '</w:tc><w:tc><w:tcPr><w:tcW w:w="4680" w:type="dxa"/></w:tcPr>' + para('Plain', plainRun('About ' + rounded.toLocaleString('en-US') + ' words'), single + '<w:jc w:val="right"/>') + '</w:tc></w:tr></w:tbl>';
+    body += para('MsTitle', plainRun(book.title || 'Untitled'));
+    if (d.subtitle) body += para('MsCenter', plainRun(d.subtitle));
+    body += para('MsCenter', plainRun('by ' + (author || 'Your Name')));
+    chapters.forEach((c, i) => {
+      body += para('MsChapter', runsXml(c.title || 'Chapter ' + (i + 1)), '<w:pageBreakBefore/>');
+      let afterBreak = true;
+      for (const b of Fmt.parse(c.body)) {
+        if (b.kind === 'break') { body += para('MsCenter', plainRun('#')); afterBreak = true; continue; }
+        const text = b.kind === 'item' ? b.mark + ' ' + b.text : b.text.replace(/\[DESCRIBE[^\]]*\]/g, '').trim();
+        if (!text) continue;
+        body += para(afterBreak || b.kind === 'h1' || b.kind === 'h2' ? 'MsFirst' : 'MsBody', runsXml(text));
+        afterBreak = b.kind === 'h1' || b.kind === 'h2';
+      }
+    });
+    body += para('MsCenter', plainRun('END'), '<w:spacing w:before="480"/>');
+    const doc = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ' + W + '><w:body>' + body +
+      '<w:sectPr><w:headerReference w:type="default" r:id="rId2"/><w:pgSz w:w="12240" w:h="15840"/>' +
+      '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/><w:titlePg/></w:sectPr></w:body></w:document>';
+    const styles = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
+      '<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="' + font + '" w:hAnsi="' + font + '" w:cs="' + font + '" w:eastAsia="' + font + '"/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr></w:rPrDefault>' +
+      '<w:pPrDefault><w:pPr><w:spacing w:after="0" w:line="480" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>' +
+      '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="Plain"><w:name w:val="Plain"/><w:basedOn w:val="Normal"/></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="MsBody"><w:name w:val="Manuscript Body"/><w:basedOn w:val="Normal"/><w:pPr><w:ind w:firstLine="720"/></w:pPr></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="MsFirst"><w:name w:val="Manuscript First"/><w:basedOn w:val="MsBody"/></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="MsCenter"><w:name w:val="Manuscript Center"/><w:basedOn w:val="Normal"/><w:pPr><w:jc w:val="center"/></w:pPr></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="MsTitle"><w:name w:val="Title"/><w:basedOn w:val="MsCenter"/><w:pPr><w:spacing w:before="4320"/></w:pPr></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="MsChapter"><w:name w:val="heading 1"/><w:basedOn w:val="MsCenter"/><w:next w:val="MsFirst"/><w:pPr><w:keepNext/><w:spacing w:before="3600" w:after="480"/><w:outlineLvl w:val="0"/></w:pPr></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="Header"><w:name w:val="header"/><w:basedOn w:val="Normal"/><w:pPr><w:jc w:val="right"/><w:spacing w:line="240" w:lineRule="auto"/></w:pPr></w:style>' +
+      '</w:styles>';
+    const header = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:pPr><w:pStyle w:val="Header"/></w:pPr>' +
+      '<w:r><w:t xml:space="preserve">' + esc(surname + ' / ' + keyword + ' / ') + '</w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>2</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:hdr>';
+    return pack(doc, styles, '', { kind: 'header', xml: header });
+  }
+
+  self.Docx = { build, zip, manuscript };
 })();
