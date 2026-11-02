@@ -564,6 +564,11 @@
     // Passages written with Describe later keep a link back to their questions.
     let described = (await DB.getSetting('desc:' + id)) || [];
     let dRanges = [];
+    // Notes on the text (for yourself; never exported): [{ id, text, note, at }].
+    let notes = (await DB.getSetting('notes:' + id)) || [];
+    let nRanges = [];
+    const saveNotes = debounce(() => DB.setSetting('notes:' + id, notes), 600);
+    const notesPanel = h('div', { class: 'notes-panel' });
     const saveDescribed = debounce(() => DB.setSetting('desc:' + id, described), 600);
     const wide = isWide();
     DB.updateBook(book.id, { lastChapter: id, quiet: true });
@@ -616,6 +621,7 @@
         h('button', { class: 'tool', onmousedown: keepSel, onpointerdown: keepSel, onclick: nextPlaceholder, title: 'Jump to the next Describe later reminder' }, icon('jump'), phLabel),
         h('button', { class: 'tool', title: 'Find and replace (Ctrl+F)', onmousedown: keepSel, onpointerdown: keepSel, onclick: () => openFind() }, icon('search'), 'Find'),
         tool('check', 'Checks', () => toggleChecks()),
+        itool('note', 'Add a note to yourself (Ctrl+M)', () => addNote()),
         itool('speaker', 'Read aloud from the cursor', () => readAloud()),
         itool('timer', 'Writing sprint', () => startSprint()),
         itool('focus', 'Focus mode', () => setFocus(true)),)
@@ -663,7 +669,7 @@
       view.replaceChildren(h('div', { class: 'desk-grid' },
         side,
         h('section', { class: 'desk-center' }, ...center),
-        h('aside', { class: 'side side-right' }, h('div', { class: 'side-label' }, 'Vault'), panel, inChapter)));
+        h('aside', { class: 'side side-right' }, h('div', { class: 'side-label' }, 'Vault'), panel, inChapter, notesPanel)));
       showPanelList();
     } else {
       view.className = 'write-main';
@@ -722,6 +728,25 @@
         }
         if (pos < d.e) marks.push({ s: pos, e: d.e, cls: 'ds' });
       }
+      // Notes: a soft highlight, also drawn around (not over) other markings.
+      nRanges = [];
+      for (const n of notes) {
+        const at = n.text ? t.indexOf(n.text) : -1;
+        if (at >= 0) nRanges.push({ s: at, e: at + n.text.length, rec: n });
+      }
+      if (nRanges.length) {
+        const all = marks.slice().sort((a, b) => a.s - b.s);
+        for (const d of nRanges) {
+          let pos = d.s;
+          for (const o of all) {
+            if (o.e <= pos || o.s >= d.e) continue;
+            if (o.s > pos) marks.push({ s: pos, e: o.s, cls: 'mn' });
+            o.cls += ' mn';
+            pos = Math.max(pos, o.e);
+          }
+          if (pos < d.e) marks.push({ s: pos, e: d.e, cls: 'mn' });
+        }
+      }
       marks.sort((a, b) => a.s - b.s || b.e - a.e);
       let html = '', pos = 0;
       const out = (a, b) => {
@@ -768,6 +793,15 @@
           if (txt.trim()) d.rec.text = txt; else described = described.filter((r) => r !== d.rec);
           saveDescribed();
           break;
+        }
+      }
+      for (const d of nRanges) {
+        const before = pre.s === d.s && pre.e === d.s && delta > 0;
+        const after = pre.s === d.e && pre.e === d.e && delta > 0;
+        if (pre.s >= d.s && pre.e <= d.e && !before && !after) {
+          const txt = ta.value.slice(d.s, d.e + delta);
+          if (txt.trim()) d.rec.text = txt; else d.rec.text = '';
+          saveNotes(); updateNotesPanel();
         }
       }
       pre = null;
@@ -907,7 +941,9 @@
       const r = ranges.find((x) => p > x.s && p < x.e);
       if (!r) {
         const d = dRanges.find((x) => p > x.s && p < x.e);
-        if (d) describeEdit(d);
+        if (d) { describeEdit(d); return; }
+        const n = nRanges.find((x) => p > x.s && p < x.e);
+        if (n) editNote(n.rec);
         return;
       }
       ta.setSelectionRange(r.e, r.e);
@@ -1264,6 +1300,67 @@
         h('div', { class: 'btns' }, h('button', { class: 'btn secondary', onclick: () => { done(null); startSprint(); } }, 'Another one'), h('button', { class: 'btn', onclick: () => done(null) }, 'Done'))]);
     }
 
+    // ---- Notes on the text ----
+    async function addNote() {
+      let s0 = ta.selectionStart, e0 = ta.selectionEnd;
+      if (s0 === e0) {
+        // No selection: use the sentence the cursor is in.
+        const v = ta.value;
+        const a = Math.max(v.lastIndexOf('.', s0 - 1), v.lastIndexOf('!', s0 - 1), v.lastIndexOf('?', s0 - 1), v.lastIndexOf('\n', s0 - 1)) + 1;
+        const ends = ['.', '!', '?', '\n'].map((c) => { const k = v.indexOf(c, s0); return k < 0 ? v.length : k + (c === '\n' ? 0 : 1); });
+        s0 = a; e0 = Math.min(...ends);
+        while (s0 < e0 && /\s/.test(v[s0])) s0++;
+      }
+      const text = ta.value.slice(s0, e0);
+      if (!text.trim()) { toast('Put the cursor in a sentence, or select some words, then add a note.'); return; }
+      const res = await noteDialog({ text, note: '' });
+      if (!res || !res.note) return;
+      notes = notes.concat([{ id: DB.uid(), text, note: res.note, at: Date.now() }]);
+      saveNotes(); paint(); updateNotesPanel();
+      toast('Note added. Tap the highlighted words to read or change it.');
+    }
+    function noteDialog(n) {
+      return openDialog((done) => {
+        const box = h('textarea', { class: 'field describe-box', rows: 5, placeholder: 'A note to yourself: fix later, check a fact, an idea…' });
+        box.value = n.note || '';
+        setTimeout(() => box.focus(), 50);
+        return [h('h2', null, n.note ? 'Note' : 'Add a note'),
+          h('blockquote', { class: 'note-quote' }, n.text ? '“' + (n.text.length > 220 ? n.text.slice(0, 220) + '…' : n.text) + '”' : '(The words this note was on have changed.)'),
+          box,
+          h('p', { class: 'sub' }, 'Notes are only for you. They never show up in Page view or exports.'),
+          h('div', { class: 'btns' },
+            n.note ? h('button', { class: 'btn secondary danger-text', onclick: () => done({ remove: true }) }, 'Delete note') : null,
+            h('button', { class: 'btn secondary', onclick: () => done(null) }, 'Cancel'),
+            h('button', { class: 'btn', onclick: () => done({ note: box.value.trim() }) }, 'Save'))];
+      });
+    }
+    async function editNote(rec) {
+      const y = window.scrollY;
+      const res = await noteDialog(rec);
+      window.scrollTo(0, y);
+      if (!res) return;
+      if (res.remove || !res.note) notes = notes.filter((x) => x !== rec);
+      else { rec.note = res.note; notes = notes.slice(); }
+      saveNotes(); paint(); updateNotesPanel();
+    }
+    function goToNote(rec) {
+      const r = nRanges.find((x) => x.rec === rec);
+      if (r) { ta.focus({ preventScroll: true }); ta.setSelectionRange(r.s, r.e); const c = caretRect(ta, r.s); if (c) window.scrollBy(0, c.y - innerHeight / 3); }
+      editNote(rec);
+    }
+    async function notesMenu() {
+      if (!notes.length) { addNote(); return; }
+      const v = await actionSheet('Notes in this chapter', notes.map((n) => ({ label: n.note.length > 70 ? n.note.slice(0, 70) + '…' : n.note, sub: n.text ? '“' + (n.text.length > 60 ? n.text.slice(0, 60) + '…' : n.text) + '”' : 'The words it was on have changed', icon: 'note', value: n.id }))
+        .concat([{ sep: true }, { label: 'Add a note here', sub: 'On the selected words, or the sentence the cursor is in', icon: 'plus', value: '+' }]));
+      if (!v) return;
+      if (v === '+') addNote(); else goToNote(notes.find((n) => n.id === v));
+    }
+    function updateNotesPanel() {
+      if (!wide) return;
+      notesPanel.replaceChildren(...(notes.length ? [h('div', { class: 'side-label' }, 'Notes · ' + notes.length),
+        ...notes.map((n) => h('button', { class: 'note-item', onclick: () => goToNote(n) }, h('b', null, n.note), h('span', null, n.text ? '“' + (n.text.length > 70 ? n.text.slice(0, 70) + '…' : n.text) + '”' : 'The words it was on have changed')))] : []));
+    }
+
     // ---- Read aloud, sentence by sentence from the cursor, showing where it is ----
     let reader = null;
     function readAloud() {
@@ -1409,6 +1506,7 @@
     // The ⋯ menu on the writing screen.
     async function writeMenu() {
       const items = [
+        { label: notes.length ? 'Notes (' + notes.length + ')' : 'Add a note', sub: notes.length ? 'Read them, or add another' : 'A note to yourself on the selected words', icon: 'note', value: 'notes' },
         { label: 'Focus mode', sub: 'Just the page. Everything else hides.', icon: 'focus', value: 'focus' },
         { label: 'Typewriter scrolling: ' + (typewriter ? 'On' : 'Off'), sub: 'Keeps the line you are typing in the same spot', icon: 'scroll', value: 'typewriter' },
         { label: sprint ? 'Stop the writing sprint' : 'Writing sprint', sub: 'A timer, and how many words you write before it rings', icon: 'timer', value: 'sprint' },
@@ -1418,7 +1516,8 @@
       ];
       items.push({ sep: true }, { label: 'Options', sub: 'Light or dark, page view, page setup, cursor pad', icon: 'setup', value: 'options' });
       const v = await actionSheet(fTitle.value || 'This chapter', items);
-      if (v === 'focus') setFocus(true);
+      if (v === 'notes') notesMenu();
+      else if (v === 'focus') setFocus(true);
       else if (v === 'typewriter') { typewriter = !typewriter; await DB.setSetting('focus:typewriter', typewriter); toast('Typewriter scrolling ' + (typewriter ? 'on.' : 'off.')); if (typewriter) keepLine(); }
       else if (v === 'sprint') startSprint();
       else if (v === 'read') readAloud();
@@ -1471,6 +1570,7 @@
     writeReturn = null;
     if (mode === 'revise' && (await DB.getSetting('revise:on'))) openChecks();
     if (await DB.getSetting('focus:on')) setFocus(true, true);
+    updateNotesPanel();
     if (await padOn()) view.append(cursorPad(ta));
     let markers = null;
     const fullChapters = (await DB.getSetting('pageMarkers')) === false ? null : await DB.bookChapters(book.id);
@@ -1490,6 +1590,7 @@
       else if (k === 'f' && e.shiftKey) { e.preventDefault(); searchState.scope = book.id; nav('#/search'); }
       else if (k === 'f' || k === 'h') { e.preventDefault(); openFind(); }
       else if (k === 's') { e.preventDefault(); saver.flush().then(() => toast('Saved.')); }
+      else if (k === 'm') { e.preventDefault(); addNote(); }
     };
     document.addEventListener('keydown', onKey);
 

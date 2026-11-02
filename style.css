@@ -594,3 +594,11 @@ body.focus-mode .sprint-chip { top: 10px; right: 140px; opacity: .7; }
 @media (min-width: 1000px) {
   .desk-tools .tool.icon-only { flex: 0 0 auto; padding: 0 10px; }
 }
+
+/* ---- Notes on the text ---- */
+.mn { background: rgba(120, 190, 90, .22); border-radius: 2px; box-shadow: 0 2px 0 rgba(90, 160, 60, .55); }
+.note-quote { margin: 0 0 10px; padding: 8px 12px; border-left: 3px solid rgba(90, 160, 60, .7); color: var(--muted); font-style: italic; }
+.notes-panel { padding: 0 16px 16px; }
+.note-item { display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left; padding: 8px 10px; margin-bottom: 6px; border: 1px solid var(--line); border-left: 3px solid rgba(90, 160, 60, .7); border-radius: 8px; background: var(--surface); color: var(--fg); font: inherit; font-size: .88rem; }
+.note-item span { color: var(--muted); font-size: .8rem; }
+.danger-text { color: var(--danger) !important; }
