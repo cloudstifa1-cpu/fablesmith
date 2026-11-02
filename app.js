@@ -460,6 +460,7 @@
       { label: 'Options', sub: 'Light or dark, page markers, cursor pad', icon: 'setup', value: 'options' },
       { label: 'Trash', sub: 'Deleted books, chapters and vault entries, kept ' + DB.TRASH_DAYS + ' days', icon: 'trash', value: 'trash' },
       { label: 'Backups and sync', sub: Sync.available ? 'Automatic backups, and syncing your phone and computer' : 'Save or restore a backup file', icon: 'download', value: 'sync' },
+      { label: 'About Writer and updates', sub: 'Version, and checking for a new one', icon: 'book', value: 'about' },
     ]);
     if (v === 'open') {
       pickDocument();
@@ -469,6 +470,8 @@
       optionsMenu(null);
     } else if (v === 'sync') {
       nav('#/sync');
+    } else if (v === 'about') {
+      aboutMenu();
     }
   }
 
@@ -2363,6 +2366,54 @@
     replace('#/');
   }
 
+  // ---- New versions ----
+  // Once a day, look at the download page's version list (only a version number comes back;
+  // nothing about you or your writing is sent).
+  const DOWNLOAD_PAGE = 'https://github.com/cloudstifa1-cpu/writer-download';
+  const VERSION_URL = 'https://raw.githubusercontent.com/cloudstifa1-cpu/writer-download/main/version.json';
+  async function appVersion() {
+    try {
+      if (self.AndroidApp && AndroidApp.appVersion) return { v: AndroidApp.appVersion(), kind: 'android' };
+      if (self.WriterDesktop && WriterDesktop.appVersion) return { v: await WriterDesktop.appVersion(), kind: 'desktop' };
+    } catch (e) { /* unknown */ }
+    return null;
+  }
+  const newer = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
+  async function checkUpdate(manual) {
+    const me = await appVersion();
+    if (!me) { if (manual) toast('Updates are checked in the Writer app for Windows, Mac and Android.'); return null; }
+    if (!manual) {
+      if (await DB.getSetting('update:off')) return null;
+      const last = (await DB.getSetting('update:last')) || 0;
+      if (Date.now() - last < 864e5) return null;
+    }
+    let info;
+    try {
+      const r = await fetch(VERSION_URL + '?t=' + Date.now(), { cache: 'no-store' });
+      info = await r.json();
+    } catch (e) { if (manual) toast('Could not check right now. Are you online?'); return null; }
+    await DB.setSetting('update:last', Date.now());
+    const latest = info && info[me.kind];
+    if (latest && newer(latest, me.v)) {
+      toast('Writer ' + latest + ' is out (you have ' + me.v + ').', { label: 'Get it', fn: () => { location.href = DOWNLOAD_PAGE; } });
+      return latest;
+    }
+    if (manual) toast('You have the newest Writer (' + me.v + ').');
+    return null;
+  }
+  async function aboutMenu() {
+    const me = await appVersion();
+    const off = await DB.getSetting('update:off');
+    const v = await actionSheet('Writer' + (me ? ' ' + me.v : ''), [
+      { label: 'Check for a new version', icon: 'download', value: 'check' },
+      { label: 'Check automatically: ' + (off ? 'Off' : 'On'), sub: 'Once a day. Only a version number is downloaded.', icon: 'setup', value: 'auto' },
+      { label: 'Open the download page', icon: 'next', value: 'page' },
+    ]);
+    if (v === 'check') checkUpdate(true);
+    else if (v === 'auto') { await DB.setSetting('update:off', !off); toast(off ? 'Writer will check for new versions once a day.' : 'Automatic checks are off.'); }
+    else if (v === 'page') location.href = DOWNLOAD_PAGE;
+  }
+
   // ---- Startup ----
   if ('serviceWorker' in navigator && !self.AndroidApp && /^https?:$/.test(location.protocol)) {
     window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); });
@@ -2380,6 +2431,7 @@
   let wasWide = isWide();
   window.addEventListener('resize', debounce(() => { if (isWide() !== wasWide) { wasWide = isWide(); route(); } }, 250));
   route();
+  setTimeout(() => checkUpdate(false), 8000);
   if (Sync.available) {
     setTimeout(() => backgroundSync('start'), 1500);
     document.addEventListener('visibilitychange', () => backgroundSync(document.visibilityState === 'hidden' ? 'hidden' : 'visible'));

@@ -215,6 +215,11 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public String appVersion() {
+            try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception e) { return ""; }
+        }
+
+        @JavascriptInterface
         public String backupPlace() {
             return android.os.Build.VERSION.SDK_INT >= 29 ? "Downloads › " + BACKUP_DIR : "Writer's folder on this phone";
         }

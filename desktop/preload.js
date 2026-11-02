@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('WriterDesktop', {
   // Automatic backups and the sync file.
   autoBackup: (name, text) => ipcRenderer.invoke('auto-backup', name, text),
   backupPlace: () => ipcRenderer.invoke('backup-place'),
+  appVersion: () => ipcRenderer.invoke('app-version'),
   openBackups: () => ipcRenderer.invoke('open-backups'),
   syncPick: (mode) => ipcRenderer.invoke('sync-pick', mode),
   syncLabel: () => ipcRenderer.invoke('sync-label'),

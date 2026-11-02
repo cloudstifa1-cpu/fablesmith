@@ -102,6 +102,7 @@ if (!app.requestSingleInstanceLock()) {
       return dir;
     });
     ipcMain.handle('backup-place', () => backupDir());
+    ipcMain.handle('app-version', () => app.getVersion());
     ipcMain.handle('open-backups', () => { fs.mkdirSync(backupDir(), { recursive: true }); return shell.openPath(backupDir()); });
     // ---- Sync: a "Writer sync.json" file in a folder that Drive/Dropbox/OneDrive copies ----
     ipcMain.handle('sync-pick', async (e) => {
