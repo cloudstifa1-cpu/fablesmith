@@ -453,6 +453,10 @@
     if (stale(token)) return;
     let matcher = Links.build(metas);
     const idx = chapters.findIndex((c) => c.id === id);
+    // Passages written with Describe later keep a link back to their questions.
+    let described = (await DB.getSetting('desc:' + id)) || [];
+    let dRanges = [];
+    const saveDescribed = debounce(() => DB.setSetting('desc:' + id, described), 600);
     const wide = isWide();
     DB.updateBook(book.id, { lastChapter: id, quiet: true });
     DB.setSetting('lastChapter', id);
@@ -573,6 +577,22 @@
       let m;
       while ((m = Links.PH_RE.exec(t))) marks.push({ s: m.index, e: m.index + m[0].length, cls: 'ph', ph: m.index });
       for (const f of formatMarks(t)) marks.push(f);
+      // Described passages: a different underline, around (not over) links and markings inside them.
+      dRanges = [];
+      for (const rec of described) {
+        const at = rec.text ? t.indexOf(rec.text) : -1;
+        if (at >= 0) dRanges.push({ s: at, e: at + rec.text.length, rec });
+      }
+      const others = marks.slice().sort((a, b) => a.s - b.s);
+      for (const d of dRanges) {
+        let pos = d.s;
+        for (const o of others) {
+          if (o.e <= pos || o.s >= d.e) continue;
+          if (o.s > pos) marks.push({ s: pos, e: o.s, cls: 'ds' });
+          pos = Math.max(pos, o.e);
+        }
+        if (pos < d.e) marks.push({ s: pos, e: d.e, cls: 'ds' });
+      }
       marks.sort((a, b) => a.s - b.s || b.e - a.e);
       let html = '', pos = 0;
       const out = (a, b) => {
@@ -601,8 +621,27 @@
 
     const saver = autosave(() => DB.updateChapter(id, { title: fTitle.value, body: ta.value }), stateEl);
     fTitle.addEventListener('input', saver.changed);
+    // Keep a described passage's link when it's edited right in the chapter.
+    let pre = null;
+    ta.addEventListener('beforeinput', () => { pre = { s: ta.selectionStart, e: ta.selectionEnd, len: ta.value.length }; });
+    function trackDescribed() {
+      if (!pre) return;
+      const delta = ta.value.length - pre.len;
+      for (const d of dRanges) {
+        const before = pre.s === d.s && pre.e === d.s && delta > 0;   // typing just before it
+        const after = pre.s === d.e && pre.e === d.e && delta > 0;    // typing just after it
+        if (pre.s >= d.s && pre.e <= d.e && !before && !after) {
+          const txt = ta.value.slice(d.s, d.e + delta);
+          if (txt.trim()) d.rec.text = txt; else described = described.filter((r) => r !== d.rec);
+          saveDescribed();
+          break;
+        }
+      }
+      pre = null;
+    }
     ta.addEventListener('input', (e) => {
       hit = null;
+      trackDescribed();
       if (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph' || (e.inputType === 'insertText' && e.data == null)) continueList();
       refresh(); saver.changed();
       if (markers) markers.later();
@@ -732,7 +771,11 @@
       const ph = reminderAt(p);
       if (ph) { describeNow(ph); return; }
       const r = ranges.find((x) => p > x.s && p < x.e);
-      if (!r) return;
+      if (!r) {
+        const d = dRanges.find((x) => p > x.s && p < x.e);
+        if (d) describeEdit(d);
+        return;
+      }
       ta.setSelectionRange(r.e, r.e);
       if (wide) { openInPanel(r.id); return; }
       ta.blur();
@@ -783,28 +826,66 @@
     }
 
     // Tap a reminder: its questions appear, with room to answer in your own words.
+    // The describe window: questions, room to write, and (when editing) the current passage.
+    function describeDialog({ what, qs, text, editing }) {
+      return openDialog((done) => {
+        const box = h('textarea', { class: 'field describe-box', rows: 7, placeholder: 'Write it however it comes. Messy is fine.', spellcheck: 'false' });
+        box.value = text || '';
+        return [
+          h('h2', null, (editing ? 'Your description of the ' : 'Describe the ') + what),
+          h('p', null, editing ? 'Change it however you like. It goes back in the same place in your chapter.' : 'Take a moment. Answer whichever questions help, in your own words. None of them are required.'),
+          qs.length ? h('ul', { class: 'describe-qs' }, ...qs.map((q) => h('li', null, q.charAt(0).toUpperCase() + q.slice(1) + '?'))) : null,
+          box,
+          h('div', { class: 'btns' },
+            editing ? h('button', { class: 'btn secondary', title: 'Keep the words, remove the link to the questions', onclick: () => done({ unlink: true }) }, 'Remove link') : null,
+            h('button', { class: 'btn secondary', onclick: () => done(null) }, editing ? 'Cancel' : 'Not now'),
+            h('button', { class: 'btn', onclick: () => { const v = box.value.trim(); if (v) done({ text: v }); else box.focus(); } }, editing ? 'Save' : 'Put it in my chapter')),
+        ];
+      });
+    }
+
+    // Put text in place of [s, e), leave the cursor right after it, and keep the page where it was.
+    function putBack(s0, e0, text, y) {
+      const v = ta.value;
+      ta.value = v.slice(0, s0) + text + v.slice(e0);
+      refresh(); saver.changed(); if (markers) markers.later();
+      const c = s0 + text.length;
+      ta.focus({ preventScroll: true });
+      ta.setSelectionRange(c, c);
+      tapY = y; tapAt = Date.now();
+      window.scrollTo(0, y);
+      requestAnimationFrame(holdPlace); setTimeout(holdPlace, 150); setTimeout(holdPlace, 400);
+    }
+
+    // Tap a reminder: its questions appear, with room to answer in your own words.
     async function describeNow(ph) {
       const head = /^\[DESCRIBE\s+([^—\-]+)/.exec(ph.text);
       const what = head ? head[1].trim().toLowerCase().replace(/,\s*/, ' (') + (head[1].includes(',') ? ')' : '') : 'it';
       const qs = (ph.text.split(/[—-]\s/)[1] || '').replace(/\]$/, '').split('?').map((q) => q.trim()).filter(Boolean);
+      const y = window.scrollY;
       ta.blur();
-      const text = await openDialog((done) => {
-        const box = h('textarea', { class: 'field describe-box', rows: 7, placeholder: 'Write it however it comes. Messy is fine.', spellcheck: 'false' });
-        return [
-          h('h2', null, 'Describe the ' + what),
-          h('p', null, 'Take a moment. Answer whichever questions help, in your own words. None of them are required.'),
-          h('ul', { class: 'describe-qs' }, ...qs.map((q) => h('li', null, q.charAt(0).toUpperCase() + q.slice(1) + '?'))),
-          box,
-          h('div', { class: 'btns' },
-            h('button', { class: 'btn secondary', onclick: () => done(null) }, 'Not now'),
-            h('button', { class: 'btn', onclick: () => { const v = box.value.trim(); if (v) done(v); else box.focus(); } }, 'Put it in my chapter')),
-        ];
-      });
-      if (!text) return;
-      const v = ta.value;
-      ta.value = v.slice(0, ph.s) + text + v.slice(ph.e);
-      refresh(); saver.changed(); if (markers) markers.later();
-      ta.focus(); ta.setSelectionRange(ph.s + text.length, ph.s + text.length);
+      const res = await describeDialog({ what, qs, text: '' });
+      if (!res || !res.text) { window.scrollTo(0, y); return; }
+      described = described.concat([{ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), what, qs, text: res.text }]);
+      saveDescribed();
+      putBack(ph.s, ph.e, res.text, y);
+    }
+
+    // Tap a described passage: reopen its questions with the passage, edit it, and put it back.
+    async function describeEdit(d) {
+      const y = window.scrollY;
+      ta.blur();
+      const current = ta.value.slice(d.s, d.e);
+      const res = await describeDialog({ what: d.rec.what, qs: d.rec.qs || [], text: current, editing: true });
+      if (!res) { window.scrollTo(0, y); return; }
+      if (res.unlink) {
+        described = described.filter((r) => r !== d.rec); saveDescribed();
+        paint(); window.scrollTo(0, y);
+        toast('Link removed. Your words stay in the chapter.');
+        return;
+      }
+      d.rec.text = res.text; described = described.slice(); saveDescribed();
+      putBack(d.s, d.e, res.text, y);
     }
 
     async function switchMode() {
