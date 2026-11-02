@@ -330,12 +330,23 @@
     if (!d || d.app !== 'writer-app' || !Array.isArray(d.books) || !Array.isArray(d.chapters) || !Array.isArray(d.notes)) {
       throw new Error('That file is not a backup from this app.');
     }
-    await tx(['books', 'chapters', 'notes', 'meta', 'settings'], 'readwrite', (b, c, n, m, s) => {
+    // Everything restored counts as changed now, so a synced device takes the restored version too.
+    // This device's own settings (look, sync, lock) stay as they are.
+    const now = Date.now();
+    const own = (k) => self.Sync && Sync.LOCAL_KEY.test(k);
+    await tx(['books', 'chapters', 'notes', 'meta', 'settings', 'gone'], 'readwrite', async (b, c, n, m, s, g) => {
+      const keep = (await req(s.getAll())).filter((x) => own(x.key));
+      const before = { books: await req(b.getAllKeys()), chapters: await req(c.getAllKeys()), notes: await req(n.getAllKeys()) };
       b.clear(); c.clear(); n.clear(); m.clear(); s.clear();
-      d.books.forEach((x) => b.put(x));
-      d.chapters.forEach((x) => c.put(x));
-      d.notes.forEach((x) => { n.put(x); m.put(toMeta(x)); });
-      (d.settings || []).forEach((x) => s.put(x));
+      d.books.forEach((x) => b.put(Object.assign({}, x, { updated: now })));
+      d.chapters.forEach((x) => c.put(Object.assign({}, x, { updated: now })));
+      d.notes.forEach((x) => { const y = Object.assign({}, x, { updated: now }); n.put(y); m.put(toMeta(y)); });
+      (d.settings || []).forEach((x) => { if (!own(x.key)) s.put(Object.assign({}, x, { at: now })); });
+      keep.forEach((x) => s.put(x));
+      // What was here but isn't in the backup counts as deleted.
+      const has = { books: new Set(d.books.map((x) => x.id)), chapters: new Set(d.chapters.map((x) => x.id)), notes: new Set(d.notes.map((x) => x.id)) };
+      for (const k of Object.keys(before)) for (const id of before[k]) if (!has[k].has(id)) g.put({ id, store: k, at: now });
+      for (const k of Object.keys(has)) for (const id of has[k]) g.delete(id);
     });
   }
 
@@ -345,6 +356,6 @@
     createNote, getNote, updateNote, listNoteMeta, eachNote,
     getSetting, setSetting, exportAll, importAll,
     listTrash, restoreTrash, purgeTrash, emptyTrash, TRASH_DAYS,
-    addSnapshot, listSnapshots, getSnapshot, lastSnapshotAt, uid, tx, req,
+    addSnapshot, listSnapshots, getSnapshot, lastSnapshotAt, uid, tx, req, toMeta,
   };
 })();

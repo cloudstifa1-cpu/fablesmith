@@ -507,3 +507,16 @@ main.history.wide .snap-preview { position: sticky; top: 56px; max-height: calc(
 .snap-btns { display: flex; gap: 8px; }
 .snap-text { font-family: Georgia, "Times New Roman", serif; line-height: 1.7; }
 .snap-text p { margin: 0 0 .6em; }
+
+/* ---- Backups and sync ---- */
+main.sync-main { max-width: 760px; margin: 0 auto; padding: 8px 0 60px; }
+.sync-card { margin: 12px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.sync-card h2 { margin: 0 0 8px; font-size: 1.1rem; }
+.sync-card p { margin: 0 0 10px; line-height: 1.5; }
+.sync-card code { font-size: .85em; background: var(--chip); padding: 1px 6px; border-radius: 6px; word-break: break-all; }
+.sync-steps { margin: 0 0 12px; padding-left: 1.3em; line-height: 1.5; }
+.sync-steps li { margin-bottom: 6px; }
+.sync-status .err { color: var(--danger); }
+.btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 10px; }
+.btn-row .btn { display: inline-flex; align-items: center; gap: 6px; }
+.btn-row .btn svg { width: 18px; height: 18px; }

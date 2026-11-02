@@ -5,4 +5,13 @@ contextBridge.exposeInMainWorld('WriterDesktop', {
   // Documents opened with Writer from the computer ("Open with", double-click).
   takePendingFile: () => ipcRenderer.invoke('take-pending-file'),
   onOpenFile: (cb) => ipcRenderer.on('open-file', (e, f) => cb(f)),
+  // Automatic backups and the sync file.
+  autoBackup: (name, text) => ipcRenderer.invoke('auto-backup', name, text),
+  backupPlace: () => ipcRenderer.invoke('backup-place'),
+  openBackups: () => ipcRenderer.invoke('open-backups'),
+  syncPick: (mode) => ipcRenderer.invoke('sync-pick', mode),
+  syncLabel: () => ipcRenderer.invoke('sync-label'),
+  syncRead: () => ipcRenderer.invoke('sync-read'),
+  syncWrite: (text) => ipcRenderer.invoke('sync-write', text),
+  syncForget: () => ipcRenderer.invoke('sync-forget'),
 });

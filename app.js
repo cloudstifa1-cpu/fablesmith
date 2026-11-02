@@ -237,6 +237,7 @@
     if (location.hash.startsWith('#/search')) return { name: 'search' };
     if (location.hash.startsWith('#/vault')) return { name: 'vault' };
     if (location.hash.startsWith('#/trash')) return { name: 'trash' };
+    if (location.hash.startsWith('#/sync')) return { name: 'sync' };
     return { name: 'library' };
   }
   function setBar({ title, back, actions = [] }) {
@@ -260,6 +261,7 @@
       else if (r.name === 'search') await showSearch(token);
       else if (r.name === 'vault') await showVault(token);
       else if (r.name === 'trash') await showTrash(token);
+      else if (r.name === 'sync') await showSync(token);
       else if (r.name === 'history') await showHistory(r.id, token);
       else if (r.name === 'pages') await showPages(r.id, token);
       else if (r.name === 'ebook') await showPages(r.id, token, true);
@@ -457,8 +459,7 @@
       { label: 'Open a document', sub: 'Word, PDF, ePub, text or Markdown, as a new book you can type in', icon: 'upload', value: 'open' },
       { label: 'Options', sub: 'Light or dark, page markers, cursor pad', icon: 'setup', value: 'options' },
       { label: 'Trash', sub: 'Deleted books, chapters and vault entries, kept ' + DB.TRASH_DAYS + ' days', icon: 'trash', value: 'trash' },
-      { label: 'Back up everything', sub: 'One file with every book, chapter and vault entry', icon: 'download', value: 'backup' },
-      { label: 'Restore a backup', sub: 'Replaces everything here', icon: 'upload', value: 'restore' },
+      { label: 'Backups and sync', sub: Sync.available ? 'Automatic backups, and syncing your phone and computer' : 'Save or restore a backup file', icon: 'download', value: 'sync' },
     ]);
     if (v === 'open') {
       pickDocument();
@@ -466,19 +467,8 @@
       nav('#/trash');
     } else if (v === 'options') {
       optionsMenu(null);
-    } else if (v === 'backup') {
-      const d = await DB.exportAll();
-      download('writer-backup-' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify(d), 'application/json');
-    } else if (v === 'restore') {
-      const f = await pickFile('.json,application/json');
-      if (!f) return;
-      let d;
-      try { d = JSON.parse(await f.text()); } catch (e) { toast('That file is not a backup from this app.'); return; }
-      const ok = await confirmBox({ title: 'Restore this backup?', message: 'Everything in the app is replaced with the backup. This cannot be undone.', ok: 'Restore', danger: true });
-      if (!ok) return;
-      try { await DB.importAll(d); } catch (e) { toast(e.message); return; }
-      toast('Backup restored.');
-      replace('#/');
+    } else if (v === 'sync') {
+      nav('#/sync');
     }
   }
 
@@ -729,6 +719,7 @@
     function refresh() { paint(); counts(); showInChapter(); }
 
     const saver = autosave(() => DB.updateChapter(id, { title: fTitle.value, body: ta.value }), stateEl);
+    currentFlush = () => saver.flush();
     fTitle.addEventListener('input', saver.changed);
     // Keep a described passage's link when it's edited right in the chapter.
     let pre = null;
@@ -1271,6 +1262,7 @@
       if (window.visualViewport) visualViewport.removeEventListener('resize', onViewport);
       document.removeEventListener('keydown', onKey);
       clearInterval(snapTimer);
+      currentFlush = null;
       if (markers) markers.stop();
       if (panelEditor) await panelEditor.stop();
       await saver.stop();
@@ -2235,6 +2227,142 @@
     leave = () => ed.stop();
   }
 
+  // ---- Backups and sync, in the background ----
+  let syncDirty = false, syncTimer = null, currentFlush = null, syncError = '';
+  function markChanged() {
+    syncDirty = true;
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(() => backgroundSync('changes'), 30e3);
+  }
+  // Any change to books, chapters, entries or shared settings counts.
+  for (const name of ['createBook', 'createBookFrom', 'deleteBook', 'createChapter', 'updateChapter', 'deleteChapter', 'moveChapter',
+    'createNote', 'updateNote', 'restoreTrash', 'purgeTrash', 'importAll']) {
+    const fn = DB[name];
+    DB[name] = function () { const r = fn.apply(DB, arguments); Promise.resolve(r).then(markChanged, () => {}); return r; };
+  }
+  { const ub = DB.updateBook; DB.updateBook = function (id, ch) { const r = ub.apply(DB, arguments); if (!(ch && ch.quiet)) Promise.resolve(r).then(markChanged, () => {}); return r; }; }
+  { const ss = DB.setSetting; DB.setSetting = function (k) { const r = ss.apply(DB, arguments); if (!Sync.LOCAL_KEY.test(k)) Promise.resolve(r).then(markChanged, () => {}); return r; }; }
+
+  let syncRunning = null;
+  async function backgroundSync(why) {
+    if (!Sync.available) return null;
+    if (syncRunning) {
+      if (why !== 'now' && why !== 'close') return syncRunning;
+      try { await syncRunning; } catch (e) { /* run again below */ }
+      if (syncRunning) return syncRunning;
+    }
+    syncRunning = (async () => {
+      clearTimeout(syncTimer);
+      try { if (currentFlush) await currentFlush(); } catch (e) { /* keep going */ }
+      const wasDirty = syncDirty;
+      syncDirty = false;
+      try { if (why === 'start' || why === 'now' || wasDirty) await Sync.autoBackup(why === 'now'); } catch (e) { console.error(e); }
+      let stats = null;
+      try {
+        stats = await Sync.syncNow();
+        syncError = '';
+      } catch (e) { syncError = e.message || String(e); console.error(e); }
+      if (stats && stats.conflicts.length && !stats.changed) toast('"' + stats.conflicts[0] + '" was changed on both devices. The newest is shown; the other is in Version history.');
+      if (stats && stats.changed && why !== 'now') {
+        route();
+        if (stats.conflicts.length) toast('"' + stats.conflicts[0] + '" was changed on both devices. The newest is shown; the other is in Version history.');
+        else toast('Updated with changes from your other device.');
+      }
+      return stats;
+    })();
+    try { return await syncRunning; } finally { syncRunning = null; }
+  }
+  self.__writerBeforeClose = () => backgroundSync('close');
+  self.__writerResume = () => backgroundSync('visible');
+
+  // ---- Backups and sync (#/sync) ----
+  async function showSync(token) {
+    const [label, place, lastSync, lastBackup] = await Promise.all([Sync.label(), Sync.backupPlace(), DB.getSetting('sync:last'), DB.getSetting('backup:last')]);
+    if (stale(token)) return;
+    setBar({ title: 'Backups and sync', back: () => goBack('#/') });
+    const ago = (t) => t ? relTime(t) : 'not yet';
+    const section = (title, ...kids) => h('section', { class: 'sync-card' }, h('h2', null, title), ...kids);
+    const manual = [
+      h('button', { class: 'btn secondary', onclick: async () => {
+        const d = await DB.exportAll();
+        download('Writer backup ' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify(d), 'application/json');
+      } }, icon('download'), 'Save a backup file'),
+      h('button', { class: 'btn secondary', onclick: restoreBackup }, icon('upload'), 'Restore a backup'),
+    ];
+    if (!Sync.available) {
+      view.replaceChildren(section('Backups',
+        h('p', null, 'Save a backup file now and then, and keep it somewhere safe like Google Drive or email. Automatic backups and sync work in the Writer app for Windows, Mac and Android.'),
+        h('div', { class: 'btn-row' }, ...manual)));
+      return;
+    }
+    const phone = Sync.kind === 'android';
+    const status = h('p', { class: 'sync-status' });
+    const showStatus = () => {
+      status.replaceChildren(label
+        ? h('span', null, h('b', null, 'On. '), 'Sync file: ', h('code', null, label), h('br'), 'Last synced ' + ago(lastSyncNow || lastSync) + '.', syncError ? h('span', { class: 'err' }, h('br'), syncError) : null)
+        : h('span', null, h('b', null, 'Off. '), 'Your writing stays on this ' + (phone ? 'phone' : 'computer') + ' only.'));
+    };
+    let lastSyncNow = 0;
+    showStatus();
+    const steps = phone
+      ? h('ol', { class: 'sync-steps' },
+        h('li', null, 'On your computer, open Writer, choose ', h('b', null, 'Backups and sync'), ', and pick a folder inside Google Drive, Dropbox or OneDrive. Writer puts a file called ', h('b', null, 'Writer sync.json'), ' there.'),
+        h('li', null, 'Wait a minute for it to upload, then tap ', h('b', null, 'Use the sync file from my computer'), ' below and pick that file in Drive (or Dropbox or OneDrive).'),
+        h('li', null, 'That\'s it. Writer syncs when you open it, while you write, and when you leave.'))
+      : h('ol', { class: 'sync-steps' },
+        h('li', null, 'Install Google Drive, Dropbox or OneDrive on this computer if you haven\'t already, so it has a folder that copies itself to the internet.'),
+        h('li', null, 'Click ', h('b', null, 'Choose a sync folder'), ' and pick a folder inside it (for example "My Drive"). Writer keeps a file called ', h('b', null, 'Writer sync.json'), ' there.'),
+        h('li', null, 'On your phone, open Writer, choose ', h('b', null, 'Backups and sync'), ', tap ', h('b', null, 'Use the sync file from my computer'), ', and pick that file.'));
+    const pickBtns = phone
+      ? [h('button', { class: 'btn', onclick: () => pick('open') }, 'Use the sync file from my computer'),
+        h('button', { class: 'btn secondary', onclick: () => pick('create') }, 'Start a new sync file here')]
+      : [h('button', { class: 'btn', onclick: () => pick('folder') }, label ? 'Choose a different folder' : 'Choose a sync folder')];
+    async function pick(mode) {
+      let r;
+      try { r = await Sync.pick(mode); } catch (e) { toast(e.message || 'Could not use that.'); return; }
+      if (!r) return;
+      toast('Syncing…');
+      const stats = await backgroundSync('now');
+      if (syncError) toast(syncError); else toast(stats && stats.changed ? 'Synced. Brought in ' + plural(stats.changed, 'change') + ' from your other device.' : 'Sync is on.');
+      route();
+    }
+    view.className = 'sync-main';
+    view.replaceChildren(
+      section('Automatic backups',
+        h('p', null, 'Every day you write, Writer saves a copy of everything (all books, chapters and vault entries) to ', h('code', null, place || 'this device'), '. The last 14 days are kept.'),
+        h('p', { class: 'sub' }, 'Last backup: ' + ago(lastBackup) + '.'),
+        h('div', { class: 'btn-row' },
+          h('button', { class: 'btn secondary', onclick: async () => { const w = await Sync.autoBackup(true); toast(w ? 'Backed up to ' + w : 'Backed up.'); route(); } }, icon('download'), 'Back up now'),
+          Sync.kind === 'desktop' ? h('button', { class: 'btn secondary', onclick: () => Sync.openBackups() }, 'Show backups folder') : null,
+          ...manual.slice(1))),
+      section('Sync your phone and computer',
+        h('p', null, 'Write on one, pick up on the other. Writer itself never sends your writing anywhere: it keeps one sync file in a folder that Google Drive, Dropbox or OneDrive already copies between your devices.'),
+        status,
+        label ? h('div', { class: 'btn-row' },
+          h('button', { class: 'btn', onclick: async () => {
+            toast('Syncing…');
+            const stats = await backgroundSync('now');
+            if (syncError) toast(syncError); else toast(stats && stats.changed ? 'Synced. Brought in ' + plural(stats.changed, 'change') + '.' : 'Synced. Everything is up to date.');
+            lastSyncNow = Date.now(); showStatus();
+          } }, 'Sync now'),
+          h('button', { class: 'btn secondary', onclick: async () => { await Sync.forget(); toast('Sync is off. Your writing stays on this device.'); route(); } }, 'Stop syncing'))
+          : steps,
+        h('div', { class: 'btn-row' }, ...pickBtns),
+        h('p', { class: 'sub' }, 'If the same chapter is changed on both devices before they sync, the newest version is kept and the other one is saved in that chapter\'s Version history.')));
+  }
+  async function restoreBackup() {
+    const f = await pickFile('.json,application/json');
+    if (!f) return;
+    let d;
+    try { d = JSON.parse(await f.text()); } catch (e) { toast('That file is not a backup from this app.'); return; }
+    const ok = await confirmBox({ title: 'Restore this backup?', message: 'Everything in the app is replaced with the backup.' + (Sync.available ? ' A backup of what is here now is saved first.' : ''), ok: 'Restore', danger: true });
+    if (!ok) return;
+    try { if (Sync.available) await Sync.autoBackup(true); } catch (e) { /* still restore */ }
+    try { await DB.importAll(d); } catch (e) { toast(e.message); return; }
+    toast('Backup restored.');
+    replace('#/');
+  }
+
   // ---- Startup ----
   if ('serviceWorker' in navigator && !self.AndroidApp && /^https?:$/.test(location.protocol)) {
     window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); });
@@ -2252,4 +2380,8 @@
   let wasWide = isWide();
   window.addEventListener('resize', debounce(() => { if (isWide() !== wasWide) { wasWide = isWide(); route(); } }, 250));
   route();
+  if (Sync.available) {
+    setTimeout(() => backgroundSync('start'), 1500);
+    document.addEventListener('visibilitychange', () => backgroundSync(document.visibilityState === 'hidden' ? 'hidden' : 'visible'));
+  }
 })();
