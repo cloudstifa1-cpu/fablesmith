@@ -14,7 +14,7 @@
   const DB_NAME = 'writer-app';
   const DB_VERSION = 2;
   const TRASH_DAYS = 30;
-  const SNAPSHOTS_PER_CHAPTER = 60;
+  const SNAPSHOTS_PER_CHAPTER = 100;
   const PREVIEW_LEN = 140;
   let dbPromise = null;
 
@@ -297,7 +297,18 @@
       const list = (await req(s.index('chapter_id').getAll(ch.id))).sort((a, b) => b.at - a.at);
       if (list[0] && list[0].body === snap.body && list[0].title === snap.title) { snap.id = null; return; } // nothing changed
       s.put(snap);
-      list.slice(SNAPSHOTS_PER_CHAPTER - 1).forEach((x) => s.delete(x.id));
+      // Keep every version from the last day (up to 30), then one per day, up to the limit.
+      const keep = new Set(), days = new Set();
+      let recent = 0;
+      for (const x of list) {
+        if (x.reason !== 'auto') { keep.add(x.id); continue; }
+        if (snap.at - x.at < 864e5 && recent < 30) { keep.add(x.id); recent++; continue; }
+        const day = new Date(x.at).toDateString();
+        if (!days.has(day)) { days.add(day); keep.add(x.id); }
+      }
+      const kept = list.filter((x) => keep.has(x.id)).slice(0, SNAPSHOTS_PER_CHAPTER - 1);
+      const ok = new Set(kept.map((x) => x.id));
+      list.forEach((x) => { if (!ok.has(x.id)) s.delete(x.id); });
     });
     return snap.id ? snap : null;
   }

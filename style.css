@@ -495,3 +495,15 @@ main.pages-main:has(.pv-flip) { padding-bottom: 0; overflow: hidden; }
 .trash-row > svg { width: 22px; height: 22px; color: var(--muted); flex: none; }
 .trash-row .p { white-space: normal; }
 .btn.small { min-height: 36px; padding: 0 14px; font-size: .9rem; flex: none; }
+
+/* ---- Version history ---- */
+main.history.wide { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 0; max-width: 1200px; margin: 0 auto; }
+main.history.wide .snap-list { border-right: 1px solid var(--line); min-height: calc(100vh - 56px); }
+main.history.wide .snap-preview { position: sticky; top: 56px; max-height: calc(100vh - 56px); overflow: auto; }
+.snap-row { width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--line); font: inherit; color: inherit; }
+.snap-row.on { background: var(--press); }
+.snap-row .p { white-space: normal; }
+.snap-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 16px 0; }
+.snap-btns { display: flex; gap: 8px; }
+.snap-text { font-family: Georgia, "Times New Roman", serif; line-height: 1.7; }
+.snap-text p { margin: 0 0 .6em; }

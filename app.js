@@ -232,7 +232,7 @@
   }
   function replace(hash) { history.replaceState({ d: depth() }, '', hash); route(); }
   function parse() {
-    const m = location.hash.match(/^#\/(book|write|entry|pages|ebook)\/([^/?]+)/);
+    const m = location.hash.match(/^#\/(book|write|entry|pages|ebook|history)\/([^/?]+)/);
     if (m) return { name: m[1], id: decodeURIComponent(m[2]) };
     if (location.hash.startsWith('#/search')) return { name: 'search' };
     if (location.hash.startsWith('#/vault')) return { name: 'vault' };
@@ -260,6 +260,7 @@
       else if (r.name === 'search') await showSearch(token);
       else if (r.name === 'vault') await showVault(token);
       else if (r.name === 'trash') await showTrash(token);
+      else if (r.name === 'history') await showHistory(r.id, token);
       else if (r.name === 'pages') await showPages(r.id, token);
       else if (r.name === 'ebook') await showPages(r.id, token, true);
       else await showLibrary(token);
@@ -512,7 +513,7 @@
       nav(writeHash(c.id));
     }
     async function chapterMenu(c, i, n) {
-      const items = [{ label: 'Rename', icon: 'edit', value: 'rename' }];
+      const items = [{ label: 'Rename', icon: 'edit', value: 'rename' }, { label: 'Version history', icon: 'undo', value: 'history' }];
       if (i > 0) items.push({ label: 'Move up', icon: 'up', value: 'up' });
       if (i < n - 1) items.push({ label: 'Move down', icon: 'down', value: 'down' });
       items.push({ label: 'Delete chapter', icon: 'trash', value: 'delete', danger: true });
@@ -520,6 +521,8 @@
       if (v === 'rename') {
         const t = await askText({ title: 'Rename chapter', value: c.title, allowEmpty: true });
         if (t != null) { await DB.updateChapter(c.id, { title: t }); route(); }
+      } else if (v === 'history') {
+        nav('#/history/' + encodeURIComponent(c.id));
       } else if (v === 'up' || v === 'down') {
         await DB.moveChapter(c.id, v === 'up' ? -1 : 1); route();
       } else if (v === 'delete') {
@@ -562,7 +565,7 @@
       actions: [stateEl,
         iconBtn('pages', 'Page view', () => { pagesFrom = id; nav('#/pages/' + encodeURIComponent(book.id)); }),
         iconBtn('search', 'Find and replace', () => openFind()),
-        iconBtn('more', 'Options', () => optionsMenu(book.id))],
+        iconBtn('more', 'Chapter tools and options', () => writeMenu())],
     });
 
     const keepSel = (e) => e.preventDefault(); // toolbar taps keep the text selection
@@ -1124,6 +1127,7 @@
       if (!findState.book) {
         if (!here) { toast('Nothing to replace in this chapter.'); return; }
         const old = ta.value, oldDesc = JSON.stringify(described);
+        snapNow('before-replace');
         fixDescribed(described, findRe(), r); saveDescribed();
         ta.value = old.replace(re, () => r);
         hit = null; refresh(); saver.changed(); if (markers) markers.later(); showHit(0);
@@ -1152,12 +1156,14 @@
       for (const { c } of others) {
         const recs = (await DB.getSetting('desc:' + c.id)) || [];
         undo.push({ id: c.id, body: c.body, desc: JSON.stringify(recs) });
+        await DB.addSnapshot(c, 'before-replace');
         fixDescribed(recs, findRe(), r);
         await DB.updateChapter(c.id, { body: c.body.replace(findRe(), () => r) });
         if (recs.length) await DB.setSetting('desc:' + c.id, recs);
       }
       const old = ta.value, oldDesc = JSON.stringify(described);
       if (here) {
+        await snapNow('before-replace');
         fixDescribed(described, findRe(), r); saveDescribed();
         ta.value = old.replace(findRe(), () => r);
         hit = null; refresh(); saver.changed(); if (markers) markers.later();
@@ -1170,6 +1176,28 @@
         await saver.flush();
         toast('Undone. Everything is back the way it was.');
       } });
+    }
+
+    // ---- Saved versions ----
+    // A version is saved when the chapter opens, every 15 minutes while writing, and when you leave.
+    let snapText = ta.value;
+    const snapNow = (reason) => {
+      if (ta.value === snapText && reason === 'auto') return Promise.resolve();
+      snapText = ta.value;
+      return DB.addSnapshot({ id, book_id: book.id, title: fTitle.value, body: ta.value }, reason).catch(() => {});
+    };
+    if (ch.body) DB.addSnapshot(ch, 'auto').catch(() => {});
+    const snapTimer = setInterval(() => snapNow('auto'), 15 * 60e3);
+
+    // The ⋯ menu on the writing screen.
+    async function writeMenu() {
+      const items = [
+        { label: 'Version history', sub: 'Earlier versions of this chapter, saved automatically', icon: 'undo', value: 'history' },
+      ];
+      items.push({ sep: true }, { label: 'Options', sub: 'Light or dark, page view, page setup, cursor pad', icon: 'setup', value: 'options' });
+      const v = await actionSheet(fTitle.value || 'This chapter', items);
+      if (v === 'history') { await saver.flush(); await snapNow('auto'); nav('#/history/' + encodeURIComponent(id)); }
+      else if (v === 'options') optionsMenu(book.id);
     }
 
     async function jumpMenu() {
@@ -1242,9 +1270,11 @@
       window.removeEventListener('resize', onViewport);
       if (window.visualViewport) visualViewport.removeEventListener('resize', onViewport);
       document.removeEventListener('keydown', onKey);
+      clearInterval(snapTimer);
       if (markers) markers.stop();
       if (panelEditor) await panelEditor.stop();
       await saver.stop();
+      await snapNow('auto');
     };
   }
 
@@ -2013,6 +2043,63 @@
     }
     input.addEventListener('input', debounce(() => { vaultUi.q = input.value; render(); }, 150));
     render();
+  }
+
+  // ---- Version history (#/history/:chapterId) ----
+  const SNAP_REASONS = {
+    auto: 'Saved automatically', 'before-replace': 'Before Replace all', 'before-restore': 'Before going back to an older version',
+    sync: 'From your other device', 'before-sync': 'Before syncing', 'before-restore-backup': 'Before restoring a backup',
+  };
+  async function showHistory(chId, token) {
+    const ch = await DB.getChapter(chId);
+    if (stale(token)) return;
+    if (!ch) { setBar({ title: 'Not found', back: () => goBack('#/') }); view.replaceChildren(h('div', { class: 'notice' }, 'This chapter no longer exists.')); return; }
+    const [snaps, book] = await Promise.all([DB.listSnapshots(chId), DB.getBook(ch.book_id)]);
+    if (stale(token)) return;
+    const name = ch.title || 'Untitled chapter';
+    setBar({ title: 'Versions of ' + name, back: () => goBack(writeHash(chId)) });
+    const nowWords = DB.words(ch.body);
+    const when = (t) => new Date(t).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    const diff = (w) => { const d = nowWords - w; return d === 0 ? 'same length as now' : d > 0 ? Math.abs(d).toLocaleString() + ' fewer words than now' : Math.abs(d).toLocaleString() + ' more words than now'; };
+    const list = snaps.filter((x) => x.body !== ch.body || x.title !== ch.title);
+    const preview = h('div', { class: 'snap-preview' });
+    async function show(x) {
+      view.querySelectorAll('.snap-row').forEach((r) => r.classList.toggle('on', r.dataset.id === x.id));
+      preview.replaceChildren(
+        h('div', { class: 'snap-head' }, h('div', null, h('b', null, when(x.at)), h('div', { class: 'sub' }, plural(x.words, 'word') + ' · ' + (SNAP_REASONS[x.reason] || ''))),
+          h('div', { class: 'snap-btns' },
+            h('button', { class: 'btn secondary small', onclick: () => { copyText(x.body); } }, 'Copy text'),
+            h('button', { class: 'btn small', onclick: () => restore(x) }, 'Go back to this version'))),
+        h('div', { class: 'paper snap-text' }, x.title ? h('h2', null, x.title) : null, ...x.body.split('\n').map((l) => l.trim() ? h('p', null, l) : null)));
+      if (!isWide()) preview.scrollIntoView({ block: 'start' });
+    }
+    async function restore(x) {
+      const ok = await confirmBox({ title: 'Go back to this version?', message: 'The chapter changes to the version from ' + when(x.at) + '. What it says now is saved as a version first, so you can come back to it.', ok: 'Go back' });
+      if (!ok) return;
+      const cur = await DB.getChapter(chId);
+      await DB.addSnapshot(cur, 'before-restore');
+      await DB.updateChapter(chId, { title: x.title || cur.title, body: x.body });
+      toast('The chapter is back to the version from ' + when(x.at) + '.');
+      replace(writeHash(chId));
+    }
+    if (!list.length) {
+      view.replaceChildren(h('div', { class: 'empty' }, icon('undo'), h('h2', null, 'No earlier versions yet'),
+        h('p', null, 'Writer saves a version of each chapter when you open it, every 15 minutes while you write, and before big changes like Replace all. They will show up here.')));
+      return;
+    }
+    view.className = 'history' + (isWide() ? ' wide' : '');
+    view.replaceChildren(
+      h('div', { class: 'snap-list' },
+        h('div', { class: 'section-head' }, h('span', null, plural(list.length, 'saved version') + (book ? ' · ' + book.title : ''))),
+        h('div', { class: 'list' }, ...list.map((x) => h('button', { class: 'row snap-row', 'data-id': x.id, onclick: () => show(x) },
+          h('div', { class: 'text' }, h('div', { class: 't' }, when(x.at)), h('div', { class: 'p' }, plural(x.words, 'word') + ' · ' + diff(x.words) + (x.reason !== 'auto' ? ' · ' + SNAP_REASONS[x.reason] : ''))))))),
+      preview);
+    if (isWide()) show(list[0]);
+  }
+  function copyText(t) {
+    const done = () => toast('Copied. You can paste it anywhere.');
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done, fallback); else fallback();
+    function fallback() { const x = h('textarea'); x.value = t; document.body.append(x); x.select(); try { document.execCommand('copy'); done(); } catch (e) { toast('Could not copy.'); } x.remove(); }
   }
 
   // ---- Trash (#/trash) ----
