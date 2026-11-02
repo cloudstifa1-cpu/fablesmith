@@ -231,12 +231,13 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {
             if (uri.getLastPathSegment() != null) name = uri.getLastPathSegment();
         }
-        if (!name.matches("(?i).*\\.(docx|epub|txt|md|markdown|text)$")) {
+        if (!name.matches("(?i).*\\.(docx|pdf|epub|txt|md|markdown|text)$")) {
             String type = getContentResolver().getType(uri);
             if (type == null) type = intent.getType();
             if (type != null) {
                 if (type.contains("wordprocessingml")) name += ".docx";
                 else if (type.contains("epub")) name += ".epub";
+                else if (type.contains("pdf")) name += ".pdf";
                 else if (type.contains("markdown")) name += ".md";
                 else if (type.startsWith("text/")) name += ".txt";
             }

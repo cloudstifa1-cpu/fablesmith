@@ -1,7 +1,7 @@
 // Ebooks and documents in and out of Writer, all on the device.
 //   Books.epub(book, chapters, author) -> Uint8Array   (ePub 3, readable by ePub 2 readers too)
 //   Books.read(name, bytes) -> Promise<{ title, chapters: [{ title, body }] }>
-//       opens .docx, .epub, .txt and .md files and turns them into Writer chapters.
+//       opens .docx, .pdf, .epub, .txt and .md files and turns them into Writer chapters.
 // Exposes a global `Books`.
 (function () {
   'use strict';
@@ -225,7 +225,148 @@
     return { title, chapters };
   }
 
-  const EXTS = ['docx', 'epub', 'txt', 'md', 'markdown', 'text'];
+  // PDF: pull the text out (PDF.js, loaded only when needed) and rebuild paragraphs,
+  // headings and chapters from the positions and sizes of the lines.
+  let pdfjsReady = null;
+  function loadPdfjs() {
+    if (self.pdfjsLib) return Promise.resolve(self.pdfjsLib);
+    if (!pdfjsReady) {
+      pdfjsReady = new Promise((resolve, reject) => {
+        const sc = document.createElement('script');
+        sc.src = 'lib/pdf.min.js';
+        sc.onload = () => {
+          if (!self.pdfjsLib) { reject(new Error('The PDF reader did not load.')); return; }
+          self.pdfjsLib.GlobalWorkerOptions.workerSrc = 'lib/pdf.worker.min.js';
+          resolve(self.pdfjsLib);
+        };
+        sc.onerror = () => { pdfjsReady = null; reject(new Error('The PDF reader did not load.')); };
+        document.head.appendChild(sc);
+      });
+    }
+    return pdfjsReady;
+  }
+
+  const median = (a) => { if (!a.length) return 0; const b = a.slice().sort((x, y) => x - y); return b[Math.floor(b.length / 2)]; };
+
+  async function fromPdf(bytes) {
+    const pdfjs = await loadPdfjs();
+    const doc = await pdfjs.getDocument({ data: bytes, isEvalSupported: false, useSystemFonts: true }).promise;
+    let title = '';
+    try { const meta = await doc.getMetadata(); title = (meta && meta.info && meta.info.Title) || ''; } catch (e) { /* no title */ }
+
+    // 1. Lines, page by page: { text, x, y, size, right, page }.
+    const pages = [];
+    let chars = 0;
+    for (let n = 1; n <= doc.numPages; n++) {
+      const page = await doc.getPage(n);
+      const vp = page.getViewport({ scale: 1 });
+      const tc = await page.getTextContent();
+      const lines = [];
+      let cur = null;
+      for (const it of tc.items) {
+        if (typeof it.str !== 'string') continue;
+        const x = it.transform[4], y = vp.height - it.transform[5], size = Math.abs(it.transform[3]) || it.height || 10;
+        if (cur && (Math.abs(y - cur.y) > size * 0.45 || (it.str && cur.text && x < cur.right - size))) { lines.push(cur); cur = null; }
+        if (!cur) cur = { text: '', x, y, size, right: x, page: n, w: vp.width, h: vp.height };
+        if (it.str) {
+          const gap = x - cur.right;
+          if (cur.text && gap > size * 0.2 && !/\s$/.test(cur.text) && !/^\s/.test(it.str)) cur.text += ' ';
+          cur.text += it.str;
+          cur.right = Math.max(cur.right, x + (it.width || 0));
+          cur.size = Math.max(cur.size, size);
+          cur.x = Math.min(cur.x, x);
+        }
+        if (it.hasEOL) { lines.push(cur); cur = null; }
+      }
+      if (cur) lines.push(cur);
+      // Text isn't always stored top to bottom: sort by position and join pieces that sit on the same line.
+      lines.sort((a, b) => (Math.abs(a.y - b.y) <= Math.min(a.size, b.size) * 0.45 ? a.x - b.x : a.y - b.y));
+      for (let i = 1; i < lines.length; i++) {
+        const a = lines[i - 1], c = lines[i];
+        if (Math.abs(a.y - c.y) <= Math.min(a.size, c.size) * 0.45) {
+          a.text += (c.x - a.right > a.size * 0.2 && !/\s$/.test(a.text) ? ' ' : '') + c.text;
+          a.right = Math.max(a.right, c.right); a.size = Math.max(a.size, c.size); a.x = Math.min(a.x, c.x);
+          lines.splice(i, 1); i--;
+        }
+      }
+      // Bullets drawn with symbol fonts come through as private-use characters.
+      const clean = lines.map((l) => Object.assign(l, { text: l.text.replace(/^[\uf000-\uf8ff·]\s*/, '• ').replace(/\s+/g, ' ').trim() })).filter((l) => l.text && l.text !== '•');
+      chars += clean.reduce((k, l) => k + l.text.length, 0);
+      pages.push(clean);
+    }
+    if (chars < 20) throw new Error('This PDF has no text to type into. It is probably a scan (pictures of pages).');
+
+    // 2. Drop page numbers and repeated headers/footers.
+    const edgeCount = new Map();
+    for (const lines of pages) for (const l of lines) if (l.y < l.h * 0.1 || l.y > l.h * 0.9) edgeCount.set(l.text, (edgeCount.get(l.text) || 0) + 1);
+    const repeated = (t) => pages.length > 3 && (edgeCount.get(t) || 0) > pages.length / 2;
+    for (let i = 0; i < pages.length; i++) {
+      pages[i] = pages[i].filter((l) => !((l.y < l.h * 0.12 || l.y > l.h * 0.88) && (/^(page\s*)?\d{1,4}$/i.test(l.text) || repeated(l.text))));
+    }
+
+    // 3. Measure the normal text: size, left edge, right edge, line spacing.
+    const all = [].concat(...pages);
+    const body = median(all.map((l) => l.size));
+    const bodyLines = all.filter((l) => Math.abs(l.size - body) < body * 0.15);
+    const left = median(bodyLines.map((l) => l.x));
+    const right = median(bodyLines.map((l) => l.right));
+    const gaps = [];
+    for (const lines of pages) for (let i = 1; i < lines.length; i++) { const g = lines[i].y - lines[i - 1].y; if (g > 0 && g < body * 4) gaps.push(g); }
+    const step = median(gaps) || body * 1.3;
+
+    // 4. Rebuild: chapters (big text or "Chapter …" lines), headings, paragraphs.
+    const chapters = [];
+    let ch = null, para = null, titleLine = null;
+    const biggest = Math.max(...all.map((l) => l.size));
+    title = String(title).replace(/\s*·\s*Writer$/, '').trim();
+    const flush = () => { if (para && ch) ch.lines.push(para); para = null; };
+    const startChapter = (t) => { flush(); ch = { title: t, lines: [] }; chapters.push(ch); };
+    for (let p = 0; p < pages.length; p++) {
+      const lines = pages[p];
+      // A first page with only a few large lines is a title page.
+      if (p === 0 && lines.length && lines.length <= 4 && lines.every((l) => l.size > body * 1.2 || lines.length <= 2)) {
+        if (!title) title = lines[0].text;
+        continue;
+      }
+      for (let i = 0; i < lines.length; i++) {
+        const l = lines[i], prev = lines[i - 1];
+        // The largest words at the top of the first page are the book's title.
+        if (p === 0 && !chapters.length && !para && l.size >= biggest - 0.5 && l.size > body * 1.4) {
+          if (!title) title = l.text; else if (title !== l.text && i > 0 && lines[i - 1].size >= biggest - 0.5) title += ' ' + l.text;
+          continue;
+        }
+        const big = l.size > body * 1.25;
+        const centered = Math.abs((l.x + l.right) / 2 - (left + right) / 2) < body * 1.5 && (l.right - l.x) < (right - left) * 0.6;
+        if ((big && (centered || l.size > body * 1.45)) || (CH_LINE.test(l.text) && (big || centered))) {
+          if (ch && titleLine && prev === titleLine && Math.abs(l.size - titleLine.size) < l.size * 0.1 && !ch.lines.length && !para) ch.title += ' ' + l.text; // two-line titles
+          else startChapter(l.text);
+          titleLine = l;
+          continue;
+        }
+        if (!ch) { ch = { title: '', lines: [] }; chapters.push(ch); }
+        if (/^(\*\s*){3}$|^#$|^\*\s+\*\s+\*$/.test(l.text)) { flush(); ch.lines.push('* * *'); continue; }
+        if (l.size > body * 1.1 && l.text.length < 90 && !/[.,;]$/.test(l.text)) { flush(); ch.lines.push('# ' + l.text); continue; }
+        const bullet = /^[•◦▪–\-*]\s+/.test(l.text) || /^\d{1,3}[.)]\s+/.test(l.text);
+        const indented = l.x > left + body * 0.8;
+        const bigGap = prev ? l.y - prev.y > step * 1.45 : (p > 0 ? false : true);
+        const prevShort = prev ? prev.right < right - body * 3 : false;
+        const continuesFromLastPage = !prev && para && !/[.!?"”’)]$/.test(para);
+        if (!para || bullet || bigGap || ((indented || prevShort) && !continuesFromLastPage)) {
+          flush();
+          para = l.text;
+        } else {
+          para = /[A-Za-z]-$/.test(para) ? para.slice(0, -1) + l.text : para + ' ' + l.text;
+        }
+      }
+    }
+    flush();
+    return {
+      title,
+      chapters: chapters.map((c, i) => ({ title: c.title || (chapters.length === 1 ? 'Chapter 1' : ''), body: c.lines.join('\n') })).filter((c) => c.title || c.body),
+    };
+  }
+
+  const EXTS = ['docx', 'epub', 'txt', 'md', 'markdown', 'text', 'pdf'];
 
   async function read(name, bytes) {
     const ext = (/\.([a-z0-9]+)$/i.exec(name || '') || [])[1];
@@ -235,9 +376,10 @@
     let out;
     if (kind === 'docx' || (isZip && !kind)) out = await fromDocx(bytes);
     else if (kind === 'epub') out = await fromEpub(bytes);
+    else if (kind === 'pdf' || (bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46)) out = await fromPdf(bytes);
     else if (kind === 'md' || kind === 'markdown') out = { title: '', chapters: fromText(new TextDecoder().decode(bytes), true) };
     else if (kind === 'txt' || kind === 'text' || !isZip) out = { title: '', chapters: fromText(new TextDecoder().decode(bytes), false) };
-    else throw new Error('Writer can open Word (.docx), ePub, text and Markdown files.');
+    else throw new Error('Writer can open Word (.docx), PDF, ePub, text and Markdown files.');
     out.title = (out.title || '').trim() || base;
     if (!out.chapters.length) out.chapters = [{ title: 'Chapter 1', body: '' }];
     return out;

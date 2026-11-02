@@ -382,6 +382,9 @@
     await L.run(L.steps(chapters));
     hideToast();
     const name = safeName(book.title);
+    const oldTitle = document.title;
+    document.title = book.title; // becomes the PDF's title
+    setTimeout(() => { document.title = oldTitle; }, 60000);
     if (self.AndroidApp && AndroidApp.printPdf) {
       AndroidApp.printPdf(name, P.w, P.h);   // Android's print screen: choose "Save as PDF"
     } else if (self.WriterDesktop && WriterDesktop.printPdf) {
@@ -411,7 +414,7 @@
     toast('Opened "' + b.title + '": ' + plural(doc.chapters.length, 'chapter') + '.', isBook ? { label: 'Read it', fn: () => nav('#/ebook/' + encodeURIComponent(b.id)) } : null);
   }
   async function pickDocument() {
-    const f = await pickFile('.docx,.epub,.txt,.md,.markdown,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/epub+zip,text/plain,text/markdown');
+    const f = await pickFile('.docx,.pdf,.epub,.txt,.md,.markdown,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/epub+zip,text/plain,text/markdown');
     if (f) openDocument(f.name, new Uint8Array(await f.arrayBuffer()));
   }
   // Files handed over by the phone ("Open with", "Share") or the computer ("Open with").
@@ -444,7 +447,7 @@
 
   async function libraryMenu() {
     const v = await actionSheet(APP, [
-      { label: 'Open a document', sub: 'Word, ePub, text or Markdown, as a new book', icon: 'upload', value: 'open' },
+      { label: 'Open a document', sub: 'Word, PDF, ePub, text or Markdown, as a new book you can type in', icon: 'upload', value: 'open' },
       { label: 'Options', sub: 'Light or dark, page markers, cursor pad', icon: 'setup', value: 'options' },
       { label: 'Back up everything', sub: 'One file with every book, chapter and vault entry', icon: 'download', value: 'backup' },
       { label: 'Restore a backup', sub: 'Replaces everything here', icon: 'upload', value: 'restore' },

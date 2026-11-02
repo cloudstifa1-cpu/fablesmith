@@ -12,7 +12,7 @@ if [ ! -x "$JSTOOLS/node_modules/.bin/javascript-obfuscator" ]; then
 fi
 TMP="$(mktemp -d)"
 PY="$(command -v python3 || command -v python)"
-rm -rf "$OUT" && mkdir -p "$OUT/icons" "$OUT/fonts"
+rm -rf "$OUT" && mkdir -p "$OUT/icons" "$OUT/fonts" "$OUT/lib"
 
 cat "$ROOT/db.js" "$ROOT/links.js" "$ROOT/format.js" "$ROOT/docx.js" "$ROOT/books.js" "$ROOT/app.js" > "$TMP/bundle.js"
 "$JSTOOLS/node_modules/.bin/terser" "$TMP/bundle.js" --compress --mangle --toplevel \
@@ -43,5 +43,6 @@ open(sys.argv[2], 'w', encoding='utf-8').write(h)
 PY
 cp "$ROOT/icons/icon-192.png" "$ROOT/icons/icon-512.png" "$OUT/icons/"
 cp "$ROOT"/fonts/*.woff2 "$OUT/fonts/"
+mkdir -p "$OUT/lib" && cp "$ROOT"/lib/pdf.min.js "$ROOT"/lib/pdf.worker.min.js "$OUT/lib/"
 rm -rf "$TMP"
 echo "Web files built in $OUT"

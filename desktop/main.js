@@ -13,7 +13,7 @@ protocol.registerSchemesAsPrivileged([
 const ROOT = path.join(__dirname, 'app');
 
 // Documents opened with Writer (double-click, "Open with", or dropped on the icon).
-const OPENABLE = /\.(docx|epub|txt|md|markdown|text)$/i;
+const OPENABLE = /\.(docx|pdf|epub|txt|md|markdown|text)$/i;
 let pendingFile = null;
 function readDoc(p) {
   try {
