@@ -448,7 +448,7 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {
             if (uri.getLastPathSegment() != null) name = uri.getLastPathSegment();
         }
-        if (!name.matches("(?i).*\\.(docx|pdf|epub|txt|md|markdown|text)$")) {
+        if (!name.matches("(?i).*\\.(docx|pdf|epub|txt|md|markdown|text|fountain|fdx)$")) {
             String type = getContentResolver().getType(uri);
             if (type == null) type = intent.getType();
             if (type != null) {

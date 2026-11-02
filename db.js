@@ -82,18 +82,20 @@
   }
 
   // ---- Books ----
-  async function createBook(title) {
+  // kind: 'book' (default) or 'screenplay'.
+  async function createBook(title, kind) {
     const now = Date.now();
-    const book = { id: uid(), title: clean(title, 'Untitled book'), created: now, updated: now, lastChapter: null };
-    const ch = { id: uid(), book_id: book.id, title: 'Chapter 1', body: '', order: 0, created: now, updated: now };
+    const script = kind === 'screenplay';
+    const book = { id: uid(), title: clean(title, script ? 'Untitled screenplay' : 'Untitled book'), kind: script ? 'screenplay' : 'book', created: now, updated: now, lastChapter: null };
+    const ch = { id: uid(), book_id: book.id, title: script ? 'Script' : 'Chapter 1', body: script ? 'FADE IN:\n\n' : '', order: 0, created: now, updated: now };
     book.lastChapter = ch.id;
     await tx(['books', 'chapters'], 'readwrite', (b, c) => { b.add(book); c.add(ch); });
     return book;
   }
   // A new book with its chapters already filled in (used when opening a document).
-  async function createBookFrom(title, chapters) {
+  async function createBookFrom(title, chapters, kind) {
     const now = Date.now();
-    const book = { id: uid(), title: clean(title, 'Untitled book'), created: now, updated: now, lastChapter: null };
+    const book = { id: uid(), title: clean(title, 'Untitled book'), kind: kind === 'screenplay' ? 'screenplay' : 'book', created: now, updated: now, lastChapter: null };
     const list = (chapters && chapters.length ? chapters : [{ title: 'Chapter 1', body: '' }]).map((c, i) => ({
       id: uid(), book_id: book.id, title: String(c.title || ''), body: String(c.body || ''), order: i, created: now, updated: now,
     }));

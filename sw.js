@@ -11,7 +11,7 @@ const PRECACHE = [
   './links.js',
   './format.js',
   './docx.js',
-  './books.js', './sync.js', './revise.js',
+  './books.js', './sync.js', './revise.js', './screenplay.js',
   './lib/pdf.min.js',
   './lib/pdf.worker.min.js',
   './fonts/arimo-latin-400-italic.woff2',

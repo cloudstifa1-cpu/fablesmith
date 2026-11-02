@@ -64,6 +64,7 @@
     board: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="7" rx="1.5"/><rect x="14" y="4" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="6" rx="1.5"/><rect x="14" y="14" width="7" height="6" rx="1.5"/></svg>',
     grip: '<svg viewBox="0 0 24 24"><path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" stroke-width="3"/></svg>',
     lock: '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
+    film: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>',
     timer: '<svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6"/></svg>',
     stop: '<svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>',
     target: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><path d="M12 12h.01"/></svg>',
@@ -252,7 +253,9 @@
     if (location.hash.startsWith('#/sync')) return { name: 'sync' };
     if (location.hash.startsWith('#/goals')) return { name: 'goals' };
     if (location.hash.startsWith('#/map')) return { name: 'map' };
-    return { name: 'library' };
+    if (location.hash.startsWith('#/books')) return { name: 'library', kind: 'book' };
+    if (location.hash.startsWith('#/scripts')) return { name: 'library', kind: 'screenplay' };
+    return { name: 'home' };
   }
   function setBar({ title, back, actions = [] }) {
     titleEl.textContent = title;
@@ -283,7 +286,8 @@
       else if (r.name === 'history') await showHistory(r.id, token);
       else if (r.name === 'pages') await showPages(r.id, token);
       else if (r.name === 'ebook') await showPages(r.id, token, true);
-      else await showLibrary(token);
+      else if (r.name === 'library') await showLibrary(token, r.kind);
+      else await showHome(token);
     } catch (e) {
       console.error(e);
       if (token === routeToken) view.replaceChildren(h('div', { class: 'notice' }, 'Something went wrong: ' + e.message));
@@ -299,14 +303,43 @@
   let librarySort = 'recent';
   const SORTS = { recent: 'Last edited', title: 'Title A–Z', newest: 'Newest first' };
 
-  async function showLibrary(token) {
-    const [books, lastId, savedSort, today] = await Promise.all([DB.listBooks(), DB.getSetting('lastChapter'), DB.getSetting('librarySort'), goalStatus()]);
+  // ---- Front page (#/): what are you writing? ----
+  const kindOf = (b) => (b && b.kind === 'screenplay' ? 'screenplay' : 'book');
+  const shelfHash = (b) => (kindOf(b) === 'screenplay' ? '#/scripts' : '#/books');
+  async function showHome(token) {
+    const [books, lastId, today] = await Promise.all([DB.listBooks(), DB.getSetting('lastChapter'), goalStatus()]);
+    const last = lastId ? await DB.getChapter(lastId) : null;
+    const lastBook = last ? books.find((b) => b.id === last.book_id) : null;
+    if (stale(token)) return;
+    setBar({ title: APP, actions: [iconBtn('search', 'Search', () => nav('#/search')), iconBtn('vault', 'Vault', () => nav('#/vault')), iconBtn('more', 'More', libraryMenu)] });
+    const nBooks = books.filter((b) => kindOf(b) === 'book').length, nScripts = books.length - nBooks;
+    const choice = (kind, ic, title, sub, count, hash) => h('button', { class: 'choice choice-' + kind, onclick: () => nav(hash) },
+      h('span', { class: 'choice-icon' }, icon(ic)),
+      h('span', { class: 'choice-text' }, h('b', null, title), h('span', null, sub), h('small', null, count)),
+      icon('next'));
+    view.className = 'home-main';
+    view.replaceChildren(
+      h('h2', { class: 'home-q' }, 'What are you writing?'),
+      h('div', { class: 'choices' },
+        choice('book', 'book', 'A book', 'Novels, stories, memoir, nonfiction', nBooks ? plural(nBooks, 'book') : 'Start your first one', '#/books'),
+        choice('screenplay', 'film', 'A screenplay', 'Film and TV scripts, in standard screenplay format', nScripts ? plural(nScripts, 'screenplay') : 'Start your first one', '#/scripts')),
+      last && lastBook ? h('button', { class: 'continue', onclick: () => nav(writeHash(last.id)) },
+        h('span', { class: 'si-text' }, h('small', null, 'Continue writing'), h('b', null, lastBook.title), h('span', null, kindOf(lastBook) === 'screenplay' ? 'Screenplay' : (last.title || 'Untitled chapter'))),
+        icon('next')) : null,
+      books.length ? todayCard(today) : null);
+  }
+
+  async function showLibrary(token, kind) {
+    kind = kind === 'screenplay' ? 'screenplay' : 'book';
+    const script = kind === 'screenplay';
+    const [all, lastId, savedSort, today] = await Promise.all([DB.listBooks(), DB.getSetting('lastChapter'), DB.getSetting('librarySort'), goalStatus()]);
+    const books = all.filter((b) => kindOf(b) === kind);
     if (savedSort) librarySort = savedSort;
     const last = lastId ? await DB.getChapter(lastId) : null;
     const lastBook = last ? books.find((b) => b.id === last.book_id) : null;
     if (stale(token)) return;
 
-    setBar({ title: APP, actions: [iconBtn('vault', 'Vault', () => nav('#/vault')), iconBtn('more', 'More', libraryMenu)] });
+    setBar({ title: script ? 'Screenplays' : 'Books', back: () => goBack('#/'), actions: [iconBtn('vault', 'Vault', () => nav('#/vault')), iconBtn('more', 'More', libraryMenu)] });
 
     const searchBox = h('button', { class: 'search search-btn', onclick: () => nav('#/search') },
       icon('search'), h('span', null, 'Search all your writing'));
@@ -319,9 +352,9 @@
         h('span', { class: 'si-text' }, h('small', null, 'Continue writing'), h('b', null, lastBook.title), h('span', null, last.title || 'Untitled chapter')),
         icon('next')) : null,
       books.length ? todayCard(today) : null,
-      h('div', { class: 'section-head' }, h('span', null, books.length ? plural(books.length, 'book') : ''), sortBtn),
+      h('div', { class: 'section-head' }, h('span', null, books.length ? plural(books.length, script ? 'screenplay' : 'book') : ''), sortBtn),
       listEl,
-      h('button', { class: 'btn fab', onclick: newBook }, icon('plus'), 'New book'));
+      h('button', { class: 'btn fab', onclick: () => newBook(kind) }, icon('plus'), script ? 'New screenplay' : 'New book'));
 
     function render() {
       const sorted = books.slice().sort(
@@ -329,16 +362,20 @@
           : librarySort === 'newest' ? (a, b) => b.created - a.created
             : (a, b) => b.updated - a.updated);
       if (!sorted.length) {
-        listEl.replaceChildren(h('div', { class: 'empty' }, icon('book'),
-          h('h2', null, 'Start your first book'),
-          h('p', null, 'Books and stories you write live here. Each one has its own chapters.'),
-          h('button', { class: 'btn', onclick: newBook }, icon('plus'), 'New book')));
+        listEl.replaceChildren(script
+          ? h('div', { class: 'empty' }, icon('film'), h('h2', null, 'Start your first screenplay'),
+            h('p', null, 'Type, and Writer formats it as a screenplay: Tab or the buttons switch between scene heading, action, character and dialogue.'),
+            h('button', { class: 'btn', onclick: () => newBook(kind) }, icon('plus'), 'New screenplay'))
+          : h('div', { class: 'empty' }, icon('book'),
+            h('h2', null, 'Start your first book'),
+            h('p', null, 'Books and stories you write live here. Each one has its own chapters.'),
+            h('button', { class: 'btn', onclick: () => newBook(kind) }, icon('plus'), 'New book')));
         return;
       }
       listEl.replaceChildren(...sorted.map((b) => h('div', { class: 'card' },
         h('a', { class: 'main', href: bookHash(b.id), onclick: (e) => { e.preventDefault(); nav(bookHash(b.id)); } },
           h('div', { class: 'name' }, b.title),
-          h('div', { class: 'sub' }, plural(b.chapters, 'chapter') + ' · ' + plural(b.words, 'word') + ' · edited ' + relTime(b.updated))),
+          h('div', { class: 'sub' }, (script ? 'About ' + plural(Math.max(1, Math.round(b.words / 170)), 'page') : plural(b.chapters, 'chapter')) + ' · ' + plural(b.words, 'word') + ' · edited ' + relTime(b.updated))),
         iconBtn('more', 'Book options', () => bookMenu(b)))));
     }
     async function chooseSort() {
@@ -351,14 +388,16 @@
     render();
   }
 
-  async function newBook() {
-    const title = await askText({ title: 'New book', placeholder: 'Book or story title', ok: 'Create' });
+  async function newBook(kind) {
+    const script = kind === 'screenplay';
+    const title = await askText({ title: script ? 'New screenplay' : 'New book', placeholder: script ? 'Screenplay title' : 'Book or story title', ok: 'Create' });
     if (!title) return;
-    const b = await DB.createBook(title);
+    const b = await DB.createBook(title, script ? 'screenplay' : 'book');
     nav(writeHash(b.lastChapter));
   }
 
   async function bookMenu(b) {
+    if (kindOf(b) === 'screenplay') return scriptMenu(b);
     const v = await actionSheet(b.title, [
       { label: 'Page view', sub: 'See it as finished pages', icon: 'pages', value: 'pages' },
       { label: 'Page setup', sub: 'Page size, font, spacing, margins', icon: 'setup', value: 'setup' },
@@ -414,12 +453,13 @@
     if (!book) return;
     const old = document.getElementById('print-root'); if (old) old.remove();
     const oldStyle = document.getElementById('print-page'); if (oldStyle) oldStyle.remove();
-    const s = Fmt.settings(book), P = Fmt.PAGES[s.page] || Fmt.PAGES.letter;
+    const s = kindOf(book) === 'screenplay' ? Object.assign(Fmt.settings(book), { page: 'letter' }) : Fmt.settings(book);
+    const P = Fmt.PAGES[s.page] || Fmt.PAGES.letter;
     const root = h('div', { id: 'print-root' });
     document.body.append(root);
     document.head.append(h('style', { id: 'print-page' }, '@page { size: ' + P.w + 'in ' + P.h + 'in; margin: 0; }'));
     toast('Making your PDF…');
-    const L = paginator(book, root, { scale: 1 });
+    const L = kindOf(book) === 'screenplay' ? scriptPaginator(book, root, { scale: 1 }) : paginator(book, root, { scale: 1 });
     root.style.setProperty('--pv-font', L.font);
     await L.fontsReady();
     await L.run(L.steps(chapters));
@@ -501,7 +541,7 @@
     let doc;
     try { doc = await Books.fromScrivener([...byPath.keys()], (p) => byPath.get(p).text()); } catch (e) { toast(e.message); return; }
     if (!doc.chapters.length) doc.chapters = [{ title: 'Chapter 1', body: '' }];
-    const b = await DB.createBookFrom(doc.title, doc.chapters);
+    const b = await DB.createBookFrom(doc.title, doc.chapters, doc.kind);
     await addImportedEntries(doc.entries);
     replace(bookHash(b.id));
     toast('Imported "' + doc.title + '": ' + plural(doc.chapters.length, 'chapter') + '.');
@@ -511,14 +551,14 @@
   async function openDocument(name, bytes) {
     let doc;
     try { doc = await Books.read(name, bytes); } catch (e) { toast(e.message || 'Writer couldn\'t open that file.'); return; }
-    const b = await DB.createBookFrom(doc.title, doc.chapters);
+    const b = await DB.createBookFrom(doc.title, doc.chapters, doc.kind);
     await addImportedEntries(doc.entries);
     replace(bookHash(b.id));
     const isBook = /\.epub$/i.test(name);
     toast('Opened "' + b.title + '": ' + plural(doc.chapters.length, 'chapter') + '.', isBook ? { label: 'Read it', fn: () => nav('#/ebook/' + encodeURIComponent(b.id)) } : null);
   }
   async function pickDocument() {
-    const f = await pickFile('.docx,.pdf,.epub,.txt,.md,.markdown,.zip,application/zip,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/epub+zip,text/plain,text/markdown');
+    const f = await pickFile('.docx,.pdf,.epub,.txt,.md,.markdown,.zip,.fountain,.fdx,application/zip,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/epub+zip,text/plain,text/markdown');
     if (f) openDocument(f.name, new Uint8Array(await f.arrayBuffer()));
   }
   // Files handed over by the phone ("Open with", "Share") or the computer ("Open with").
@@ -551,7 +591,7 @@
 
   async function libraryMenu() {
     const v = await actionSheet(APP, [
-      { label: 'Open a document', sub: 'Word, PDF, ePub, text or Markdown, as a new book you can type in', icon: 'upload', value: 'open' },
+      { label: 'Open a document', sub: 'Word, PDF, ePub, text, Markdown; screenplays from Final Draft (.fdx) or Fountain', icon: 'upload', value: 'open' },
       { label: 'Import a Scrivener project', sub: 'Chapters, scenes, characters and places', icon: 'upload', value: 'scrivener' },
       { label: 'Options', sub: 'Light or dark, page markers, cursor pad', icon: 'setup', value: 'options' },
       { label: 'Goals and streaks', sub: 'Words a day, days in a row, book deadlines', icon: 'target', value: 'goals' },
@@ -580,8 +620,9 @@
   async function showBook(id, token) {
     const [book, chapters] = await Promise.all([DB.getBook(id), DB.listChapters(id)]);
     if (stale(token)) return;
-    const back = () => goBack('#/');
+    const back = () => goBack(shelfHash(book));
     if (!book) { setBar({ title: 'Not found', back }); view.replaceChildren(h('div', { class: 'notice' }, 'This book no longer exists.')); return; }
+    if (kindOf(book) === 'screenplay') { await showScriptHome(book, chapters, token); return; }
 
     setBar({
       title: book.title, back,
@@ -635,6 +676,97 @@
     }
   }
 
+  async function scriptMenu(b) {
+    const v = await actionSheet(b.title, [
+      { label: 'Page view', sub: 'Standard screenplay pages (about a minute each)', icon: 'pages', value: 'pages' },
+      { label: 'Title page details', sub: 'Written by, contact details', icon: 'edit', value: 'details' },
+      { label: 'Rename', icon: 'edit', value: 'rename' },
+      { label: 'Add characters and places to the vault', sub: 'From character names and scene headings', icon: 'vault', value: 'vault' },
+      { label: 'Story timeline', icon: 'timeline', value: 'timeline' },
+      { label: 'Page goal and finish date', icon: 'target', value: 'goal' },
+      { label: 'Add a part', sub: 'For an act, an episode or a sequence', icon: 'plus', value: 'part' },
+      { label: 'Export as PDF', sub: 'Standard screenplay format', icon: 'pages', value: 'pdf' },
+      { label: 'Export for Final Draft (.fdx)', sub: 'Opens in Final Draft, WriterDuet, Fade In, Highland', icon: 'download', value: 'fdx' },
+      { label: 'Export as Fountain (.fountain)', sub: 'Plain-text screenplay, opens almost anywhere', icon: 'download', value: 'fountain' },
+      { label: 'Delete screenplay', icon: 'trash', value: 'delete', danger: true },
+    ]);
+    if (v === 'pages') nav('#/pages/' + encodeURIComponent(b.id));
+    else if (v === 'details') { if (await bookDetails(b.id, true)) route(); }
+    else if (v === 'rename') { const t = await askText({ title: 'Rename screenplay', value: b.title }); if (t && t !== b.title) { await DB.updateBook(b.id, { title: t }); route(); } }
+    else if (v === 'vault') await scriptToVault(b.id);
+    else if (v === 'timeline') nav('#/timeline/' + encodeURIComponent(b.id));
+    else if (v === 'goal') { if (await setBookGoal(b.id)) route(); }
+    else if (v === 'part') { const parts = await DB.listChapters(b.id); const c = await DB.createChapter(b.id, 'Part ' + (parts.length + 1)); nav(writeHash(c.id)); }
+    else if (v === 'pdf') await exportPdf(b.id);
+    else if (v === 'fdx' || v === 'fountain') await exportScript(b.id, v);
+    else if (v === 'delete') {
+      const ok = await confirmBox({ title: 'Delete "' + b.title + '"?', message: 'It moves to the Trash for ' + DB.TRASH_DAYS + ' days in case you change your mind.', ok: 'Delete', danger: true });
+      if (!ok) return;
+      const tid = await DB.deleteBook(b.id);
+      replace('#/scripts');
+      toast('"' + b.title + '" moved to the Trash.', { label: 'Undo', fn: async () => { await DB.restoreTrash(tid); route(); } });
+    }
+  }
+  async function exportScript(bookId, kind) {
+    const [book, parts] = await Promise.all([DB.getBook(bookId), DB.bookChapters(bookId)]);
+    const els = parts.flatMap((c) => Script.parse(c.body));
+    const d = Fmt.details(book);
+    if (kind === 'fountain') {
+      const head = 'Title: ' + book.title + '\nCredit: Written by\nAuthor: ' + (d.author || '') + (d.contact ? '\nContact:\n' + d.contact.split('\n').map((l) => '    ' + l).join('\n') : '') + '\n\n';
+      download(safeName(book.title) + '.fountain', head + Script.serialize(els), 'text/plain');
+    } else {
+      download(safeName(book.title) + '.fdx', Script.toFdx(book.title, d.author, els, d.contact), 'application/xml');
+    }
+  }
+  // Speaking characters and scene locations become vault entries (with their CAPITALS as a nickname,
+  // so "MARA" in the script links to Mara).
+  async function scriptToVault(bookId) {
+    const parts = await DB.bookChapters(bookId);
+    const els = parts.flatMap((c) => Script.parse(c.body));
+    const metas = await DB.listNoteMeta();
+    const known = new Set(metas.flatMap((m) => [m.title, ...m.aliases]).map((x) => x.toUpperCase()));
+    const nice = (t) => t.toLowerCase().replace(/(^|[\s'’-])([a-z])/g, (m, a, b) => a + b.toUpperCase());
+    let n = 0;
+    for (const [name] of Script.characters(els)) if (!known.has(name)) { await DB.createNote({ title: nice(name), type: 'character', aliases: [name], body: TYPES.character.template }); known.add(name); n++; }
+    for (const [loc] of Script.locations(els)) if (!known.has(loc)) { await DB.createNote({ title: nice(loc), type: 'place', aliases: [loc], body: TYPES.place.template }); known.add(loc); n++; }
+    toast(n ? 'Added ' + plural(n, 'entry', 'entries') + ' to the vault.' : 'Everyone and everywhere is already in the vault.', n ? { label: 'Open vault', fn: () => nav('#/vault') } : null);
+  }
+
+  // ---- A screenplay's page: its scenes, and its parts if there is more than one ----
+  async function showScriptHome(book, parts, token) {
+    const full = await DB.bookChapters(book.id);
+    if (stale(token)) return;
+    setBar({ title: book.title, back: () => goBack('#/scripts'),
+      actions: [iconBtn('search', 'Search this screenplay', () => { searchState.scope = book.id; nav('#/search'); }), iconBtn('more', 'Screenplay options', () => bookMenu(book))] });
+    const scenes = [];
+    let pages = 0;
+    for (const c of full) {
+      const els = Script.parse(c.body);
+      pages += Script.estimatePages(els);
+      els.forEach((e, k) => { if (e.t === 'scene') { const next = els.slice(k + 1).find((x) => x.t === 'action'); scenes.push({ c, e, next: next ? next.text : '' }); } });
+    }
+    const cast = Script.characters(full.flatMap((c) => Script.parse(c.body)));
+    const lastCh = full.find((c) => c.id === book.lastChapter) || full[0];
+    view.replaceChildren(
+      lastCh ? h('button', { class: 'continue', onclick: () => nav(writeHash(lastCh.id)) },
+        h('span', { class: 'si-text' }, h('small', null, 'Continue writing'), h('b', null, book.title), h('span', null, 'About ' + plural(Math.max(1, Math.round(pages)), 'page') + ' · about ' + plural(Math.max(1, Math.round(pages)), 'minute') + ' on screen')), icon('next')) : null,
+      h('div', { class: 'book-tools' },
+        h('button', { class: 'chip', onclick: () => nav('#/pages/' + encodeURIComponent(book.id)) }, icon('pages'), 'Page view'),
+        h('button', { class: 'chip', onclick: () => nav('#/timeline/' + encodeURIComponent(book.id)) }, icon('timeline'), 'Timeline'),
+        h('button', { class: 'chip', onclick: () => exportPdf(book.id) }, icon('download'), 'PDF'),
+        h('button', { class: 'chip', onclick: () => exportScript(book.id, 'fdx') }, icon('download'), 'Final Draft')),
+      bookGoalLine(book, full.reduce((n, c) => n + DB.words(c.body), 0)),
+      cast.length ? h('div', { class: 'cast' }, h('span', { class: 'sub' }, 'Speaking parts: '), ...cast.slice(0, 12).map(([n, k]) => h('span', { class: 'chip static' }, n + ' · ' + k))) : null,
+      h('div', { class: 'section-head' }, h('span', null, scenes.length ? plural(scenes.length, 'scene') : 'No scenes yet')),
+      scenes.length ? h('div', { class: 'list' }, ...scenes.map((x, i) => h('a', { class: 'row scene-row', href: writeHash(x.c.id), onclick: (ev) => { ev.preventDefault(); pendingFind = { s: x.e.at, e: x.e.at }; nav(writeHash(x.c.id)); } },
+        h('span', { class: 'num' }, String(i + 1)),
+        h('div', { class: 'text' }, h('div', { class: 't' }, x.e.text.toUpperCase()), x.next ? h('div', { class: 'p' }, x.next) : null))))
+        : h('p', { class: 'sub pad' }, 'Scene headings like "INT. KITCHEN - NIGHT" show up here as you write.'),
+      parts.length > 1 ? h('div', { class: 'section-head' }, h('span', null, plural(parts.length, 'part'))) : null,
+      parts.length > 1 ? h('div', { class: 'list' }, ...parts.map((c, i) => h('a', { class: 'row', href: writeHash(c.id), onclick: (ev) => { ev.preventDefault(); nav(writeHash(c.id)); } },
+        h('div', { class: 'text' }, h('div', { class: 't' }, (i + 1) + '. ' + (c.title || 'Part ' + (i + 1))), h('div', { class: 'p' }, plural(c.words, 'word')))))) : null);
+  }
+
   // ---- Writing (#/write/:chapterId) ----
   let writeReturn = null;   // { chapterId, caret, scroll } when coming back from an entry
   const findState = { q: '', r: '', matchCase: false, word: false, book: false }; // find & replace, remembered between chapters
@@ -648,6 +780,7 @@
     if (!ch) { setBar({ title: 'Not found', back: () => goBack('#/') }); view.replaceChildren(h('div', { class: 'notice' }, 'This chapter no longer exists.')); return; }
     const [book, chapters, metas] = await Promise.all([DB.getBook(ch.book_id), DB.listChapters(ch.book_id), DB.listNoteMeta()]);
     if (stale(token)) return;
+    if (kindOf(book) === 'screenplay') { await showScriptEditor(ch, book, chapters, metas, token); return; }
     let matcher = Links.build(metas);
     const idx = chapters.findIndex((c) => c.id === id);
     // Passages written with Describe later keep a link back to their questions.
@@ -1720,6 +1853,312 @@
   // What to say for a stretch of chapter text: no formatting marks or reminders.
   const speakable = (t) => t.replace(/\[DESCRIBE[^\]]*\]/g, ' ').replace(/\*\*|(^|\s)_|_(?=\s|[.,;:!?]|$)/g, '$1').replace(/^\s*(#{1,2}|>|[•◦▪–➤✓☐☑\-*]|\d{1,3}[.)]|[a-zA-Z][.)])\s+/gm, '').replace(/\*\s*\*\s*\*/g, ' ').trim();
 
+  // ---- Screenplay editor: one line per element, laid out like a script while you type ----
+  const SP_KEYS = { scene: 'Scene', action: 'Action', character: 'Character', paren: '(Paren)', dialogue: 'Dialogue', transition: 'Transition' };
+  async function showScriptEditor(ch, book, chapters, metas, token) {
+    const id = ch.id;
+    const wide = isWide();
+    let matcher = Links.build(metas);
+    DB.updateBook(book.id, { lastChapter: id, quiet: true });
+    DB.setSetting('lastChapter', id);
+    const mode = (await DB.getSetting('writeMode')) === 'revise' ? 'revise' : 'draft';
+    if (stale(token)) return;
+    const stateEl = h('span', { class: 'save-state' });
+    const ed = h('div', { class: 'sp-editor', contenteditable: 'true', spellcheck: mode === 'revise' ? 'true' : 'false', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Screenplay' });
+    const typeBtns = {};
+    const keepSel = (e) => e.preventDefault();
+    const bar = h('div', { class: 'toolbar sp-bar' }, ...Object.keys(SP_KEYS).map((t) => (typeBtns[t] = h('button', { class: 'tool sp-type', onmousedown: keepSel, onpointerdown: keepSel, onclick: () => setType(t), title: Script.LABEL[t] }, SP_KEYS[t]))),
+      wide ? h('span', { class: 'sp-hint' }, 'Tab: change element · Enter: next') : null);
+    const pagesEl = h('span');
+    const todayEl = h('button', { class: 'today-foot', onclick: () => nav('#/goals') });
+    const sceneList = h('div', { class: 'chap-list' });
+
+    // ---- Blocks ----
+    const block = (t, text) => { const d = h('div', { class: 'sp-el sp-' + t, 'data-t': t }); if (text) d.textContent = text; else d.append(h('br')); return d; };
+    const blocks = () => [...ed.children];
+    const textOf = (d) => d.textContent.replace(/\u00a0/g, ' ');
+    const elems = () => blocks().map((d) => ({ t: d.dataset.t, text: textOf(d) }));
+    function render(els) { ed.replaceChildren(...(els.length ? els : [{ t: 'scene', text: '' }]).map((e) => block(e.t, e.text))); }
+    function caret() {
+      const sel = getSelection();
+      if (!sel.rangeCount) return null;
+      const r = sel.getRangeAt(0);
+      const n = r.startContainer;
+      const d = (n.nodeType === 1 ? n : n.parentNode).closest && (n.nodeType === 1 ? n : n.parentNode).closest('.sp-el');
+      if (!d || d.parentNode !== ed) return null;
+      const pre = document.createRange(); pre.selectNodeContents(d); pre.setEnd(r.startContainer, r.startOffset);
+      return { i: blocks().indexOf(d), off: pre.toString().length, d, collapsed: r.collapsed };
+    }
+    function setCaret(i, off) {
+      const d = blocks()[Math.max(0, Math.min(i, blocks().length - 1))];
+      if (!d) return;
+      const r = document.createRange();
+      const w = document.createTreeWalker(d, NodeFilter.SHOW_TEXT);
+      let n, acc = 0, done = false;
+      while ((n = w.nextNode())) { if (acc + n.length >= off) { r.setStart(n, off - acc); done = true; break; } acc += n.length; }
+      if (!done) r.setStart(d, d.childNodes.length && d.lastChild.nodeName === 'BR' ? 0 : d.childNodes.length);
+      r.collapse(true);
+      const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+      ed.focus({ preventScroll: true });
+      const b = d.getBoundingClientRect();
+      if (b.top < 130 || b.bottom > (window.visualViewport ? visualViewport.height : innerHeight) - 60) window.scrollBy(0, b.top - innerHeight / 3);
+    }
+
+    // ---- Undo / redo (whole-script snapshots) ----
+    const undo = [], redo = [];
+    let lastKind = '', lastAt = 0;
+    const snap = () => { const c = caret(); return { els: elems(), c: c ? { i: c.i, off: c.off } : { i: 0, off: 0 } }; };
+    function record() { redo.length = 0; const st = snap(); const top = undo[undo.length - 1]; if (top && JSON.stringify(top.els) === JSON.stringify(st.els)) return; undo.push(st); if (undo.length > 300) undo.shift(); urBtns(); }
+    function applyState(st) { render(st.els); setCaret(st.c.i, st.c.off); changed(); }
+    function doUndo() { if (!undo.length) return; redo.push(snap()); applyState(undo.pop()); urBtns(); }
+    function doRedo() { if (!redo.length) return; undo.push(snap()); applyState(redo.pop()); urBtns(); }
+    const undoBtn = h('button', { class: 'icon-btn ur-btn', 'aria-label': 'Undo', title: 'Undo (Ctrl+Z)', onmousedown: keepSel, onclick: doUndo }, icon('undo'));
+    const redoBtn = h('button', { class: 'icon-btn ur-btn', 'aria-label': 'Redo', title: 'Redo (Ctrl+Y)', onmousedown: keepSel, onclick: doRedo }, icon('redo'));
+    function urBtns() { undoBtn.disabled = !undo.length; redoBtn.disabled = !redo.length; }
+
+    // ---- Changing elements ----
+    function setType(t, keepHistory) {
+      const c = caret();
+      if (!c) { ed.focus(); return; }
+      if (!keepHistory) record();
+      let text = textOf(c.d);
+      if (t === 'paren' && !text) { c.d.replaceWith(block('paren', '()')); setCaret(c.i, 1); changed(); return; }
+      if (t === 'paren' && text && !/^\(/.test(text)) text = '(' + text.replace(/\)$/, '') + ')';
+      if (c.d.dataset.t === 'paren' && t !== 'paren') text = text.replace(/^\(|\)$/g, '');
+      const nb = block(t, text);
+      c.d.replaceWith(nb);
+      setCaret(c.i, t === 'paren' && text.startsWith('(') && !textOf(c.d).startsWith('(') ? Math.min(text.length - 1, c.off + 1) : Math.min(text.length, c.off));
+      changed();
+    }
+    function insertAfter(i, t, text) { const nb = block(t, text); const d = blocks()[i]; d.after(nb); return nb; }
+    ed.addEventListener('keydown', (e) => {
+      const k = e.key;
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+        const l = k.toLowerCase();
+        if (l === 'z' && !e.shiftKey) { e.preventDefault(); doUndo(); return; }
+        if (l === 'y' || (l === 'z' && e.shiftKey)) { e.preventDefault(); doRedo(); return; }
+        if (l === 's') { e.preventDefault(); saver.flush().then(() => toast('Saved.')); return; }
+        return;
+      }
+      if (k === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        let c = caret();
+        if (!c) return;
+        record();
+        if (!c.collapsed) { document.execCommand('delete'); c = caret(); if (!c) return; }
+        const text = textOf(c.d), t = c.d.dataset.t;
+        if (!text.trim()) {
+          // Enter on an empty line right after someone speaks: a new character is next. Otherwise: action.
+          const prev = blocks()[c.i - 1];
+          const afterTalk = prev && (prev.dataset.t === 'dialogue' || prev.dataset.t === 'paren');
+          const want = t === 'action' && afterTalk ? 'character' : t === 'character' ? 'action' : t === 'dialogue' || t === 'paren' ? 'character' : 'action';
+          if (want !== t) setType(want, true);
+          return;
+        }
+        let before = text.slice(0, c.off), after = text.slice(c.off);
+        if (t === 'paren' && after.trim() === ')') { before = text; after = ''; } // Enter just before the closing bracket
+        if (!after) { insertAfter(c.i, Script.NEXT[t], ''); setCaret(c.i + 1, 0); }
+        else { c.d.replaceWith(block(t, before)); insertAfter(c.i, t, after); setCaret(c.i + 1, 0); }
+        changed();
+        return;
+      }
+      if (k === 'Tab') {
+        e.preventDefault();
+        const c = caret(); if (!c) return;
+        const t = c.d.dataset.t;
+        let n;
+        if (t === 'dialogue') n = e.shiftKey ? 'character' : 'paren';
+        else if (t === 'paren') n = 'dialogue';
+        else { const cyc = Script.CYCLE; const j = cyc.indexOf(t); n = cyc[(j < 0 ? 0 : j + (e.shiftKey ? cyc.length - 1 : 1)) % cyc.length]; }
+        setType(n);
+        return;
+      }
+      if (k === 'Backspace') {
+        const c = caret();
+        if (c && c.collapsed && c.off === 0 && c.i > 0) {
+          e.preventDefault(); record();
+          const prev = blocks()[c.i - 1], pt = textOf(prev), ct = textOf(c.d);
+          if (!ct && prev.dataset.t !== c.d.dataset.t && pt) { c.d.remove(); setCaret(c.i - 1, pt.length); changed(); return; }
+          prev.replaceWith(block(prev.dataset.t, pt + ct)); c.d.remove(); setCaret(c.i - 1, pt.length); changed();
+        }
+        return;
+      }
+      if (k === 'Delete') {
+        const c = caret();
+        if (c && c.collapsed && c.off === textOf(c.d).length && c.i < blocks().length - 1) {
+          e.preventDefault(); record();
+          const next = blocks()[c.i + 1];
+          c.d.replaceWith(block(c.d.dataset.t, textOf(c.d) + textOf(next))); next.remove(); setCaret(c.i, c.off); changed();
+        }
+      }
+    });
+    ed.addEventListener('beforeinput', (e) => {
+      if (e.inputType === 'historyUndo') { e.preventDefault(); doUndo(); return; }
+      if (e.inputType === 'historyRedo') { e.preventDefault(); doRedo(); return; }
+      if (e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak') { e.preventDefault(); return; } // handled in keydown (phones send these)
+      const kind = /^delete/.test(e.inputType) ? 'del' : 'type';
+      const now = Date.now();
+      if (kind !== lastKind || now - lastAt > 1200) record();
+      lastKind = kind; lastAt = now;
+    });
+    // Phones don't always send Enter as a key: catch the new line here instead.
+    ed.addEventListener('beforeinput', (e) => {
+      if (e.inputType !== 'insertParagraph' && e.inputType !== 'insertLineBreak') return;
+      ed.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    ed.addEventListener('paste', (e) => {
+      e.preventDefault();
+      const text = (e.clipboardData || window.clipboardData).getData('text/plain');
+      if (!text) return;
+      if (!/\n/.test(text)) { document.execCommand('insertText', false, text); return; }
+      record();
+      const c = caret(); if (!c) return;
+      const t0 = textOf(c.d), before = t0.slice(0, c.off), after = t0.slice(c.off);
+      const els = Script.parse(text);
+      const list = elems();
+      list.splice(c.i, 1, ...(before ? [{ t: c.d.dataset.t, text: before }] : []), ...els, ...(after ? [{ t: c.d.dataset.t, text: after }] : []));
+      render(list);
+      setCaret(c.i + (before ? 1 : 0) + els.length - 1, (els[els.length - 1] || { text: '' }).text.length);
+      changed();
+    });
+    ed.addEventListener('input', () => {
+      // Keep the structure clean: one plain line of text per element.
+      for (const n of [...ed.childNodes]) {
+        if (n.nodeType !== 1 || !n.classList.contains('sp-el')) {
+          const c = caret();
+          const fresh = block('action', n.textContent || '');
+          n.replaceWith(fresh);
+          if (c) setCaret(c.i, c.off);
+        } else if (n.querySelector('div, p, span')) { const c = caret(); n.textContent = n.textContent; if (c) setCaret(c.i, c.off); }
+      }
+      if (!ed.children.length) render([]);
+      // Typing INT. or EXT. at the start of an action line makes it a scene heading.
+      const c = caret();
+      if (c && c.d.dataset.t === 'action' && /^(INT|EXT|INT\/EXT|I\/E)\. $/i.test(textOf(c.d).slice(0, c.off)) && c.off <= 9) setType('scene', true);
+      changed();
+    });
+
+    // ---- Saving, page count, links to the vault ----
+    const saver = autosave(() => DB.updateChapter(id, { body: Script.serialize(elems()) }), stateEl);
+    currentFlush = () => saver.flush();
+    const startWords = DB.words(ch.body);
+    let todayBase = 0, dailyGoal = 0;
+    goalStatus().then((st) => { todayBase = st.today; dailyGoal = st.goal; counts(); });
+    function counts() {
+      const els = elems();
+      const pg = Script.estimatePages(els);
+      pagesEl.textContent = 'About ' + plural(Math.max(1, Math.round(pg)), 'page') + ' · about ' + plural(Math.max(1, Math.round(pg)), 'minute');
+      const n = DB.words(els.map((e) => e.text).join(' '));
+      const t = Math.max(0, todayBase + n - startWords);
+      todayEl.textContent = 'Today ' + fmt(t) + (dailyGoal ? ' / ' + fmt(dailyGoal) : '');
+      if (wide) {
+        let k = 0;
+        sceneList.replaceChildren(...blocks().map((d, i) => (d.dataset.t === 'scene' ? h('button', { class: 'chap-item', onclick: () => setCaret(i, 0) }, h('span', { class: 'num' }, (++k) + '.'), h('span', { class: 'ct' }, textOf(d).toUpperCase() || 'New scene')) : null)).filter(Boolean));
+      }
+    }
+    const paintLinks = debounce(() => {
+      if (!self.CSS || !CSS.highlights || !self.Highlight) return;
+      const sets = { character: [], place: [], thing: [], note: [] };
+      for (const d of blocks()) {
+        const n = d.firstChild;
+        if (!n || n.nodeType !== 3) continue;
+        for (const r of Links.findLinks(matcher, n.data)) {
+          const rg = new Range(); rg.setStart(n, r.s); rg.setEnd(n, r.e);
+          (sets[r.type] || sets.note).push(rg);
+        }
+      }
+      for (const k in sets) CSS.highlights.set('lk-' + k, new Highlight(...sets[k]));
+    }, 250);
+    function changed() { saver.changed(); counts(); paintLinks(); updateBar(); urBtns(); }
+    function updateBar() {
+      const c = caret();
+      const t = c ? c.d.dataset.t : null;
+      for (const k in typeBtns) typeBtns[k].classList.toggle('on', k === t);
+    }
+    document.addEventListener('selectionchange', updateBar);
+    // Tap a linked name: its card.
+    ed.addEventListener('click', () => {
+      const c = caret();
+      if (!c || !c.collapsed) return;
+      const r = Links.findLinks(matcher, textOf(c.d)).find((x) => c.off > x.s && c.off < x.e);
+      if (r) { ed.blur(); entryCard(r.id); }
+    });
+
+    // ---- Screen ----
+    async function menu() {
+      const v = await actionSheet(book.title, [
+        { label: 'How screenplay typing works', icon: 'film', value: 'help' },
+        { label: 'Page view', sub: 'Standard screenplay pages', icon: 'pages', value: 'pages' },
+        { label: 'Add characters and places to the vault', icon: 'vault', value: 'vault' },
+        { label: 'Title page details', icon: 'edit', value: 'details' },
+        { label: 'Version history', icon: 'undo', value: 'history' },
+        { label: mode === 'draft' ? 'Switch to Revise mode (spell check on)' : 'Switch to Draft mode (no corrections)', icon: 'pencil', value: 'mode' },
+        { sep: true }, { label: 'Options', icon: 'setup', value: 'options' }]);
+      if (v === 'help') help();
+      else if (v === 'pages') { await saver.flush(); nav('#/pages/' + encodeURIComponent(book.id)); }
+      else if (v === 'vault') { await saver.flush(); await scriptToVault(book.id); matcher = Links.build(await DB.listNoteMeta()); paintLinks(); }
+      else if (v === 'details') bookDetails(book.id, true);
+      else if (v === 'history') { await saver.flush(); nav('#/history/' + encodeURIComponent(id)); }
+      else if (v === 'mode') { await saver.flush(); await DB.setSetting('writeMode', mode === 'draft' ? 'revise' : 'draft'); route(); }
+      else if (v === 'options') optionsMenu(book.id);
+    }
+    async function help() {
+      const c = caret();
+      await openDialog((done) => [h('h2', null, 'Typing a screenplay'),
+        h('ul', { class: 'sp-help' },
+          h('li', null, h('b', null, 'Each line is one element: '), 'scene heading, action, character, parenthetical, dialogue or transition. Writer lays each one out where it belongs on the page.'),
+          h('li', null, h('b', null, 'Enter '), 'starts the next element: after a scene heading comes action; after a character name comes dialogue; after dialogue comes action. Enter on an empty line after dialogue starts a new character.'),
+          h('li', null, h('b', null, 'Tab '), '(on a keyboard) or the buttons at the top change the element you are on. In dialogue, Tab makes a parenthetical.'),
+          h('li', null, h('b', null, 'Type INT. or EXT. '), 'at the start of a line and it becomes a scene heading.'),
+          h('li', null, 'Names in your vault are linked, just like in books. "Add characters and places to the vault" makes entries for everyone who speaks and every place in a scene heading.')),
+        h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(null) }, 'Got it'))]);
+      const last = blocks().length - 1;
+      if (c) setCaret(c.i, c.off); else setCaret(last, textOf(blocks()[last]).length);
+    }
+    setBar({ title: book.title, back: () => goBack(bookHash(book.id)),
+      actions: [stateEl, undoBtn, redoBtn, iconBtn('pages', 'Page view', async () => { await saver.flush(); nav('#/pages/' + encodeURIComponent(book.id)); }), iconBtn('more', 'Screenplay tools', menu)] });
+    const paper = h('div', { class: 'paper sp-paper' }, ed, h('div', { class: 'page-foot' }, pagesEl, todayEl));
+    if (wide) {
+      view.className = 'write-main desk sp-main';
+      view.replaceChildren(h('div', { class: 'desk-grid sp-grid' },
+        h('aside', { class: 'side side-left' }, h('div', { class: 'side-head' }, h('a', { class: 'side-book', href: bookHash(book.id), onclick: (e) => { e.preventDefault(); nav(bookHash(book.id)); } }, book.title)),
+          h('div', { class: 'side-label' }, 'Scenes'), sceneList),
+        h('section', { class: 'desk-center' }, bar, paper)));
+    } else {
+      view.className = 'write-main sp-main';
+      view.replaceChildren(bar, paper);
+    }
+
+    // ---- Start ----
+    let els = Script.parse(ch.body);
+    let startAt = null;
+    if (!els.length || (els.length === 1 && /^FADE IN:?$/i.test(els[0].text))) { els = els.concat([{ t: 'scene', text: '' }]); startAt = els.length - 1; }
+    render(els.map((e) => ({ t: e.t, text: e.text })));
+    urBtns(); counts(); paintLinks();
+    if (pendingFind && pendingFind.s != null) {
+      let k = 0; els.forEach((e, j) => { if (e.at != null && e.at <= pendingFind.s) k = j; });
+      setCaret(k, 0); pendingFind = null;
+    } else if (writeReturn && writeReturn.chapterId === id) {
+      setCaret(writeReturn.i || 0, writeReturn.off || 0); window.scrollTo(0, writeReturn.scroll || 0);
+    } else if (startAt != null) setCaret(startAt, 0);
+    writeReturn = null;
+    if (!(await DB.getSetting('sp:helped'))) { DB.setSetting('sp:helped', true); setTimeout(help, 400); }
+    let snapText = ch.body;
+    if (ch.body) DB.addSnapshot(ch, 'auto').catch(() => {});
+    const snapTimer = setInterval(() => { const b = Script.serialize(elems()); if (b !== snapText) { snapText = b; DB.addSnapshot({ id, book_id: book.id, title: ch.title, body: b }, 'auto'); } }, 15 * 60e3);
+    leave = async () => {
+      const c = caret();
+      writeReturn = { chapterId: id, i: c ? c.i : 0, off: c ? c.off : 0, scroll: window.scrollY };
+      document.removeEventListener('selectionchange', updateBar);
+      clearInterval(snapTimer);
+      currentFlush = null;
+      if (self.CSS && CSS.highlights) for (const k of ['character', 'place', 'thing', 'note']) CSS.highlights.delete('lk-' + k);
+      await saver.stop();
+      const b = Script.serialize(elems());
+      if (b !== snapText) DB.addSnapshot({ id, book_id: book.id, title: ch.title, body: b }, 'auto').catch(() => {});
+    };
+  }
+
   // ---- Undo and redo ----
   // The browser forgets its own undo history whenever the app changes the text (Format, Describe
   // later, Replace…), so the editor keeps its own: every change, typed or not, can be undone.
@@ -2165,6 +2604,150 @@
     return { s, pages, pageW, pageH, steps, run, fontsReady, font: "'" + (Fmt.FONTS[s.font] || Fmt.FONTS.times).css + "', serif" };
   }
 
+  // ---- Screenplay pages: US Letter, Courier 12, 1.5" left margin, ~55 lines a page ----
+  // Same shape as paginator() so Page view and PDF export can use either.
+  function scriptPaginator(book, holder, opts) {
+    opts = opts || {};
+    const s = Object.assign(Fmt.settings(book), { page: 'letter', font: 'courier', size: 12, spacing: 1, margin: 1, pageNumbers: true });
+    const DPI = 96, pageW = 8.5 * DPI, pageH = 11 * DPI;
+    const top = DPI, bottom = DPI, left = 1.5 * DPI, right = DPI;
+    const contentH = pageH - top - bottom;
+    const scale = opts.scale || 1, flip = !!opts.flip;
+    const pages = [];
+    let content = null, pending = null;
+    const d = Fmt.details(book);
+    function newPage(isTitle) {
+      const wrap = h('div', { class: 'pv-wrap', style: 'width:' + pageW * scale + 'px;height:' + pageH * scale + 'px' });
+      const page = h('div', { class: 'pv-page spp', style: 'width:' + pageW + 'px;height:' + pageH + 'px;padding:' + top + 'px ' + right + 'px ' + bottom + 'px ' + left + 'px;transform:scale(' + scale + ')' });
+      content = h('div', { class: 'pv-content spp-content', style: 'height:' + contentH + 'px' });
+      page.append(content);
+      // Page numbers top right, from page 2 of the script (the title page has none).
+      const num = pages.filter((x) => !x.title).length + 1;
+      if (!isTitle && num > 1) page.append(h('div', { class: 'spp-num' }, num + '.'));
+      wrap.append(page);
+      const item = flip ? h('div', { class: 'pv-slide' }, wrap) : wrap;
+      holder.append(item);
+      const rec = { item, ch: null, at: 0, n: pages.length + 1, title: !!isTitle };
+      pages.push(rec);
+      pending = isTitle ? null : rec;
+    }
+    const fits = () => content.scrollHeight <= contentH + 1;
+    const node = (t, text, chId, at, extra) => h('div', { class: 'spp-el spp-' + t + (extra ? ' ' + extra : ''), 'data-ch': chId || '', 'data-at': at || 0 }, Script.UPPER.has(t) ? text.toUpperCase() : text);
+    function place(n, chId, at) { content.append(n); if (pending) { pending.ch = chId; pending.at = at || 0; pending = null; } }
+    // Try a group of elements on this page; true if it fit.
+    function tryGroup(nodes) {
+      nodes.forEach((n) => content.append(n));
+      if (fits()) return true;
+      nodes.forEach((n) => n.remove());
+      return false;
+    }
+    // Split text at sentence ends so the first part fits with `before` nodes already placed.
+    function splitFit(t, text, chId, at, cls) {
+      const cuts = [];
+      text.replace(/[.!?…]["”’)]*\s+/g, (m, k) => { cuts.push(k + m.length); return m; });
+      let best = -1;
+      for (let k = 0; k < cuts.length; k++) {
+        const n = node(t, text.slice(0, cuts[k]).trim(), chId, at, cls);
+        content.append(n);
+        const ok = fits();
+        n.remove();
+        if (ok) best = k; else break;
+      }
+      return best < 0 ? null : [text.slice(0, cuts[best]).trim(), text.slice(cuts[best]).trim()];
+    }
+    function steps(chapters) {
+      const q = [];
+      // Title page: title a third of the way down, "Written by", the writer; contact details bottom left.
+      q.push(() => {
+        newPage(true);
+        content.append(h('div', { class: 'spp-titlepage' }, h('div', { class: 'spp-title' }, book.title.toUpperCase()), h('div', null, 'Written by'), h('div', null, d.author || '')),
+          d.contact ? h('div', { class: 'spp-contact' }, ...d.contact.split('\n').map((l) => h('div', null, l))) : null);
+        newPage();
+      });
+      for (const c of chapters) {
+        const els = Script.parse(c.body);
+        for (let i = 0; i < els.length; i++) {
+          const e = els[i];
+          if (e.t === 'character') {
+            // A speech: the name, parentheticals and dialogue stay together; long speeches break with (MORE) / (CONT'D).
+            const group = [e];
+            while (els[i + 1] && (els[i + 1].t === 'paren' || els[i + 1].t === 'dialogue')) group.push(els[++i]);
+            q.push(() => speech(group, c.id));
+          } else if (e.t === 'scene') {
+            const next = els[i + 1];
+            q.push(() => {
+              // Keep a scene heading with at least the start of what follows.
+              const nodes = [node('scene', e.text, c.id, e.at)];
+              if (next && next.t === 'action') nodes.push(node('action', next.text.split(/(?<=[.!?])\s+/)[0], c.id, next.at));
+              const ok = content.childNodes.length ? tryGroup(nodes) : true;
+              nodes.forEach((n) => n.remove());
+              if (!ok) newPage();
+              place(node('scene', e.text, c.id, e.at), c.id, e.at);
+            });
+          } else {
+            q.push(() => {
+              const n = node(e.t, e.text, c.id, e.at);
+              content.append(n);
+              if (fits()) { n.remove(); place(n, c.id, e.at); return; }
+              n.remove();
+              if (e.t === 'action') {
+                const sp = splitFit('action', e.text, c.id, e.at);
+                if (sp) { place(node('action', sp[0], c.id, e.at), c.id, e.at); newPage(); place(node('action', sp[1], c.id, e.at, 'top'), c.id, e.at); return; }
+              }
+              newPage(); place(node(e.t, e.text, c.id, e.at), c.id, e.at);
+            });
+          }
+        }
+      }
+      return q;
+    }
+    function speech(group, chId) {
+      const name = group[0].text;
+      const nodes = group.map((x) => node(x.t, x.text, chId, x.at));
+      if (tryGroup(nodes)) { if (pending) { pending.ch = chId; pending.at = group[0].at; pending = null; } return; }
+      // Break inside the speech: as many lines as fit, then (MORE); next page continues with NAME (CONT'D).
+      const placed = [node('character', name, chId, group[0].at)];
+      content.append(placed[0]);
+      let k = 1, rest = null;
+      for (; k < group.length; k++) {
+        const x = group[k];
+        const n = node(x.t, x.text, chId, x.at);
+        const more = node('paren', '(MORE)', chId, x.at, 'more');
+        content.append(n, more);
+        if (fits()) { more.remove(); placed.push(n); continue; }
+        n.remove(); more.remove();
+        if (x.t === 'dialogue') {
+          content.append(more);
+          const sp = splitFit('dialogue', x.text, chId, x.at);
+          more.remove();
+          if (sp) { const a = node('dialogue', sp[0], chId, x.at); content.append(a); placed.push(a); rest = sp[1]; k++; }
+        }
+        break;
+      }
+      const spokeHere = placed.length > 1;
+      if (!spokeHere) { placed.forEach((n) => n.remove()); newPage(); nodes.forEach((n) => content.append(n)); if (pending) { pending.ch = chId; pending.at = group[0].at; pending = null; } return; }
+      content.append(node('paren', '(MORE)', chId, group[0].at, 'more'));
+      if (pending) { pending.ch = chId; pending.at = group[0].at; pending = null; }
+      newPage();
+      const cont = /\(CONT['’]D\)/i.test(name) ? name : name.replace(/\s*$/, '') + " (CONT'D)";
+      place(node('character', cont, chId, group[0].at, 'top'), chId, group[0].at);
+      if (rest) content.append(node('dialogue', rest, chId, group[k - 1].at));
+      for (; k < group.length; k++) content.append(node(group[k].t, group[k].text, chId, group[k].at));
+    }
+    async function run(q, isStale, onTick) {
+      while (q.length) {
+        if (isStale && isStale()) return false;
+        const t0 = performance.now();
+        while (q.length && performance.now() - t0 < 30) q.shift()();
+        if (onTick) onTick();
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      return true;
+    }
+    async function fontsReady() { if (document.fonts) { try { await document.fonts.load("16px 'Courier Prime'"); await document.fonts.load("bold 16px 'Courier Prime'"); } catch (e) { /* fallback */ } } }
+    return { s, pages, pageW, pageH, steps, run, fontsReady, font: "'Courier Prime', 'Courier New', monospace" };
+  }
+
   // ---- Page view (#/pages/:bookId): the book as finished pages ----
   let pvZoom = 1; // scroll mode: 1 = fit the screen width
   async function showPages(bookId, token, ebook) {
@@ -2173,6 +2756,7 @@
     const back = () => goBack(bookHash(bookId));
     if (!book) { setBar({ title: 'Not found', back }); view.replaceChildren(h('div', { class: 'notice' }, 'This book no longer exists.')); return; }
     let s = Fmt.settings(book);
+    if (kindOf(book) === 'screenplay') { s = Object.assign({}, s, { page: 'letter' }); ebook = false; }
     let P = Fmt.PAGES[s.page] || Fmt.PAGES.letter;
     if (ebook) {
       // Ebook preview: pages the size of an e-reader screen, with adjustable text size, like a reading app.
@@ -2205,7 +2789,7 @@
     view.className = 'pages-main';
     view.replaceChildren(holder, footer);
 
-    const L = paginator(book, track, { scale, flip, settings: s, page: P, ebook: !!ebook });
+    const L = kindOf(book) === 'screenplay' ? scriptPaginator(book, track, { scale, flip }) : paginator(book, track, { scale, flip, settings: s, page: P, ebook: !!ebook });
     view.style.setProperty('--pv-font', L.font);
     const pages = L.pages;
     const q = L.steps(chapters);
@@ -2520,7 +3104,7 @@
   }
 
   // ---- Book details and front matter: author, copyright, dedication, cover… ----
-  async function bookDetails(bookId) {
+  async function bookDetails(bookId, script) {
     const book = await DB.getBook(bookId);
     const d = Fmt.details(book);
     const saved = await DB.getSetting('authorName');
@@ -2540,10 +3124,12 @@
       }
       drawCover();
       const form = h('form', { class: 'details-form', onsubmit: (e) => { e.preventDefault(); const x = Object.fromEntries(new FormData(form)); x.cover = cover; done(x); } },
-        h('h2', null, 'Book details'),
-        h('p', { class: 'sub' }, 'These make the title page, copyright page, dedication and back pages in Page view, PDF, Word and ebook exports. Leave anything blank to skip it.'),
-        ...f('subtitle', 'Subtitle', d.subtitle),
-        ...f('author', 'Author name (or pen name)', d.author || saved, 'Your name'),
+        h('h2', null, script ? 'Title page' : 'Book details'),
+        h('p', { class: 'sub' }, script ? 'The title page says "Written by" your name, with your contact details in the corner, the way producers expect.' : 'These make the title page, copyright page, dedication and back pages in Page view, PDF, Word and ebook exports. Leave anything blank to skip it.'),
+        ...(script ? [] : f('subtitle', 'Subtitle', d.subtitle)),
+        ...f('author', script ? 'Written by' : 'Author name (or pen name)', d.author || saved, 'Your name'),
+        ...(script ? f('contact', 'Contact details (bottom of the title page)', d.contact, 'Name\nemail@example.com · phone\nAgent or manager', 4) : []),
+        ...(script ? [] : [
         ...f('copyright', 'Copyright line', d.copyright, 'Copyright © ' + new Date().getFullYear() + ' Your Name. All rights reserved.', 2),
         ...f('isbn', 'ISBN (if you have one)', d.isbn),
         ...f('dedication', 'Dedication', d.dedication, 'For…', 2),
@@ -2551,7 +3137,7 @@
         ...f('about', 'About the author (at the back)', d.about, '', 3),
         ...f('contact', 'Your contact details (for the manuscript you send to agents)', d.contact, 'Name\nStreet address\nCity, State ZIP\nemail@example.com · phone', 4),
         h('label', { class: 'lbl' }, 'Cover (for the ebook)'), coverBox,
-        h('p', { class: 'sub' }, 'Ebook stores like a cover 1600 × 2560 pixels or bigger.'),
+        h('p', { class: 'sub' }, 'Ebook stores like a cover 1600 × 2560 pixels or bigger.')]),
         h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn secondary', onclick: () => done(null) }, 'Cancel'), h('button', { class: 'btn' }, 'Save')));
       return [form];
     });

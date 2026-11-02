@@ -448,7 +448,7 @@
     };
   }
 
-  const EXTS = ['docx', 'epub', 'txt', 'md', 'markdown', 'text', 'pdf', 'zip', 'scriv'];
+  const EXTS = ['docx', 'epub', 'txt', 'md', 'markdown', 'text', 'pdf', 'zip', 'scriv', 'fountain', 'spmd', 'fdx'];
 
   // ---------- Scrivener projects ----------
   // RTF to Writer's plain text: paragraphs, **bold** and _italic_ kept; everything else dropped.
@@ -556,7 +556,14 @@
     const base = String(name || 'Untitled').replace(/\.[a-z0-9]+$/i, '').replace(/[_-]+/g, ' ').trim();
     const isZip = bytes.length > 4 && bytes[0] === 0x50 && bytes[1] === 0x4b;
     let out;
-    if (kind === 'zip' || kind === 'scriv') out = await readScrivenerZip(bytes);
+    if (kind === 'fountain' || kind === 'spmd') {
+      const text = new TextDecoder().decode(bytes);
+      const m = /^title\s*:\s*(.+)$/im.exec(text.split(/\n\s*\n/)[0] || '');
+      out = { title: m ? m[1].trim() : '', chapters: [{ title: 'Script', body: Script.serialize(Script.parse(text)) }], kind: 'screenplay' };
+    } else if (kind === 'fdx') {
+      const f = Script.fromFdx(new TextDecoder().decode(bytes));
+      out = { title: f.title === f.title.toUpperCase() ? f.title.toLowerCase().replace(/(^|\s)\S/g, (x) => x.toUpperCase()) : f.title, chapters: [{ title: 'Script', body: Script.serialize(f.els) }], kind: 'screenplay' };
+    } else if (kind === 'zip' || kind === 'scriv') out = await readScrivenerZip(bytes);
     else if (kind === 'docx' || (isZip && !kind)) out = await fromDocx(bytes);
     else if (kind === 'epub') out = await fromEpub(bytes);
     else if (kind === 'pdf' || (bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46)) out = await fromPdf(bytes);

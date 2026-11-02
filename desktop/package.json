@@ -95,6 +95,20 @@
         "description": "Markdown file",
         "role": "Editor",
         "rank": "Alternate"
+      },
+      {
+        "ext": "fountain",
+        "name": "Fountain screenplay",
+        "description": "Fountain screenplay",
+        "role": "Editor",
+        "rank": "Owner"
+      },
+      {
+        "ext": "fdx",
+        "name": "Final Draft screenplay",
+        "description": "Final Draft screenplay",
+        "role": "Editor",
+        "rank": "Alternate"
       }
     ]
   }

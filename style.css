@@ -702,3 +702,72 @@ body.locked > *:not(.lock-screen):not(#toast):not(dialog) { visibility: hidden; 
 .lock-box .btn { width: 100%; }
 .lock-screen.shake .lock-box { animation: shake .35s; }
 @keyframes shake { 25% { transform: translateX(-8px); } 50% { transform: translateX(8px); } 75% { transform: translateX(-4px); } }
+
+/* ---- Front page ---- */
+main.home-main { max-width: 760px; padding: 8px 0 60px; }
+.home-q { text-align: center; font-size: 1.6rem; margin: 28px 16px 18px; }
+.choices { display: grid; gap: 12px; padding: 0 12px 12px; }
+@media (min-width: 700px) { .choices { grid-template-columns: 1fr 1fr; } }
+.choice { display: flex; align-items: center; gap: 14px; padding: 20px 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: var(--fg); text-align: left; font: inherit; min-height: 120px; }
+.choice:active { background: var(--press); }
+.choice > svg:last-child { width: 22px; height: 22px; color: var(--muted); flex: none; }
+.choice-icon { width: 56px; height: 56px; border-radius: 14px; display: grid; place-items: center; background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); flex: none; }
+.choice-icon svg { width: 30px; height: 30px; }
+.choice-text { flex: 1; display: flex; flex-direction: column; gap: 3px; }
+.choice-text b { font-size: 1.25rem; }
+.choice-text span { color: var(--fg); font-size: .92rem; }
+.choice-text small { color: var(--muted); font-size: .82rem; }
+.cast { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 4px 16px; }
+.scene-row .num { width: 2em; color: var(--muted); font-weight: 700; flex: none; }
+.scene-row .t { font-family: 'Courier Prime', monospace; }
+
+/* ---- Screenplay editor ---- */
+.sp-bar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: 6px; }
+.sp-bar .sp-type { flex: 1 0 auto; min-height: 40px; padding: 0 10px; font-size: .85rem; }
+.sp-bar .sp-type.on { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+.sp-hint { margin-left: auto; color: var(--muted); font-size: .78rem; white-space: nowrap; align-self: center; }
+.sp-paper { padding-top: 22px; }
+.sp-editor { font-family: 'Courier Prime', 'Courier New', monospace; font-size: 15px; line-height: 1.25; outline: none; min-height: 60vh; padding-bottom: 30vh; caret-color: var(--accent); max-width: 6.2in; margin: 0 auto; }
+@media (min-width: 700px) { .sp-editor { font-size: 16px; } }
+.sp-el { margin: 1.25em 0 0; min-height: 1.25em; white-space: pre-wrap; overflow-wrap: break-word; }
+.sp-el:first-child { margin-top: 0; }
+.sp-scene { text-transform: uppercase; font-weight: 700; }
+.sp-character { text-transform: uppercase; margin-left: 36.7%; }
+.sp-paren { margin: 0 0 0 26.7%; max-width: 40%; }
+.sp-dialogue { margin: 0 0 0 16.7%; max-width: 58.3%; }
+.sp-transition { text-transform: uppercase; text-align: right; }
+.sp-centered { text-align: center; }
+.sp-el:has(> br:only-child)::before { color: var(--muted); opacity: .55; pointer-events: none; float: left; }
+.sp-scene:has(> br:only-child)::before { content: "INT. PLACE - DAY"; }
+.sp-action:has(> br:only-child)::before { content: "What we see…"; }
+.sp-character:has(> br:only-child)::before { content: "NAME"; }
+.sp-dialogue:has(> br:only-child)::before { content: "What they say…"; }
+.sp-paren:has(> br:only-child)::before { content: "(how they say it)"; }
+.sp-transition:has(> br:only-child)::before { content: "CUT TO:"; float: right; }
+::highlight(lk-character) { color: #b8730a; text-decoration: underline; text-decoration-thickness: 1.5px; }
+::highlight(lk-place) { color: #0d8a72; text-decoration: underline; }
+::highlight(lk-thing) { color: #7b4fc9; text-decoration: underline; }
+::highlight(lk-note) { color: var(--link); text-decoration: underline; }
+.sp-grid { grid-template-columns: 240px minmax(0, 1fr) !important; }
+.sp-main .chap-item .ct { font-family: 'Courier Prime', monospace; font-size: .8rem; }
+.sp-help { padding-left: 1.2em; line-height: 1.5; }
+.sp-help li { margin-bottom: 8px; }
+
+/* ---- Screenplay pages ---- */
+.pv-page.spp { font-family: 'Courier Prime', 'Courier New', monospace; font-size: 16px; line-height: 16px; }
+.spp-content { position: relative; }
+.spp-el { margin-top: 16px; white-space: pre-wrap; overflow-wrap: break-word; }
+.spp-el:first-child, .spp-el.top { margin-top: 0; }
+.spp-scene { font-weight: 700; }
+.spp-character { margin-left: 2.2in; }
+.spp-paren { margin: 0 0 0 1.6in; width: 2in; }
+.spp-dialogue { margin: 0 0 0 1in; width: 3.5in; }
+.spp-paren.more { margin-left: 2.2in; }
+.spp-transition { text-align: right; }
+.spp-centered { text-align: center; }
+.spp-character + .spp-paren, .spp-character + .spp-dialogue, .spp-paren + .spp-dialogue, .spp-dialogue + .spp-paren, .spp-dialogue + .spp-dialogue { margin-top: 0; }
+.spp-num { position: absolute; top: .5in; right: 1in; }
+.spp-titlepage { text-align: center; padding-top: 3in; }
+.spp-titlepage div { margin-bottom: 16px; }
+.spp-title { text-decoration: underline; margin-bottom: 48px !important; }
+.spp-contact { position: absolute; left: 0; bottom: 0; }
