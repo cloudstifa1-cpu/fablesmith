@@ -135,6 +135,26 @@ public class MainActivity extends Activity {
         public void saveFileBase64(String name, String type, String base64) {
             askWhereToSave(name, type, Base64.decode(base64, Base64.DEFAULT));
         }
+
+        /** Opens Android's print screen for the laid-out pages; choose "Save as PDF" there. */
+        @JavascriptInterface
+        public void printPdf(final String name, final double widthIn, final double heightIn) {
+            runOnUiThread(new Runnable() { @Override public void run() {
+                try {
+                    android.print.PrintManager pm = (android.print.PrintManager) getSystemService(PRINT_SERVICE);
+                    android.print.PrintDocumentAdapter ad = web.createPrintDocumentAdapter(name);
+                    android.print.PrintAttributes.MediaSize size = new android.print.PrintAttributes.MediaSize(
+                        "writer_page", "Book page", (int) Math.round(widthIn * 1000), (int) Math.round(heightIn * 1000));
+                    android.print.PrintAttributes attrs = new android.print.PrintAttributes.Builder()
+                        .setMediaSize(size)
+                        .setMinMargins(android.print.PrintAttributes.Margins.NO_MARGINS)
+                        .build();
+                    pm.print(name, ad, attrs);
+                } catch (Exception e) {
+                    Toast.makeText(MainActivity.this, "Couldn't open the PDF screen.", Toast.LENGTH_LONG).show();
+                }
+            }});
+        }
     }
 
     private void askWhereToSave(final String name, final String type, final byte[] data) {

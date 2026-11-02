@@ -1,6 +1,7 @@
 // Writer for Windows and Mac. Runs the same app as the phone version, from
 // files packed inside the program (no internet needed, nothing is uploaded).
-const { app, BrowserWindow, protocol, net, shell, Menu } = require('electron');
+const { app, BrowserWindow, protocol, net, shell, Menu, ipcMain, dialog } = require('electron');
+const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
 
@@ -18,7 +19,7 @@ function createWindow() {
     title: 'Writer',
     autoHideMenuBar: true,
     icon: path.join(ROOT, 'icons', 'icon-512.png'),
-    webPreferences: { contextIsolation: true, sandbox: true, spellcheck: true },
+    webPreferences: { contextIsolation: true, sandbox: true, spellcheck: true, preload: path.join(__dirname, 'preload.js') },
   });
   // Links to websites open in the normal browser, never inside the app.
   win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
@@ -42,6 +43,16 @@ if (!app.requestSingleInstanceLock()) {
     } else {
       Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: 'editMenu' }, { role: 'viewMenu' }]));
     }
+    // Export as PDF: print the laid-out pages (page size comes from the book's page setup).
+    ipcMain.handle('print-pdf', async (e, name) => {
+      const win = BrowserWindow.fromWebContents(e.sender);
+      const data = await e.sender.printToPDF({ preferCSSPageSize: true, printBackground: true, margins: { top: 0, bottom: 0, left: 0, right: 0 } });
+      const safe = name.replace(/[\\/:*?"<>|]+/g, '').trim() || 'book';
+      const r = await dialog.showSaveDialog(win, { defaultPath: safe + '.pdf', filters: [{ name: 'PDF', extensions: ['pdf'] }] });
+      if (r.canceled || !r.filePath) return false;
+      fs.writeFileSync(r.filePath, data);
+      return true;
+    });
     createWindow();
     app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
   });

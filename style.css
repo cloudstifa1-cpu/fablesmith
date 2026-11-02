@@ -453,3 +453,15 @@ main.pages-main:has(.pv-flip) { padding-bottom: 0; overflow: hidden; }
 
 /* ---- Described passages: link back to their questions ---- */
 .ds { text-decoration: underline dotted var(--ds); text-decoration-thickness: 2px; text-underline-offset: 4px; }
+
+/* ---- PDF export: only the laid-out pages print ---- */
+#print-root { position: absolute; left: -20000px; top: 0; visibility: hidden; pointer-events: none; }
+@media print {
+  html, body { background: #fff !important; display: block !important; margin: 0; }
+  body > *:not(#print-root) { display: none !important; }
+  #print-root { display: block; position: static; visibility: visible; }
+  #print-root .pv-wrap { box-shadow: none; overflow: hidden; break-after: page; page-break-after: always; }
+  #print-root .pv-wrap:last-child { break-after: auto; page-break-after: auto; }
+  #print-root .pv-page { transform: none !important; }
+  #print-root .pv-ph { background: none; }
+}

@@ -335,6 +335,7 @@
       { label: 'Page view', sub: 'See it as finished pages', icon: 'pages', value: 'pages' },
       { label: 'Page setup', sub: 'Page size, font, spacing, margins', icon: 'setup', value: 'setup' },
       { label: 'Rename', icon: 'edit', value: 'rename' },
+      { label: 'Export as PDF', sub: 'Looks exactly like Page view', icon: 'pages', value: 'pdf' },
       { label: 'Export to Word (.docx)', icon: 'word', value: 'docx' },
       { label: 'Export as text (.txt)', icon: 'download', value: 'txt' },
       { label: 'Delete book', icon: 'trash', value: 'delete', danger: true },
@@ -344,6 +345,8 @@
     else if (v === 'rename') {
       const t = await askText({ title: 'Rename book', value: b.title });
       if (t && t !== b.title) { await DB.updateBook(b.id, { title: t }); route(); }
+    } else if (v === 'pdf') {
+      await exportPdf(b.id);
     } else if (v === 'docx' || v === 'txt') {
       await exportBook(b.id, v);
     } else if (v === 'delete') {
@@ -351,6 +354,34 @@
       if (!ok) return;
       await DB.deleteBook(b.id);
       if (parse().name === 'library') route(); else replace('#/');
+    }
+  }
+
+  // PDF: lay the book out on real pages (the same engine as Page view) in a hidden
+  // area that only shows when printing, then hand it to the device's "save as PDF".
+  async function exportPdf(bookId) {
+    const [book, chapters] = await Promise.all([DB.getBook(bookId), DB.bookChapters(bookId)]);
+    if (!book) return;
+    const old = document.getElementById('print-root'); if (old) old.remove();
+    const oldStyle = document.getElementById('print-page'); if (oldStyle) oldStyle.remove();
+    const s = Fmt.settings(book), P = Fmt.PAGES[s.page] || Fmt.PAGES.letter;
+    const root = h('div', { id: 'print-root' });
+    document.body.append(root);
+    document.head.append(h('style', { id: 'print-page' }, '@page { size: ' + P.w + 'in ' + P.h + 'in; margin: 0; }'));
+    toast('Making your PDF…');
+    const L = paginator(book, root, { scale: 1 });
+    root.style.setProperty('--pv-font', L.font);
+    await L.fontsReady();
+    await L.run(L.steps(chapters));
+    hideToast();
+    const name = safeName(book.title);
+    if (self.AndroidApp && AndroidApp.printPdf) {
+      AndroidApp.printPdf(name, P.w, P.h);   // Android's print screen: choose "Save as PDF"
+    } else if (self.WriterDesktop && WriterDesktop.printPdf) {
+      const ok = await WriterDesktop.printPdf(name);
+      if (ok) toast('PDF saved.');
+    } else {
+      window.print();
     }
   }
 
@@ -529,6 +560,7 @@
         h('button', { class: 'btn secondary side-btn', onclick: addChapter }, icon('plus'), 'New chapter'),
         h('div', { class: 'side-foot' }, totalEl,
           h('button', { class: 'text-btn', onclick: () => { pagesFrom = id; nav('#/pages/' + encodeURIComponent(book.id)); } }, icon('pages'), 'Page view'),
+          h('button', { class: 'text-btn', onclick: () => exportPdf(book.id) }, icon('pages'), 'Export as PDF'),
           h('button', { class: 'text-btn', onclick: () => exportBook(book.id, 'docx') }, icon('word'), 'Export to Word')));
       bookTotal = () => { totalEl.textContent = plural(total + DB.words(ta.value), 'word') + ' in this book'; };
       view.className = 'write-main desk';
