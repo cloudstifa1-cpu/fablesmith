@@ -10,10 +10,20 @@
 (function () {
   'use strict';
 
-  const TYPES = ['scene', 'action', 'character', 'paren', 'dialogue', 'transition', 'centered'];
-  const LABEL = { scene: 'Scene heading', action: 'Action', character: 'Character', paren: 'Parenthetical', dialogue: 'Dialogue', transition: 'Transition', centered: 'Centered' };
+  const TYPES = ['scene', 'shot', 'action', 'character', 'paren', 'dialogue', 'transition', 'centered'];
+  const LABEL = { scene: 'Scene heading', shot: 'Shot (camera angle)', action: 'Action', character: 'Character', paren: 'Parenthetical', dialogue: 'Dialogue', transition: 'Transition', centered: 'Centered' };
+  // Camera angles and shots, written in capitals on their own line ("CLOSE ON MARA").
+  const SHOTS = [
+    ['Close', [['CLOSE ON ', 'Close on someone or something'], ['CLOSE UP - ', 'Close-up'], ['EXTREME CLOSE UP - ', 'Extreme close-up: eyes, a hand, a detail'], ['INSERT - ', 'A detail: a note, a phone screen, a key']]],
+    ['Wide', [['WIDE SHOT', 'The whole space'], ['ESTABLISHING SHOT', 'Where we are, before the scene starts'], ['AERIAL SHOT', 'From above: drone or helicopter'], ['FULL SHOT', 'Someone head to toe']]],
+    ['People', [['MEDIUM SHOT', 'Waist up'], ['TWO SHOT', 'Two people in frame'], ['OVER THE SHOULDER - ', 'Past one person to another'], ['POV - ', 'What a character sees'], ['REVERSE ANGLE', 'The other side of the conversation']]],
+    ['Angle', [['ANGLE ON ', 'A new angle on someone or something'], ['LOW ANGLE', 'Looking up: power, size'], ['HIGH ANGLE', 'Looking down: smallness, danger'], ['DUTCH ANGLE', 'Tilted: unease']]],
+    ['Movement', [['TRACKING SHOT', 'Moving alongside'], ['PUSH IN', 'Moving closer'], ['PULL BACK', 'Moving away, revealing more'], ['PAN TO ', 'Turning to something'], ['HANDHELD', 'Shaky, in the moment']]],
+    ['Back and time', [['BACK TO SCENE', 'After a close-up or insert'], ['MOMENTS LATER', 'A little time has passed'], ['CONTINUOUS', 'No time has passed'], ['SERIES OF SHOTS', 'Quick moments in a row'], ['MONTAGE', 'Time passing in pieces']]],
+  ];
+  const SHOT_RE = /^(?:CLOSE ON|CLOSE UP|CLOSEUP|EXTREME CLOSE|ECU\b|INSERT\b|WIDE SHOT|WIDE ON|ESTABLISHING|AERIAL|FULL SHOT|MEDIUM SHOT|MED\. SHOT|TWO SHOT|OVER THE SHOULDER|OTS\b|POV\b|.+'S POV|REVERSE ANGLE|ANGLE ON|LOW ANGLE|HIGH ANGLE|DUTCH ANGLE|TRACKING|PUSH IN|PULL BACK|PAN TO|HANDHELD|BACK TO SCENE|MOMENTS LATER|CONTINUOUS|SERIES OF SHOTS|MONTAGE|ON [A-Z])/;
   const SCENE_RE = /^(?:INT|EXT|EST|INT\.?\/EXT|I\/E)(?:[.\s])/i;
-  const UPPER = new Set(['scene', 'character', 'transition']);
+  const UPPER = new Set(['scene', 'shot', 'character', 'transition']);
   const isCaps = (t) => /[A-Z]/.test(t) && t === t.toUpperCase();
 
   // ---- Fountain text → elements [{ t, text, at }] (at = where the element starts in the text) ----
@@ -37,6 +47,7 @@
       const at = offs[start] + (para[0].length - para[0].trimStart().length);
       if (/^\.[^.]/.test(first)) { out.push({ t: 'scene', text: first.slice(1).trim(), at }); para.slice(1).forEach((l, k) => out.push({ t: 'action', text: l.trim(), at: offs[start + k + 1] })); continue; }
       if (SCENE_RE.test(first) && para.length === 1) { out.push({ t: 'scene', text: first, at }); continue; }
+      if (para.length === 1 && isCaps(first) && SHOT_RE.test(first) && !/TO:$/.test(first)) { out.push({ t: 'shot', text: first, at }); continue; }
       if (/^>.*<$/.test(first)) { out.push({ t: 'centered', text: first.slice(1, -1).trim(), at }); continue; }
       if (/^>/.test(first) || (para.length === 1 && isCaps(first) && /TO:$/.test(first))) { out.push({ t: 'transition', text: first.replace(/^>\s*/, ''), at }); continue; }
       if (/^!/.test(first)) { para.forEach((l, k) => out.push({ t: 'action', text: (k ? l : l.replace(/^!/, '')).trim(), at: offs[start + k] })); continue; }
@@ -64,6 +75,7 @@
       let line;
       switch (e.t) {
         case 'scene': line = SCENE_RE.test(t) ? t : '.' + t; break;
+        case 'shot': line = t; break; // a capitals line on its own reads as a shot
         case 'character': line = isCaps(t) ? t : '@' + t; break;
         case 'paren': line = /^\(.*\)$/.test(t) ? t : '(' + t.replace(/^\(|\)$/g, '') + ')'; break;
         case 'transition': line = /TO:$/.test(t) ? t : '> ' + t; break;
@@ -79,9 +91,9 @@
   }
 
   // What comes next after pressing Enter (Final Draft's habits).
-  const NEXT = { scene: 'action', action: 'action', character: 'dialogue', paren: 'dialogue', dialogue: 'action', transition: 'scene', centered: 'action' };
+  const NEXT = { scene: 'action', shot: 'action', action: 'action', character: 'dialogue', paren: 'dialogue', dialogue: 'action', transition: 'scene', centered: 'action' };
   // Tab cycles through these.
-  const CYCLE = ['action', 'character', 'transition', 'scene'];
+  const CYCLE = ['action', 'character', 'transition', 'scene', 'shot'];
 
   // Who speaks and where scenes happen, for the vault.
   function characters(els) {
@@ -99,7 +111,7 @@
   }
   // A rough page count: about 55 lines a page in standard format.
   function estimatePages(els) {
-    const W = { scene: 57, action: 57, character: 38, paren: 25, dialogue: 33, transition: 57, centered: 57 };
+    const W = { scene: 57, shot: 57, action: 57, character: 38, paren: 25, dialogue: 33, transition: 57, centered: 57 };
     let lines = 0;
     for (const e of els) {
       if (e.t !== 'paren' && e.t !== 'dialogue') lines++; // the blank line before
@@ -109,7 +121,7 @@
   }
 
   // ---- Final Draft (.fdx) ----
-  const FDX_TYPE = { scene: 'Scene Heading', action: 'Action', character: 'Character', paren: 'Parenthetical', dialogue: 'Dialogue', transition: 'Transition', centered: 'Action' };
+  const FDX_TYPE = { scene: 'Scene Heading', shot: 'Shot', action: 'Action', character: 'Character', paren: 'Parenthetical', dialogue: 'Dialogue', transition: 'Transition', centered: 'Action' };
   const xesc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   function toFdx(title, author, els, contact) {
     const p = (type, text, extra) => '<Paragraph Type="' + type + '"' + (extra || '') + '><Text>' + xesc(text) + '</Text></Paragraph>\n';
@@ -128,7 +140,7 @@
     const doc = new DOMParser().parseFromString(xmlText, 'application/xml');
     const content = doc.querySelector('FinalDraft > Content') || doc.querySelector('Content');
     if (!content) throw new Error('That Final Draft file could not be read.');
-    const MAP = { 'scene heading': 'scene', action: 'action', character: 'character', parenthetical: 'paren', dialogue: 'dialogue', transition: 'transition', shot: 'scene', general: 'action' };
+    const MAP = { 'scene heading': 'scene', action: 'action', character: 'character', parenthetical: 'paren', dialogue: 'dialogue', transition: 'transition', shot: 'shot', general: 'action' };
     const els = [];
     for (const p of content.querySelectorAll(':scope > Paragraph')) {
       const type = MAP[(p.getAttribute('Type') || '').toLowerCase()] || 'action';
@@ -142,5 +154,5 @@
     return { title, els };
   }
 
-  self.Script = { TYPES, LABEL, NEXT, CYCLE, UPPER, SCENE_RE, parse, serialize, characters, locations, estimatePages, toFdx, fromFdx };
+  self.Script = { TYPES, LABEL, NEXT, CYCLE, UPPER, SCENE_RE, SHOTS, SHOT_RE, parse, serialize, characters, locations, estimatePages, toFdx, fromFdx };
 })();

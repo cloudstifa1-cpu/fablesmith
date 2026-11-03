@@ -64,6 +64,7 @@
     board: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="7" rx="1.5"/><rect x="14" y="4" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="6" rx="1.5"/><rect x="14" y="14" width="7" height="6" rx="1.5"/></svg>',
     grip: '<svg viewBox="0 0 24 24"><path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" stroke-width="3"/></svg>',
     lock: '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>',
+    camera: '<svg viewBox="0 0 24 24"><rect x="3" y="7" width="13" height="10" rx="2"/><path d="M16 11l5-3v8l-5-3"/></svg>',
     film: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>',
     timer: '<svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6"/></svg>',
     stop: '<svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></svg>',
@@ -1854,7 +1855,7 @@
   const speakable = (t) => t.replace(/\[DESCRIBE[^\]]*\]/g, ' ').replace(/\*\*|(^|\s)_|_(?=\s|[.,;:!?]|$)/g, '$1').replace(/^\s*(#{1,2}|>|[•◦▪–➤✓☐☑\-*]|\d{1,3}[.)]|[a-zA-Z][.)])\s+/gm, '').replace(/\*\s*\*\s*\*/g, ' ').trim();
 
   // ---- Screenplay editor: one line per element, laid out like a script while you type ----
-  const SP_KEYS = { scene: 'Scene', action: 'Action', character: 'Character', paren: '(Paren)', dialogue: 'Dialogue', transition: 'Transition' };
+  const SP_KEYS = { scene: 'Scene', shot: 'Shot', action: 'Action', character: 'Character', paren: '(Paren)', dialogue: 'Dialogue', transition: 'Transition' };
   async function showScriptEditor(ch, book, chapters, metas, token) {
     const id = ch.id;
     const wide = isWide();
@@ -1867,7 +1868,7 @@
     const ed = h('div', { class: 'sp-editor', contenteditable: 'true', spellcheck: mode === 'revise' ? 'true' : 'false', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Screenplay' });
     const typeBtns = {};
     const keepSel = (e) => e.preventDefault();
-    const bar = h('div', { class: 'toolbar sp-bar' }, ...Object.keys(SP_KEYS).map((t) => (typeBtns[t] = h('button', { class: 'tool sp-type', onmousedown: keepSel, onpointerdown: keepSel, onclick: () => setType(t), title: Script.LABEL[t] }, SP_KEYS[t]))),
+    const bar = h('div', { class: 'toolbar sp-bar' }, ...Object.keys(SP_KEYS).map((t) => (typeBtns[t] = h('button', { class: 'tool sp-type', onmousedown: keepSel, onpointerdown: keepSel, onclick: () => (t === 'shot' ? shotSheet() : setType(t)), title: t === 'shot' ? 'Pick a camera shot' : Script.LABEL[t] }, SP_KEYS[t]))),
       wide ? h('span', { class: 'sp-hint' }, 'Tab: change element · Enter: next') : null);
     const pagesEl = h('span');
     const todayEl = h('button', { class: 'today-foot', onclick: () => nav('#/goals') });
@@ -1931,6 +1932,110 @@
       changed();
     }
     function insertAfter(i, t, text) { const nb = block(t, text); const d = blocks()[i]; d.after(nb); return nb; }
+
+    // ---- Cast tray (names in this scene, one tap to write them) and camera shots ----
+    let lastCaret = null, trayMode = null;
+    const tray = h('div', { class: 'sp-tray', role: 'toolbar', 'aria-label': 'Names and camera shots' });
+    // Where the cursor is, even after a menu took it away for a moment.
+    function here() {
+      const c = caret();
+      if (c) return c;
+      if (!lastCaret) return null;
+      setCaret(lastCaret.i, lastCaret.off);
+      return caret();
+    }
+    // Names: who speaks in this scene first, then everyone else in the script, then the vault's characters.
+    function castFor(i) {
+      const bs = blocks();
+      let a = i; while (a > 0 && bs[a].dataset.t !== 'scene') a--;
+      let z = i + 1; while (z < bs.length && bs[z].dataset.t !== 'scene') z++;
+      const clean = (t) => t.toUpperCase().replace(/\s*\((V\.O\.|O\.S\.|O\.C\.|CONT['’]D)\)/g, '').trim();
+      const inScene = [], all = new Map();
+      bs.forEach((d, k) => {
+        if (d.dataset.t !== 'character') return;
+        const n = clean(textOf(d)); if (!n) return;
+        if (k >= a && k < z && !inScene.includes(n)) inScene.push(n);
+        all.set(n, (all.get(n) || 0) + 1);
+      });
+      const others = [...all].sort((x, y) => y[1] - x[1]).map((x) => x[0]).filter((n) => !inScene.includes(n));
+      const vault = metas.filter((m) => m.type === 'character').map((m) => ((m.aliases || []).find((x) => x === x.toUpperCase()) || m.title).toUpperCase())
+        .filter((n) => !inScene.includes(n) && !others.includes(n));
+      return { inScene, others: others.concat(vault) };
+    }
+    function renderTray() {
+      let c = caret() || (lastCaret && { i: lastCaret.i, d: blocks()[lastCaret.i] });
+      if (!c || !c.d) { const bs = blocks(); c = { i: bs.length - 1, d: bs[bs.length - 1] }; } // nothing chosen yet: the end of the script
+      if (!c.d) return;
+      const t = c.d.dataset.t, prev = blocks()[c.i - 1];
+      // On an empty line right after a scene heading or a shot: offer camera shots first.
+      const auto = !textOf(c.d).trim() && prev && (prev.dataset.t === 'scene' || prev.dataset.t === 'shot') ? 'shots' : 'people';
+      const mode = trayMode || auto;
+      const chip = (label, fn, cls, title) => h('button', { class: 'chip sp-chip' + (cls ? ' ' + cls : ''), title: title || label, onmousedown: keepSel, onpointerdown: keepSel, onclick: fn }, label);
+      const out = [h('button', { class: 'chip sp-chip cam' + (mode === 'shots' ? ' on' : ''), title: 'Camera shots', 'aria-label': 'Camera shots', onmousedown: keepSel, onpointerdown: keepSel, onclick: () => { trayMode = mode === 'shots' ? 'people' : 'shots'; renderTray(); } }, icon('camera'))];
+      if (mode === 'shots') {
+        for (const [label, txt] of [['Establishing', 'ESTABLISHING SHOT'], ['Wide', 'WIDE SHOT'], ['Close on…', 'CLOSE ON '], ['Angle on…', 'ANGLE ON '], ['POV…', 'POV - '], ['Insert…', 'INSERT - '], ['Two shot', 'TWO SHOT'], ['Back to scene', 'BACK TO SCENE']]) out.push(chip(label, () => insertShot(txt), 'shot'));
+        out.push(chip('All shots…', shotSheet, 'more'));
+      } else {
+        const { inScene, others } = castFor(c.i);
+        if (!inScene.length && !others.length) out.push(h('span', { class: 'sp-tray-hint' }, t === 'character' ? 'Type a name once; after that it shows up here to tap.' : 'Names you use show up here. Tap one to start their line.'));
+        inScene.forEach((n) => out.push(chip(n, () => insertName(n), 'here')));
+        if (inScene.length && others.length) out.push(h('span', { class: 'sp-tray-sep' }));
+        others.slice(0, 30).forEach((n) => out.push(chip(n, () => insertName(n))));
+        if (t === 'character' || t === 'dialogue' || t === 'paren') for (const x of ['(V.O.)', '(O.S.)', "(CONT'D)"]) out.push(chip(x, () => addExt(x), 'ext', 'Add ' + x + ' to the name'));
+      }
+      tray.replaceChildren(...out);
+    }
+    // Tap a name: it becomes the next speaker, and the cursor waits on their dialogue line.
+    function insertName(name) {
+      const c = here(); if (!c) return;
+      record();
+      const t = c.d.dataset.t, text = textOf(c.d);
+      if (t === 'shot' || (t === 'action' && text.trim() && c.off < text.length)) {
+        // In a shot ("CLOSE ON ") or in the middle of action, the name goes in where the cursor is.
+        const nt = text.slice(0, c.off) + name + text.slice(c.off);
+        c.d.replaceWith(block(t, nt)); setCaret(c.i, c.off + name.length); trayMode = null; changed(); return;
+      }
+      let at;
+      if (!text.trim() || t === 'character') { c.d.replaceWith(block('character', name)); at = c.i; }
+      else { insertAfter(c.i, 'character', name); at = c.i + 1; }
+      const next = blocks()[at + 1];
+      if (next && (next.dataset.t === 'dialogue' || next.dataset.t === 'paren') && !textOf(next).trim()) setCaret(at + 1, 0);
+      else { insertAfter(at, 'dialogue', ''); setCaret(at + 1, 0); }
+      trayMode = null; changed();
+    }
+    function addExt(x) {
+      const c = here(); if (!c) return;
+      let k = c.i; while (k >= 0 && blocks()[k].dataset.t !== 'character') k--;
+      if (k < 0) return;
+      const d = blocks()[k], t = textOf(d).replace(/\s*\((V\.O\.|O\.S\.|O\.C\.|CONT['’]D)\)/gi, '').trim();
+      record();
+      d.replaceWith(block('character', t + ' ' + x));
+      setCaret(c.i, c.off); changed();
+    }
+    // A camera shot on its own line. Shots that need a subject ("CLOSE ON …") wait for you to type or tap a name.
+    function insertShot(txt) {
+      const c = here(); if (!c) return;
+      record();
+      let at;
+      if (!textOf(c.d).trim()) { c.d.replaceWith(block('shot', txt)); at = c.i; } else { insertAfter(c.i, 'shot', txt); at = c.i + 1; }
+      if (/\s$|- $/.test(txt)) { setCaret(at, txt.length); trayMode = 'people'; }
+      else { insertAfter(at, 'action', ''); setCaret(at + 1, 0); trayMode = null; }
+      changed();
+    }
+    async function shotSheet() {
+      const c = here(); if (c) lastCaret = { i: c.i, off: c.off };
+      const items = [];
+      Script.SHOTS.forEach(([group, list], gi) => { if (gi) items.push({ sep: true }); list.forEach(([txt, sub]) => items.push({ label: txt.replace(/\s*-?\s*$/, '').replace(/ ON$/, ' ON …'), sub: group + ' · ' + sub, icon: 'camera', value: txt })); });
+      const v = await actionSheet('Camera shots', items);
+      if (v) insertShot(v); else if (lastCaret) setCaret(lastCaret.i, lastCaret.off);
+    }
+    // Keep the tray just above the phone's keyboard.
+    const placeTray = () => {
+      const vv = window.visualViewport;
+      const kb = vv ? Math.max(0, innerHeight - vv.height - vv.offsetTop) : 0;
+      tray.style.bottom = kb + 'px';
+    };
+    if (window.visualViewport) { visualViewport.addEventListener('resize', placeTray); visualViewport.addEventListener('scroll', placeTray); }
     ed.addEventListener('keydown', (e) => {
       const k = e.key;
       if ((e.ctrlKey || e.metaKey) && !e.altKey) {
@@ -2070,8 +2175,10 @@
       for (const k in sets) CSS.highlights.set('lk-' + k, new Highlight(...sets[k]));
     }, 250);
     function changed() { saver.changed(); counts(); paintLinks(); updateBar(); urBtns(); }
+    const trayLater = debounce(renderTray, 120);
     function updateBar() {
       const c = caret();
+      if (c) { if (!lastCaret || lastCaret.i !== c.i) trayMode = null; lastCaret = { i: c.i, off: c.off }; trayLater(); }
       const t = c ? c.d.dataset.t : null;
       for (const k in typeBtns) typeBtns[k].classList.toggle('on', k === t);
     }
@@ -2110,6 +2217,8 @@
           h('li', null, h('b', null, 'Enter '), 'starts the next element: after a scene heading comes action; after a character name comes dialogue; after dialogue comes action. Enter on an empty line after dialogue starts a new character.'),
           h('li', null, h('b', null, 'Tab '), '(on a keyboard) or the buttons at the top change the element you are on. In dialogue, Tab makes a parenthetical.'),
           h('li', null, h('b', null, 'Type INT. or EXT. '), 'at the start of a line and it becomes a scene heading.'),
+          h('li', null, h('b', null, 'The bar at the bottom '), 'shows the names in this scene (then everyone else). Tap a name and it becomes the next speaker, with the cursor ready for their line. (V.O.), (O.S.) and (CONT\'D) are there too.'),
+          h('li', null, h('b', null, 'Camera shots: '), 'the camera button at the bottom, or Shot at the top, lists angles like CLOSE ON, WIDE SHOT, POV and INSERT. Right after a scene heading, the bottom bar offers them on its own.'),
           h('li', null, 'Names in your vault are linked, just like in books. "Add characters and places to the vault" makes entries for everyone who speaks and every place in a scene heading.')),
         h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(null) }, 'Got it'))]);
       const last = blocks().length - 1;
@@ -2118,6 +2227,7 @@
     setBar({ title: book.title, back: () => goBack(bookHash(book.id)),
       actions: [stateEl, undoBtn, redoBtn, iconBtn('pages', 'Page view', async () => { await saver.flush(); nav('#/pages/' + encodeURIComponent(book.id)); }), iconBtn('more', 'Screenplay tools', menu)] });
     const paper = h('div', { class: 'paper sp-paper' }, ed, h('div', { class: 'page-foot' }, pagesEl, todayEl));
+    document.body.append(tray);
     if (wide) {
       view.className = 'write-main desk sp-main';
       view.replaceChildren(h('div', { class: 'desk-grid sp-grid' },
@@ -2134,7 +2244,7 @@
     let startAt = null;
     if (!els.length || (els.length === 1 && /^FADE IN:?$/i.test(els[0].text))) { els = els.concat([{ t: 'scene', text: '' }]); startAt = els.length - 1; }
     render(els.map((e) => ({ t: e.t, text: e.text })));
-    urBtns(); counts(); paintLinks();
+    urBtns(); counts(); paintLinks(); placeTray(); renderTray();
     if (pendingFind && pendingFind.s != null) {
       let k = 0; els.forEach((e, j) => { if (e.at != null && e.at <= pendingFind.s) k = j; });
       setCaret(k, 0); pendingFind = null;
@@ -2150,6 +2260,8 @@
       const c = caret();
       writeReturn = { chapterId: id, i: c ? c.i : 0, off: c ? c.off : 0, scroll: window.scrollY };
       document.removeEventListener('selectionchange', updateBar);
+      tray.remove();
+      if (window.visualViewport) { visualViewport.removeEventListener('resize', placeTray); visualViewport.removeEventListener('scroll', placeTray); }
       clearInterval(snapTimer);
       currentFlush = null;
       if (self.CSS && CSS.highlights) for (const k of ['character', 'place', 'thing', 'note']) CSS.highlights.delete('lk-' + k);

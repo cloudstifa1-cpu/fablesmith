@@ -771,3 +771,21 @@ main.home-main { max-width: 760px; padding: 8px 0 60px; }
 .spp-titlepage div { margin-bottom: 16px; }
 .spp-title { text-decoration: underline; margin-bottom: 48px !important; }
 .spp-contact { position: absolute; left: 0; bottom: 0; }
+
+/* ---- Screenplay: shots and the cast tray ---- */
+.sp-shot { text-transform: uppercase; }
+.sp-shot:has(> br:only-child)::before { content: "CLOSE ON …"; }
+.spp-shot { text-transform: uppercase; }
+.sp-tray { position: fixed; left: 0; right: 0; bottom: 0; z-index: 25; display: flex; align-items: center; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 7px 10px max(7px, env(safe-area-inset-bottom)); background: var(--surface); border-top: 1px solid var(--line); box-shadow: 0 -4px 14px rgba(0,0,0,.08); }
+.sp-tray::-webkit-scrollbar { display: none; }
+.sp-chip { flex: none; min-height: 38px; padding: 0 14px; font: 600 .85rem 'Courier Prime', 'Courier New', monospace; letter-spacing: .02em; }
+.sp-chip.here { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--surface)); }
+.sp-chip.cam { padding: 0 10px; display: inline-flex; align-items: center; }
+.sp-chip.cam svg { width: 20px; height: 20px; }
+.sp-chip.cam.on { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+.sp-chip.ext, .sp-chip.more { font-family: system-ui, sans-serif; color: var(--muted); }
+.sp-tray-sep { flex: none; width: 1px; height: 24px; background: var(--line); margin: 0 2px; }
+.sp-tray-hint { flex: none; color: var(--muted); font-size: .82rem; padding: 0 4px; white-space: nowrap; }
+.sp-main .sp-editor { padding-bottom: 40vh; }
+@media (min-width: 1000px) { .sp-tray { left: 240px; } }
+body.locked .sp-tray { display: none; }
