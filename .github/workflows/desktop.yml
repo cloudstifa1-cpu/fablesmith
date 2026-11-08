@@ -49,26 +49,15 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: npm run dist:${{ matrix.target }}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: writer-${{ matrix.target }}
-          path: |
-            desktop/dist/*.exe
-            desktop/dist/*.dmg
-          if-no-files-found: error
-
-  release:
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: out
-          merge-multiple: true
+      # Upload straight to the release (no artifact storage, which has a quota).
       - name: Publish to the desktop-latest release
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release view desktop-latest >/dev/null 2>&1 || gh release create desktop-latest --title "Fablesmith for Windows and Mac" --notes "Latest desktop builds of Fablesmith." --prerelease
-          gh release upload desktop-latest out/* --clobber
+          gh release view desktop-latest >/dev/null 2>&1 || gh release create desktop-latest --title "Fablesmith for Windows and Mac" --notes "Latest desktop builds of Fablesmith." --prerelease || true
+          shopt -s nullglob
+          files=(desktop/dist/*.exe desktop/dist/*.dmg)
+          [ ${#files[@]} -gt 0 ] || { echo "No installer was made"; exit 1; }
+          gh release upload desktop-latest "${files[@]}" --clobber
