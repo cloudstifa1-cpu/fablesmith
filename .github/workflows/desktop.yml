@@ -35,7 +35,14 @@ jobs:
         run: bash tools/build-web.sh desktop/app
       - name: Install Electron
         working-directory: desktop
-        run: npm ci --no-audit --no-fund
+        shell: bash
+        # The Electron download host sometimes times out; try a few times.
+        run: |
+          for i in 1 2 3 4 5; do
+            npm ci --no-audit --no-fund && exit 0
+            echo "Install failed (try $i), waiting before trying again"; sleep 90
+          done
+          exit 1
       - name: Package
         working-directory: desktop
         shell: bash
