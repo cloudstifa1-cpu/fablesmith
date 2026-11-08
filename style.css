@@ -789,3 +789,7 @@ main.home-main { max-width: 760px; padding: 8px 0 60px; }
 .sp-main .sp-editor { padding-bottom: 40vh; }
 @media (min-width: 1000px) { .sp-tray { left: 240px; } }
 body.locked .sp-tray { display: none; }
+
+/* Back button at the top of a long window (Book details) */
+.dlg-head { display: flex; align-items: center; gap: 6px; margin: -6px 0 4px -8px; }
+.dlg-head h2 { margin: 0; }

@@ -487,9 +487,17 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (web.canGoBack()) web.goBack();
-        else super.onBackPressed();
+        // Close an open window in the app first; otherwise go back a page.
+        web.evaluateJavascript("(window.__writerBack && window.__writerBack()) ? 1 : 0", new android.webkit.ValueCallback<String>() {
+            @Override public void onReceiveValue(String r) {
+                if ("1".equals(r)) return;
+                if (web.canGoBack()) web.goBack();
+                else finishBack();
+            }
+        });
     }
+
+    private void finishBack() { super.onBackPressed(); }
 
     @Override
     protected void onSaveInstanceState(Bundle out) {

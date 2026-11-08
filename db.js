@@ -93,9 +93,10 @@
     return book;
   }
   // A new book with its chapters already filled in (used when opening a document).
-  async function createBookFrom(title, chapters, kind) {
+  async function createBookFrom(title, chapters, kind, source) {
     const now = Date.now();
     const book = { id: uid(), title: clean(title, 'Untitled book'), kind: kind === 'screenplay' ? 'screenplay' : 'book', created: now, updated: now, lastChapter: null };
+    if (source) book.source = String(source);
     const list = (chapters && chapters.length ? chapters : [{ title: 'Chapter 1', body: '' }]).map((c, i) => ({
       id: uid(), book_id: book.id, title: String(c.title || ''), body: String(c.body || ''), order: i, created: now, updated: now,
     }));

@@ -180,6 +180,14 @@
 
   // ---- Dialogs ----
   const dlg = $('dlg');
+  function backIcon() {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg'); svg.setAttribute('viewBox', '0 0 24 24');
+    const path = document.createElementNS(ns, 'path'); path.setAttribute('d', 'M15 18l-6-6 6-6'); svg.appendChild(path);
+    return svg;
+  }
+  // The phone's Back button closes an open window first, instead of leaving the page under it.
+  self.__writerBack = () => { if (dlg.open) { dlg.close(); return true; } return false; };
   function openDialog(build, { sheet = false } = {}) {
     return new Promise((resolve) => {
       let value = null;
@@ -552,7 +560,19 @@
   async function openDocument(name, bytes) {
     let doc;
     try { doc = await Books.read(name, bytes); } catch (e) { toast(e.message || 'Fablesmith couldn\'t open that file.'); return; }
-    const b = await DB.createBookFrom(doc.title, doc.chapters, doc.kind);
+    // Already opened this file before? Offer the copy with your edits instead of making another one.
+    const key = String(name || '').toLowerCase();
+    const mine = (await DB.listBooks()).filter((x) => (x.source && x.source.toLowerCase() === key) || x.title === doc.title)
+      .sort((a, b) => (b.updated || 0) - (a.updated || 0));
+    if (mine.length) {
+      const have = mine[0];
+      const v = await actionSheet('You already have "' + have.title + '"', [
+        { label: 'Open my copy', sub: 'The one with your edits, changed ' + relTime(have.updated), icon: 'book', value: 'mine' },
+        { label: 'Make a new copy from the file', sub: 'Your edited copy stays in your shelf too', icon: 'upload', value: 'new' }]);
+      if (!v) return;
+      if (v === 'mine') { replace(bookHash(have.id)); return; }
+    }
+    const b = await DB.createBookFrom(doc.title, doc.chapters, doc.kind, name);
     await addImportedEntries(doc.entries);
     replace(bookHash(b.id));
     const isBook = /\.epub$/i.test(name);
@@ -3236,9 +3256,11 @@
       }
       drawCover();
       const form = h('form', { class: 'details-form', onsubmit: (e) => { e.preventDefault(); const x = Object.fromEntries(new FormData(form)); x.cover = cover; done(x); } },
-        h('h2', null, script ? 'Title page' : 'Book details'),
+        h('div', { class: 'dlg-head' },
+          h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Back', onclick: () => done(null) }, backIcon()),
+          h('h2', null, script ? 'Title page' : 'Book details')),
         h('p', { class: 'sub' }, script ? 'The title page says "Written by" your name, with your contact details in the corner, the way producers expect.' : 'These make the title page, copyright page, dedication and back pages in Page view, PDF, Word and ebook exports. Leave anything blank to skip it.'),
-        ...(script ? [] : f('subtitle', 'Subtitle', d.subtitle)),
+        ...(script ? [] : f('subtitle', 'Subtitle (a line under the title; most books leave this blank)', d.subtitle, 'e.g. A Novel')),
         ...f('author', script ? 'Written by' : 'Author name (or pen name)', d.author || saved, 'Your name'),
         ...(script ? f('contact', 'Contact details (bottom of the title page)', d.contact, 'Name\nemail@example.com · phone\nAgent or manager', 4) : []),
         ...(script ? [] : [
