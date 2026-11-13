@@ -39,6 +39,7 @@
     pin: '<svg viewBox="0 0 24 24"><path d="M12 21s7-6 7-11a7 7 0 0 0-14 0c0 5 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>',
     gem: '<svg viewBox="0 0 24 24"><path d="M6 4h12l3 5-9 11L3 9z"/><path d="M3 9h18"/></svg>',
     note: '<svg viewBox="0 0 24 24"><path d="M6 3h12v18H6z"/><path d="M9 8h6M9 12h6M9 16h3"/></svg>',
+    send: '<svg viewBox="0 0 24 24"><path d="M21 3L10 14"/><path d="M21 3l-7 18-4-7-7-4z"/></svg>',
     download: '<svg viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg>',
     upload: '<svg viewBox="0 0 24 24"><path d="M12 16V5M7 9l5-5 5 5M5 20h14"/></svg>',
     word: '<svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M9 11l1.5 6 1.5-4 1.5 4L15 11"/></svg>',
@@ -254,11 +255,12 @@
   }
   function replace(hash) { history.replaceState({ d: depth() }, '', hash); route(); }
   function parse() {
-    const m = location.hash.match(/^#\/(book|write|entry|pages|ebook|history|timeline|board)\/([^/?]+)/);
+    const m = location.hash.match(/^#\/(book|write|entry|pages|ebook|history|timeline|board|query|submissions)\/([^/?]+)/);
     if (m) return { name: m[1], id: decodeURIComponent(m[2]) };
     if (location.hash.startsWith('#/search')) return { name: 'search' };
     if (location.hash.startsWith('#/vault')) return { name: 'vault' };
     if (location.hash.startsWith('#/trash')) return { name: 'trash' };
+    if (location.hash.startsWith('#/submissions')) return { name: 'submissions' };
     if (location.hash.startsWith('#/sync')) return { name: 'sync' };
     if (location.hash.startsWith('#/goals')) return { name: 'goals' };
     if (location.hash.startsWith('#/map')) return { name: 'map' };
@@ -288,6 +290,8 @@
       else if (r.name === 'search') await showSearch(token);
       else if (r.name === 'vault') await showVault(token);
       else if (r.name === 'trash') await showTrash(token);
+      else if (r.name === 'submissions') await showSubmissions(r.id, token);
+      else if (r.name === 'query') await showQuery(r.id, token);
       else if (r.name === 'sync') await showSync(token);
       else if (r.name === 'goals') await showGoals(token);
       else if (r.name === 'map') await showMap(token);
@@ -422,9 +426,12 @@
       { label: 'Rename', icon: 'edit', value: 'rename' },
       { label: 'Article details', sub: 'Byline, subhead, your contact details, rights offered', icon: 'edit', value: 'details' },
       { label: 'Word goal and deadline', icon: 'target', value: 'goal' },
+      { label: 'Pitch letter', sub: 'Build the email you send an editor', icon: 'note', value: 'query' },
+      { label: 'Submissions', sub: 'Where you sent it, when, and what they said', icon: 'send', value: 'subs' },
       { label: 'Submission copy for editors (.docx)', sub: 'Standard article format: contact details, word count, byline, double spaced, ends with ###', icon: 'word', value: 'manuscript' },
       { label: 'Export as PDF', sub: 'Looks exactly like Page view', icon: 'pages', value: 'pdf' },
       { label: 'Export to Word (.docx)', icon: 'word', value: 'docx' },
+      { label: 'Copy for an editor (.docx)', sub: 'Your notes as comments; their edits come back as changes you accept or turn down', icon: 'edit', value: 'review' },
       { label: 'Export as text (.txt)', icon: 'download', value: 'txt' },
       { label: 'Move to Books', sub: 'Make it a book with chapters', icon: 'book', value: 'tobook' },
       { label: 'Delete article', icon: 'trash', value: 'delete', danger: true },
@@ -441,6 +448,9 @@
       { label: 'Export as PDF', sub: 'Looks exactly like Page view', icon: 'pages', value: 'pdf' },
       { label: 'Export to Word (.docx)', icon: 'word', value: 'docx' },
       { label: 'Manuscript for agents and publishers (.docx)', sub: 'Standard manuscript format: double spaced, title page, word count, page headers', icon: 'word', value: 'manuscript' },
+      { label: 'Copy for an editor (.docx)', sub: 'Your notes as comments; their edits come back as changes you accept or turn down', icon: 'edit', value: 'review' },
+      { label: 'Query letter and synopsis', sub: 'Build the letter agents ask for, and a one-page synopsis', icon: 'note', value: 'query' },
+      { label: 'Submissions', sub: 'Where you sent it, when, and what they said', icon: 'send', value: 'subs' },
       { label: 'Export as text (.txt)', icon: 'download', value: 'txt' },
       { label: 'Move to Articles', sub: 'For an essay, blog post or magazine piece: one piece, no chapters', icon: 'edit', value: 'toarticle' },
       { label: 'Delete book', icon: 'trash', value: 'delete', danger: true },
@@ -470,8 +480,12 @@
       nav('#/ebook/' + encodeURIComponent(b.id));
     } else if (v === 'manuscript') {
       await exportManuscript(b.id);
-    } else if (v === 'docx' || v === 'txt') {
+    } else if (v === 'docx' || v === 'txt' || v === 'review') {
       await exportBook(b.id, v);
+    } else if (v === 'query') {
+      nav('#/query/' + encodeURIComponent(b.id));
+    } else if (v === 'subs') {
+      nav('#/submissions/' + encodeURIComponent(b.id));
     } else if (v === 'toarticle' || v === 'tobook') {
       await moveKind(b, v === 'toarticle' ? 'article' : 'book');
     } else if (v === 'delete') {
@@ -592,13 +606,18 @@
     const key = String(name || '').toLowerCase();
     const mine = (await DB.listBooks()).filter((x) => (x.source && x.source.toLowerCase() === key) || x.title === doc.title)
       .sort((a, b) => (b.updated || 0) - (a.updated || 0));
+    const rv = doc.review || { changes: 0, comments: 0 };
+    const fromEditor = rv.changes || rv.comments;
+    const what = [rv.changes ? plural(rv.changes, 'suggested change') : '', rv.comments ? plural(rv.comments, 'comment') : ''].filter(Boolean).join(' and ');
     if (mine.length) {
       const have = mine[0];
       const v = await actionSheet('You already have "' + have.title + '"', [
+        fromEditor ? { label: 'Bring in the changes and comments', sub: what + ' go into your copy for you to accept or turn down', icon: 'edit', value: 'editor' } : null,
         { label: 'Open my copy', sub: 'The one with your edits, changed ' + relTime(have.updated), icon: 'book', value: 'mine' },
-        { label: 'Make a new copy from the file', sub: 'Your edited copy stays in your shelf too', icon: 'upload', value: 'new' }]);
+        { label: 'Make a new copy from the file', sub: 'Your edited copy stays in your shelf too', icon: 'upload', value: 'new' }].filter(Boolean));
       if (!v) return;
       if (v === 'mine') { replace(bookHash(have.id)); return; }
+      if (v === 'editor') { await bringInEditorCopy(have, doc, what); return; }
     }
     // Opened from the Articles shelf: it becomes an article (one piece, no chapters).
     const asArticle = parse().kind === 'article' && doc.kind !== 'screenplay';
@@ -606,7 +625,42 @@
     await addImportedEntries(doc.entries);
     replace(bookHash(b.id));
     const isBook = /\.epub$/i.test(name);
-    toast('Opened "' + b.title + '"' + (asArticle ? '.' : ': ' + plural(doc.chapters.length, 'chapter') + '.'), isBook ? { label: 'Read it', fn: () => nav('#/ebook/' + encodeURIComponent(b.id)) } : null);
+    toast('Opened "' + b.title + '"' + (asArticle ? '' : ': ' + plural(doc.chapters.length, 'chapter')) + (fromEditor ? '. It has ' + what + ' to go through.' : '.'), isBook ? { label: 'Read it', fn: () => nav('#/ebook/' + encodeURIComponent(b.id)) } : null);
+  }
+  // An editor sent your Word file back with tracked changes and comments: put them into your copy.
+  // Each chapter is matched by its title (or place); the old text is kept in Version history.
+  async function bringInEditorCopy(book, doc, what) {
+    const mine = await DB.bookChapters(book.id);
+    let theirs = doc.chapters;
+    if (isArticle(book) && theirs.length > 1) {
+      theirs = [{ title: book.title, body: theirs.map((c, i) => (i && c.title ? '# ' + c.title + '\n\n' : '') + c.body.trim()).join('\n\n'), notes: [].concat(...theirs.map((c) => c.notes || [])) }];
+    }
+    const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const nameOf = (c, i) => norm(c.title || 'Chapter ' + (i + 1));
+    const used = new Set();
+    let updated = 0, added = 0;
+    for (let i = 0; i < theirs.length; i++) {
+      const t = theirs[i];
+      let m = mine.find((c, k) => !used.has(c.id) && nameOf(c, k) === norm(t.title || 'Chapter ' + (i + 1)));
+      if (!m && theirs.length === mine.length && !used.has(mine[i].id)) m = mine[i];
+      if (isArticle(book) && !m) m = mine[0];
+      if (m) {
+        used.add(m.id);
+        if (m.body !== t.body) { await DB.addSnapshot(m, 'before-editor'); await DB.updateChapter(m.id, { body: t.body }); updated++; }
+        if (t.notes && t.notes.length) {
+          const have = (await DB.getSetting('notes:' + m.id)) || [];
+          const seen = new Set(have.map((n) => n.note + '\u0000' + n.text));
+          await DB.setSetting('notes:' + m.id, have.concat(t.notes.filter((n) => !seen.has(n.note + '\u0000' + n.text))));
+        }
+      } else {
+        const c = await DB.createChapter(book.id, t.title || 'Chapter ' + (mine.length + added + 1));
+        await DB.updateChapter(c.id, { body: t.body });
+        if (t.notes && t.notes.length) await DB.setSetting('notes:' + c.id, t.notes);
+        added++;
+      }
+    }
+    replace(bookHash(book.id));
+    toast('Brought in ' + what + (added ? ', and ' + plural(added, 'new chapter') : '') + '. Open a chapter to go through them; its old text is in Version history.');
   }
   async function pickDocument() {
     const f = await pickFile('.docx,.pdf,.epub,.txt,.md,.markdown,.zip,.fountain,.fdx,application/zip,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/epub+zip,text/plain,text/markdown');
@@ -649,12 +703,28 @@
   async function exportBook(bookId, kind) {
     const [book, chapters] = await Promise.all([DB.getBook(bookId), DB.bookChapters(bookId)]);
     if (!book) return;
-    if (kind === 'docx') {
-      download(safeName(book.title) + '.docx', Docx.build(book, chapters), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    if (kind === 'docx' || kind === 'review') {
+      // Notes and unfinished suggested changes: ask whether this copy is for an editor.
+      const notes = new Map();
+      for (const c of chapters) { const n = (await DB.getSetting('notes:' + c.id)) || []; if (n.length) notes.set(c.id, n); }
+      const pending = chapters.some((c) => Fmt.hasChanges(c.body));
+      if (kind === 'docx' && (notes.size || pending)) {
+        const v = await actionSheet('Which Word copy?', [
+          { label: 'Copy for an editor or beta reader', sub: 'Your notes as Word comments' + (pending ? ', suggested changes still marked' : '') + ', and Track Changes switched on', icon: 'edit', value: 'review' },
+          { label: 'Clean copy', sub: 'No notes' + (pending ? ', suggested changes accepted' : ''), icon: 'word', value: 'docx' }]);
+        if (!v) return;
+        kind = v;
+      }
+      if (kind === 'review') {
+        const author = Fmt.details(book).author || (await DB.getSetting('authorName')) || 'Author';
+        download(safeName(book.title) + ' - for review.docx', Docx.build(book, chapters, { review: { author, notes } }), DOCX);
+        toast('Made a copy for review. When it comes back with changes, open it in Fablesmith and choose "Bring in the changes and comments".');
+      } else download(safeName(book.title) + '.docx', Docx.build(book, chapters), DOCX);
     } else {
       let out = book.title + '\n';
-      if (isArticle(book)) { const d = Fmt.details(book); out += (d.subtitle ? d.subtitle + '\n' : '') + (d.author ? 'By ' + d.author + '\n' : '') + '\n' + chapters.map((c) => c.body).join('\n\n') + '\n'; }
-      else chapters.forEach((c, i) => { out += '\n\n' + chapterName(c, i) + '\n\n' + c.body + '\n'; });
+      if (isArticle(book)) { const d = Fmt.details(book); out += (d.subtitle ? d.subtitle + '\n' : '') + (d.author ? 'By ' + d.author + '\n' : '') + '\n' + chapters.map((c) => Fmt.accept(c.body)).join('\n\n') + '\n'; }
+      else chapters.forEach((c, i) => { out += '\n\n' + chapterName(c, i) + '\n\n' + Fmt.accept(c.body) + '\n'; });
       download(safeName(book.title) + '.txt', out, 'text/plain');
     }
   }
@@ -665,6 +735,7 @@
       { label: 'Import a Scrivener project', sub: 'Chapters, scenes, characters and places', icon: 'upload', value: 'scrivener' },
       { label: 'Options', sub: 'Light or dark, page markers, cursor pad', icon: 'setup', value: 'options' },
       { label: 'Goals and streaks', sub: 'Words a day, days in a row, book deadlines', icon: 'target', value: 'goals' },
+      { label: 'Submissions', sub: 'Agents, publishers and magazines you sent work to', icon: 'send', value: 'subs' },
       { label: 'Trash', sub: 'Deleted books, chapters and vault entries, kept ' + DB.TRASH_DAYS + ' days', icon: 'trash', value: 'trash' },
       { label: 'Backups and sync', sub: Sync.available ? 'Automatic backups, and syncing your phone and computer' : 'Save or restore a backup file', icon: 'download', value: 'sync' },
       { label: 'About Fablesmith and updates', sub: 'Version, and checking for a new one', icon: 'book', value: 'about' },
@@ -673,6 +744,8 @@
       pickDocument();
     } else if (v === 'trash') {
       nav('#/trash');
+    } else if (v === 'subs') {
+      nav('#/submissions');
     } else if (v === 'scrivener') {
       importScrivener();
     } else if (v === 'goals') {
@@ -714,7 +787,9 @@
       h('div', { class: 'book-tools' },
         h('button', { class: 'chip', onclick: () => nav('#/board/' + encodeURIComponent(book.id)) }, icon('board'), 'Outline board'),
         h('button', { class: 'chip', onclick: () => nav('#/timeline/' + encodeURIComponent(book.id)) }, icon('timeline'), 'Timeline'),
-        h('button', { class: 'chip', onclick: () => nav('#/pages/' + encodeURIComponent(book.id)) }, icon('pages'), 'Page view')),
+        h('button', { class: 'chip', onclick: () => nav('#/pages/' + encodeURIComponent(book.id)) }, icon('pages'), 'Page view'),
+        h('button', { class: 'chip', onclick: () => nav('#/query/' + encodeURIComponent(book.id)) }, icon('note'), 'Query letter'),
+        h('button', { class: 'chip', onclick: () => nav('#/submissions/' + encodeURIComponent(book.id)) }, icon('send'), 'Submissions')),
       bookGoalLine(book, total),
       h('div', { class: 'section-head' }, h('span', null, plural(chapters.length, 'chapter') + ' · ' + plural(total, 'word'))),
       h('div', { class: 'list' }, ...chapters.map((c, i) => h('div', { class: 'row chapter-row' },
@@ -934,6 +1009,7 @@
         h('button', { class: 'tool', onmousedown: keepSel, onpointerdown: keepSel, onclick: nextPlaceholder }, icon('jump'), phLabel),
         article ? tool('search', 'Find', () => openFind()) : tool('list', 'Chapters', jumpMenu),
         tool('vault', 'Vault', () => nav('#/vault')));
+    const changesBar = h('div', { class: 'changes-bar', hidden: true });
     const center = [
       toolbar,
       h('div', { class: 'paper' },
@@ -941,6 +1017,7 @@
           h('button', { class: 'mode-pill ' + mode, onclick: switchMode, title: 'Switch between Draft and Revise' }, mode === 'draft' ? 'Draft mode' : 'Revise mode', icon('downc')),
           ),
         fTitle,
+        changesBar,
         h('div', { class: 'editor' }, backdrop, markLayer, ta),
         h('div', { class: 'page-foot' }, pagesEl, todayEl, wordsEl)),
       article ? null : h('div', { class: 'chap-nav' },
@@ -1053,6 +1130,24 @@
           if (pos < d.e) marks.push({ s: pos, e: d.e, cls: 'mn' });
         }
       }
+      // Suggested changes from an editor: added words underlined green, removed words struck through red.
+      if (t.indexOf('{++') >= 0 || t.indexOf('{--') >= 0) {
+        const all = marks.slice().sort((a, b) => a.s - b.s);
+        const re = new RegExp(Fmt.CHANGE_RE.source, 'g');
+        let c;
+        while ((c = re.exec(t))) {
+          const cls = c[1] != null ? 'tc-ins' : 'tc-del';
+          const s0 = c.index, e0 = c.index + c[0].length;
+          let pos = s0;
+          for (const o of all) {
+            if (o.e <= pos || o.s >= e0) continue;
+            if (o.s > pos) marks.push({ s: pos, e: o.s, cls });
+            o.cls += ' ' + cls;
+            pos = Math.max(pos, o.e);
+          }
+          if (pos < e0) marks.push({ s: pos, e: e0, cls });
+        }
+      }
       marks.sort((a, b) => a.s - b.s || b.e - a.e);
       let html = '', pos = 0;
       const out = (a, b) => {
@@ -1080,7 +1175,81 @@
       todayEl.classList.toggle('met', !!dailyGoal && t >= dailyGoal);
       phLabel.textContent = '[ ] ' + (ta.value.match(Links.PH_RE) || []).length;
     }
-    function refresh() { paint(); counts(); showInChapter(); if (checks) checks.update(); }
+    function refresh() { paint(); counts(); showInChapter(); if (checks) checks.update(); updateChangesBar(); }
+
+    // ---- Suggested changes (from an editor's Word file) ----
+    function changeList() {
+      const out = [], v = ta.value, re = new RegExp(Fmt.CHANGE_RE.source, 'g');
+      let c;
+      while ((c = re.exec(v))) out.push({ s: c.index, e: c.index + c[0].length, ins: c[1] != null, text: c[1] != null ? c[1] : c[2] });
+      return out;
+    }
+    function updateChangesBar() {
+      const n = changeList().length;
+      const nn = notes.filter((x) => x.author).length;
+      changesBar.hidden = !n && !nn;
+      if (changesBar.hidden) return;
+      changesBar.replaceChildren(icon('edit'),
+        h('span', null, [n ? plural(n, 'suggested change') : '', nn ? plural(nn, 'comment') : ''].filter(Boolean).join(' and ') + ' from your editor'),
+        n ? h('button', { class: 'btn small', onclick: () => reviewChanges(0) }, 'Review') : h('button', { class: 'btn small secondary', onclick: notesMenu }, 'Read'));
+    }
+    function setChange(ch, keep) {
+      // keep = true: accept (added words stay, removed words go); false: turn it down.
+      const v = ta.value;
+      const put = keep === ch.ins ? ch.text : '';
+      ta.value = v.slice(0, ch.s) + put + v.slice(ch.e);
+      refresh(); saver.changed(); if (markers) markers.later(); updateUndoButtons();
+      return ch.s + put.length;
+    }
+    function showChange(ch) {
+      // Highlight it (like a search hit) and bring it into view above the review sheet.
+      hit = { s: ch.s, e: ch.e }; paint();
+      ta.setSelectionRange(ch.s, ch.s);
+      const c = caretRect(ta, ch.s);
+      if (c && (c.y < 160 || c.y > innerHeight * 0.4)) window.scrollBy(0, c.y - innerHeight * 0.22);
+    }
+    async function reviewChanges(start) {
+      let list = changeList();
+      if (!list.length) { toast('No suggested changes left.'); return; }
+      await saver.flush(); snapNow('before-review');
+      let i = Math.min(start || 0, list.length - 1);
+      const y0 = window.scrollY;
+      await openDialog((done) => {
+        const box = h('div', { class: 'review-box' });
+        const ctx = (ch) => {
+          const v = ta.value, a = Math.max(0, v.lastIndexOf('\n', ch.s - 1) + 1, ch.s - 90), b = Math.min(v.length, ch.e + 90);
+          const nl = v.indexOf('\n', ch.e);
+          const end = nl >= 0 && nl < b ? nl : b;
+          const plain = (s) => Fmt.accept(s).replace(/\*\*/g, '').replace(/(^|[^\w])_(?=\S)/g, '$1').replace(/(\S)_(?=[^\w]|$)/g, '$1');
+          return h('p', { class: 'review-ctx' }, (a > 0 && v[a - 1] !== '\n' ? '…' : '') + plain(v.slice(a, ch.s)),
+            h(ch.ins ? 'ins' : 'del', null, plain(ch.text)), plain(v.slice(ch.e, end)) + (end < v.length && v[end] !== '\n' ? '…' : ''));
+        };
+        const draw = () => {
+          list = changeList();
+          if (!list.length) { done(true); toast('All suggested changes are done.'); return; }
+          if (i >= list.length) i = list.length - 1;
+          const ch = list[i];
+          showChange(ch);
+          box.replaceChildren(
+            h('div', { class: 'review-head' }, h('b', null, (ch.ins ? 'Added' : 'Removed') + ' · ' + (i + 1) + ' of ' + list.length),
+              h('span', { class: 'review-nav' },
+                h('button', { class: 'icon-btn', 'aria-label': 'Previous change', disabled: i === 0, onclick: () => { i--; draw(); } }, icon('prev')),
+                h('button', { class: 'icon-btn', 'aria-label': 'Next change', disabled: i >= list.length - 1, onclick: () => { i++; draw(); } }, icon('next')))),
+            ctx(ch),
+            h('div', { class: 'btns' },
+              h('button', { class: 'btn secondary', onclick: () => { setChange(ch, false); draw(); } }, 'Turn down'),
+              h('button', { class: 'btn', onclick: () => { setChange(ch, true); draw(); } }, 'Accept')),
+            h('div', { class: 'review-all' },
+              h('button', { class: 'text-btn', onclick: async () => { const n = list.length; ta.value = Fmt.accept(ta.value); refresh(); saver.changed(); if (markers) markers.later(); updateUndoButtons(); done(true); toast('Accepted ' + plural(n, 'change') + '.'); } }, 'Accept all'),
+              h('button', { class: 'text-btn', onclick: async () => { const n = list.length; ta.value = Fmt.reject(ta.value); refresh(); saver.changed(); if (markers) markers.later(); updateUndoButtons(); done(true); toast('Turned down ' + plural(n, 'change') + '.'); } }, 'Turn down all'),
+              h('button', { class: 'text-btn', onclick: () => done(true) }, 'Close')));
+        };
+        draw();
+        return [h('h2', null, 'Suggested changes'), box, h('p', { class: 'sub' }, 'You can undo any of these. A copy from before you started is in Version history.')];
+      }, { sheet: true });
+      hit = null; paint();
+      if (!changeList().length) window.scrollTo(0, y0);
+    }
 
     const saver = autosave(async () => {
       await DB.updateChapter(id, { title: fTitle.value, body: ta.value });
@@ -1634,10 +1803,10 @@
         const box = h('textarea', { class: 'field describe-box', rows: 5, placeholder: 'A note to yourself: fix later, check a fact, an idea…' });
         box.value = n.note || '';
         setTimeout(() => box.focus(), 50);
-        return [h('h2', null, n.note ? 'Note' : 'Add a note'),
+        return [h('h2', null, n.author ? 'Comment from ' + n.author : n.note ? 'Note' : 'Add a note'),
           h('blockquote', { class: 'note-quote' }, n.text ? '“' + (n.text.length > 220 ? n.text.slice(0, 220) + '…' : n.text) + '”' : '(The words this note was on have changed.)'),
           box,
-          h('p', { class: 'sub' }, 'Notes are only for you. They never show up in Page view or exports.'),
+          h('p', { class: 'sub' }, 'Notes never show up in Page view or exports, except as comments in a Word copy you make for an editor.'),
           h('div', { class: 'btns' },
             n.note ? h('button', { class: 'btn secondary danger-text', onclick: () => done({ remove: true }) }, 'Delete note') : null,
             h('button', { class: 'btn secondary', onclick: () => done(null) }, 'Cancel'),
@@ -1660,7 +1829,7 @@
     }
     async function notesMenu() {
       if (!notes.length) { addNote(); return; }
-      const v = await actionSheet('Notes in this chapter', notes.map((n) => ({ label: n.note.length > 70 ? n.note.slice(0, 70) + '…' : n.note, sub: n.text ? '“' + (n.text.length > 60 ? n.text.slice(0, 60) + '…' : n.text) + '”' : 'The words it was on have changed', icon: 'note', value: n.id }))
+      const v = await actionSheet('Notes in this chapter', notes.map((n) => ({ label: (n.author ? n.author + ': ' : '') + (n.note.length > 70 ? n.note.slice(0, 70) + '…' : n.note), sub: n.text ? '“' + (n.text.length > 60 ? n.text.slice(0, 60) + '…' : n.text) + '”' : 'The words it was on have changed', icon: 'note', value: n.id }))
         .concat([{ sep: true }, { label: 'Add a note here', sub: 'On the selected words, or the sentence the cursor is in', icon: 'plus', value: '+' }]));
       if (!v) return;
       if (v === '+') addNote(); else goToNote(notes.find((n) => n.id === v));
@@ -3486,7 +3655,7 @@
   // ---- Version history (#/history/:chapterId) ----
   const SNAP_REASONS = {
     auto: 'Saved automatically', 'before-replace': 'Before Replace all', 'before-restore': 'Before going back to an older version',
-    sync: 'From your other device', 'before-sync': 'Before syncing', 'before-move': 'Before it became an article', 'before-restore-backup': 'Before restoring a backup',
+    sync: 'From your other device', 'before-sync': 'Before syncing', 'before-move': 'Before it became an article', 'before-review': 'Before reviewing suggested changes', 'before-editor': 'Before bringing in an editor\'s copy', 'before-restore-backup': 'Before restoring a backup',
   };
   async function showHistory(chId, token) {
     const ch = await DB.getChapter(chId);
@@ -3541,6 +3710,262 @@
   }
 
   // ---- Trash (#/trash) ----
+  // ---- Submissions: where each book or article went, when, and what came back ----
+  const SUB_KIND = { agent: 'Literary agent', publisher: 'Publisher', magazine: 'Magazine or website', contest: 'Contest or prize', other: 'Other' };
+  const SUB_WHAT = ['Query letter', 'Query and sample pages', 'Query, synopsis and sample pages', 'Partial manuscript', 'Full manuscript', 'Pitch', 'Full article', 'Other'];
+  const SUB_STATUS = {
+    waiting: ['Waiting', '#8a6d1f'], requested: ['Asked for more', '#2f6db3'], accepted: ['Offer or yes', '#1d7a3a'],
+    declined: ['Declined', '#9a3a32'], noreply: ['No reply', '#6b6b6b'], withdrawn: ['Withdrawn', '#6b6b6b'],
+  };
+  const daysSince = (d) => (d ? Math.floor((new Date(DB.dayKey()) - new Date(d)) / 864e5) : 0);
+  const niceDate = (d) => { if (!d) return ''; const x = new Date(d + 'T12:00:00'); return isNaN(x) ? d : x.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }); };
+  async function listSubs(bookId) {
+    const all = (await DB.settingsWithPrefix('sub:')).map((x) => x.value).filter((x) => x && !x.deleted);
+    return all.filter((x) => !bookId || x.bookId === bookId).sort((a, b) => (b.sent || '').localeCompare(a.sent || '') || (b.at || 0) - (a.at || 0));
+  }
+  const saveSub = (x) => DB.setSetting('sub:' + x.id, Object.assign(x, { at: Date.now() }));
+  const nudgeDue = (x) => (x.status === 'waiting' || x.status === 'requested') && x.sent && daysSince(x.sent) >= (Number(x.followUp) || 60);
+
+  async function showSubmissions(bookId, token) {
+    const book = bookId ? await DB.getBook(bookId) : null;
+    const [subs, books] = await Promise.all([listSubs(bookId), DB.listBooks()]);
+    if (stale(token)) return;
+    const titles = new Map(books.map((b) => [b.id, b.title]));
+    setBar({ title: book ? 'Submissions · ' + book.title : 'Submissions', back: () => goBack(book ? bookHash(book.id) : '#/'),
+      actions: [iconBtn('plus', 'Add a submission', () => editSub(null, book))] });
+    let filter = 'all';
+    const listEl = h('div', { class: 'list' });
+    const counts = {};
+    for (const x of subs) counts[x.status] = (counts[x.status] || 0) + 1;
+    const due = subs.filter(nudgeDue).length;
+    const queries = subs.filter((x) => x.status !== 'withdrawn').length;
+    const good = (counts.requested || 0) + (counts.accepted || 0);
+    const chips = h('div', { class: 'chip-row sub-filters' });
+    const drawChips = () => chips.replaceChildren(
+      ...[['all', 'All · ' + subs.length]].concat(due ? [['due', 'Follow up · ' + due]] : [], Object.keys(SUB_STATUS).filter((k) => counts[k]).map((k) => [k, SUB_STATUS[k][0] + ' · ' + counts[k]]))
+        .map(([k, label]) => h('button', { class: 'chip' + (filter === k ? ' on' : ''), onclick: () => { filter = k; drawChips(); draw(); } }, label)));
+    const draw = () => {
+      const show = subs.filter((x) => filter === 'all' || (filter === 'due' ? nudgeDue(x) : x.status === filter));
+      listEl.replaceChildren(...show.map((x) => {
+        const st = SUB_STATUS[x.status] || SUB_STATUS.waiting;
+        const wait = (x.status === 'waiting' || x.status === 'requested') && x.sent ? plural(daysSince(x.sent), 'day') + ' waiting' : x.reply ? 'replied ' + niceDate(x.reply) : '';
+        return h('button', { class: 'card sub-card', onclick: () => editSub(x, book) },
+          h('div', { class: 'main' },
+            h('div', { class: 'name' }, x.to || 'Untitled', h('span', { class: 'status-pill', style: '--st:' + st[1] }, st[0])),
+            h('div', { class: 'sub' }, [book ? '' : titles.get(x.bookId) || x.bookTitle || '', x.what, x.sent ? 'sent ' + niceDate(x.sent) : '', wait].filter(Boolean).join(' · ')),
+            nudgeDue(x) ? h('div', { class: 'sub nudge' }, icon('timer'), 'No answer in ' + plural(daysSince(x.sent), 'day') + '. Time for a polite follow-up, or mark it No reply.') : null));
+      }));
+      if (!show.length && subs.length) listEl.replaceChildren(h('p', { class: 'sub pad' }, 'Nothing here.'));
+    };
+    drawChips(); draw();
+    view.replaceChildren(subs.length
+      ? h('div', null,
+        h('div', { class: 'sub-stats' },
+          h('div', null, h('b', null, String(queries)), h('span', null, 'sent')),
+          h('div', null, h('b', null, String(counts.waiting || 0)), h('span', null, 'waiting')),
+          h('div', null, h('b', null, String(good)), h('span', null, 'asked for more or said yes')),
+          h('div', null, h('b', null, queries ? Math.round(100 * good / queries) + '%' : '–'), h('span', null, 'request rate'))),
+        chips, listEl,
+        h('button', { class: 'btn fab-like', onclick: () => editSub(null, book) }, icon('plus'), 'Add a submission'))
+      : h('div', { class: 'empty' }, icon('send'), h('h2', null, 'Keep track of your submissions'),
+        h('p', null, 'Every agent, publisher or magazine you send ' + (book ? '"' + book.title + '"' : 'your work') + ' to: when, what you sent, and what they said. Fablesmith reminds you when it is time to follow up.'),
+        h('button', { class: 'btn', onclick: () => editSub(null, book) }, icon('plus'), 'Add a submission')));
+  }
+
+  async function editSub(x, book) {
+    const books = (await DB.listBooks()).filter((b) => kindOf(b) !== 'screenplay' || true);
+    const isNew = !x;
+    const bookId = x ? x.bookId : book ? book.id : (books[0] || {}).id;
+    const startBook = books.find((b) => b.id === bookId);
+    x = x ? Object.assign({}, x) : { id: DB.uid(), bookId, to: '', kind: startBook && isArticle(startBook) ? 'magazine' : 'agent', what: startBook && isArticle(startBook) ? 'Pitch' : 'Query letter', sent: DB.dayKey(), status: 'waiting', reply: '', followUp: startBook && isArticle(startBook) ? 30 : 60, contact: '', notes: '' };
+    const res = await openDialog((done) => {
+      const inp = (name, label, value, attrs) => [h('label', { class: 'label', for: 's-' + name }, label), h('input', Object.assign({ class: 'field', id: 's-' + name, name, value: value == null ? '' : value, autocomplete: 'off' }, attrs || {}))];
+      const sel = (name, label, options, value) => [h('label', { class: 'label', for: 's-' + name }, label),
+        h('select', { class: 'field', id: 's-' + name, name }, ...options.map(([v, t]) => h('option', { value: v, selected: v === value ? '' : null }, t)))];
+      const form = h('form', { class: 'entry dlg-form', onsubmit: (e) => {
+        e.preventDefault();
+        const f = new FormData(form), o = {};
+        for (const [k, v] of f.entries()) o[k] = String(v).trim();
+        if (!o.to) { toast('Who did you send it to?'); return; }
+        done(o);
+      } },
+      h('div', { class: 'dlg-head' },
+        h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Back', onclick: () => done(null) }, backIcon()),
+        h('h2', null, isNew ? 'Add a submission' : 'Submission')),
+      ...inp('to', 'Sent to (agent, publisher or publication)', x.to, { placeholder: 'e.g. Jane Smith, Smith Literary' }),
+      ...(book ? [] : sel('bookId', 'Which piece', books.map((b) => [b.id, b.title + (isArticle(b) ? ' (article)' : kindOf(b) === 'screenplay' ? ' (screenplay)' : '')]), x.bookId)),
+      ...sel('kind', 'Who they are', Object.entries(SUB_KIND), x.kind),
+      ...sel('what', 'What you sent', SUB_WHAT.map((w) => [w, w]), x.what),
+      ...inp('sent', 'Date sent', x.sent, { type: 'date' }),
+      ...sel('status', 'Where it stands', Object.entries(SUB_STATUS).map(([k, v]) => [k, v[0]]), x.status),
+      ...inp('reply', 'Date they replied (if they did)', x.reply, { type: 'date' }),
+      ...inp('followUp', 'Remind me to follow up after (days)', x.followUp, { type: 'number', min: 1, max: 365, inputmode: 'numeric' }),
+      ...inp('contact', 'Email, website or submission page', x.contact, { placeholder: 'Optional' }),
+      h('label', { class: 'label', for: 's-notes' }, 'Notes'),
+      h('textarea', { class: 'field', id: 's-notes', name: 'notes', rows: 3, placeholder: 'What they asked for, their reply, who referred you…' }, x.notes || ''),
+      h('div', { class: 'btns' },
+        isNew ? null : h('button', { type: 'button', class: 'btn secondary danger-text', onclick: () => done({ remove: true }) }, 'Delete'),
+        h('button', { type: 'button', class: 'btn secondary', onclick: () => done(null) }, 'Cancel'),
+        h('button', { class: 'btn' }, 'Save')));
+      return [form];
+    });
+    if (!res) return;
+    if (res.remove) {
+      if (!await confirmBox({ title: 'Delete this submission?', message: '"' + (x.to || 'Untitled') + '" comes off your list.', ok: 'Delete', danger: true })) return;
+      await DB.setSetting('sub:' + x.id, { id: x.id, deleted: true, at: Date.now() });
+    } else {
+      Object.assign(x, res);
+      if (book) x.bookId = book.id;
+      const b = books.find((y) => y.id === x.bookId);
+      x.bookTitle = b ? b.title : '';
+      x.followUp = Math.max(1, Math.min(365, Number(x.followUp) || 60));
+      if ((x.status === 'waiting' || x.status === 'requested') && res.reply === '') x.reply = '';
+      if (x.status !== 'waiting' && x.status !== 'requested' && !x.reply) x.reply = DB.dayKey();
+      await saveSub(x);
+      toast(isNew ? 'Added. Good luck!' : 'Saved.');
+    }
+    route();
+  }
+
+  // ---- Query letter (books), pitch letter (articles) and synopsis ----
+  const QUERY_FIELDS = {
+    book: [
+      ['agent', 'Agent\'s name', 'e.g. Ms. Smith', 1],
+      ['personal', 'Why this agent (one line)', 'e.g. I saw on your wish list that you are looking for small-town thrillers with a supernatural edge.', 2],
+      ['hook', 'The story: who, what they want, what stands in the way, what happens if they fail', 'Two short paragraphs, like the back of a book. Present tense. Don\'t give away the ending.', 7],
+      ['genre', 'Genre', 'e.g. upmarket fantasy', 1],
+      ['comps', 'Comparable books (recent, from the last 5 years)', 'e.g. The House in the Cerulean Sea meets The Ten Thousand Doors of January', 2],
+      ['bio', 'About you', 'A few lines: anything that makes you the person to write this, publishing credits, or where you live and work.', 3],
+    ],
+    article: [
+      ['agent', 'Editor\'s name', 'e.g. Mr. Lee', 1],
+      ['outlet', 'Publication and section', 'e.g. The Atlantic, Ideas section', 1],
+      ['personal', 'Why this publication (one line)', 'e.g. Your recent piece on rural hospitals got me thinking about what happens to small-town diners.', 2],
+      ['hook', 'The pitch: what the story is, why it matters now', 'Open with the most interesting fact or scene. Say what readers will learn.', 6],
+      ['angle', 'Why you, and how you\'ll report it', 'Access, interviews, expertise.', 3],
+      ['bio', 'About you and your clips', 'One or two lines, with links to two or three published pieces.', 3],
+    ],
+  };
+  const SYN_FIELDS = [
+    ['who', 'Main character and their world at the start', 3],
+    ['want', 'What they want, and what sets the story going', 3],
+    ['turns', 'The big turns in the middle (what goes wrong, what changes)', 5],
+    ['dark', 'The lowest point', 3],
+    ['climax', 'The final showdown or choice', 3],
+    ['end', 'How it ends (yes, give away the ending)', 3],
+  ];
+  function buildLetter(kind, f, book, name, contact, words) {
+    const title = (book.title || 'Untitled').toUpperCase();
+    const p = (s) => String(s || '').trim();
+    const out = [];
+    out.push('Dear ' + (p(f.agent) || (kind === 'article' ? '[Editor\'s name]' : '[Agent\'s name]')) + ',');
+    if (p(f.personal)) out.push(p(f.personal));
+    if (kind === 'article') {
+      out.push('I\'d like to pitch a ' + (words ? 'roughly ' + words.toLocaleString('en-US') + '-word ' : '') + 'piece titled "' + (book.title || 'Untitled') + '"' + (p(f.outlet) ? ' for ' + p(f.outlet) : '') + '.');
+      if (p(f.hook)) out.push(p(f.hook));
+      if (p(f.angle)) out.push(p(f.angle));
+    } else {
+      if (p(f.hook)) out.push(p(f.hook));
+      out.push(title + ' is ' + (p(f.genre) ? (/^[aeiou]/i.test(p(f.genre)) ? 'an ' : 'a ') + p(f.genre) : 'a novel') + ' complete at ' + (words ? words.toLocaleString('en-US') : '[word count]') + ' words.' + (p(f.comps) ? ' It will appeal to readers of ' + p(f.comps).replace(/\.$/, '') + '.' : ''));
+    }
+    if (p(f.bio)) out.push(p(f.bio));
+    out.push(kind === 'article' ? 'Thank you for considering it. I look forward to hearing from you.' : 'Thank you for your time and consideration.');
+    out.push('Sincerely,\n' + (name || '[Your name]') + (contact ? '\n' + contact : ''));
+    return out.join('\n\n');
+  }
+  function buildSynopsis(f) {
+    return SYN_FIELDS.map(([k]) => String(f[k] || '').trim()).filter(Boolean).join('\n\n');
+  }
+
+  async function showQuery(bookId, token) {
+    const book = await DB.getBook(bookId);
+    if (!book) { replace('#/'); return; }
+    const chapters = await DB.bookChapters(bookId);
+    const saved = (await DB.getSetting('query:' + bookId)) || {};
+    const authorSaved = await DB.getSetting('authorName');
+    if (stale(token)) return;
+    const kind = isArticle(book) ? 'article' : 'book';
+    const d = Fmt.details(book);
+    const name = d.author || authorSaved || '';
+    const contact = (d.contact || '').split('\n').filter((l) => l.trim() && l.trim() !== name).join('\n');
+    const rawWords = chapters.reduce((n, c) => n + DB.words(Fmt.accept(c.body)), 0);
+    const words = kind === 'article' ? Math.round(rawWords / 100) * 100 || rawWords : rawWords < 1000 ? rawWords : Math.round(rawWords / 1000) * 1000;
+    const st = { fields: Object.assign({}, saved.fields || {}), letter: saved.letter || '', letterHand: !!saved.letterHand, synopsis: saved.synopsis || '', synHand: !!saved.synHand };
+    const save = debounce(() => DB.setSetting('query:' + bookId, st), 500);
+    let tab = 'answers';
+    setBar({ title: (kind === 'article' ? 'Pitch · ' : 'Query · ') + book.title, back: () => goBack(bookHash(book.id)) });
+    const body = h('div', { class: 'entry query' });
+    const tabs = h('div', { class: 'chip-row query-tabs' });
+    const letterBox = h('textarea', { class: 'field query-text', rows: 18, 'aria-label': 'Letter' });
+    const synBox = h('textarea', { class: 'field query-text', rows: 18, 'aria-label': 'Synopsis' });
+    const wc = h('div', { class: 'sub' });
+    letterBox.addEventListener('input', () => { st.letter = letterBox.value; st.letterHand = true; save(); });
+    synBox.addEventListener('input', () => { st.synopsis = synBox.value; st.synHand = true; save(); countSyn(); });
+    const countSyn = () => { const n = DB.words(synBox.value); wc.textContent = plural(n, 'word') + (n > 600 ? ' · most agents want one page, about 500 words' : n ? ' · about one page is right' : ''); };
+    const rebuild = () => {
+      if (!st.letterHand) st.letter = buildLetter(kind, st.fields, book, name, contact, words);
+      if (!st.synHand) st.synopsis = buildSynopsis(st.fields);
+    };
+    rebuild();
+    const field = ([k, label, ph, rows]) => {
+      const el = rows > 1 ? h('textarea', { class: 'field', rows, placeholder: ph }) : h('input', { class: 'field', placeholder: ph, autocomplete: 'off' });
+      el.value = st.fields[k] || '';
+      el.addEventListener('input', () => { st.fields[k] = el.value; rebuild(); save(); });
+      return [h('label', { class: 'label' }, label), el];
+    };
+    const exportWord = (which) => {
+      const t = which === 'syn' ? synBox.value : letterBox.value;
+      if (!t.trim()) { toast('Nothing to save yet.'); return; }
+      const surname = (name || 'Author').trim().split(/\s+/).pop();
+      download(safeName(book.title) + (which === 'syn' ? ' - synopsis.docx' : kind === 'article' ? ' - pitch.docx' : ' - query letter.docx'),
+        which === 'syn' ? Docx.letter(t, { title: (book.title || '').toUpperCase() + ' · SYNOPSIS', header: surname + ' / ' + (book.title || '').toUpperCase() + ' / Synopsis' }) : Docx.letter(t),
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    };
+    const draw = () => {
+      tabs.replaceChildren(...[['answers', 'Answers'], ['letter', kind === 'article' ? 'Pitch letter' : 'Query letter']].concat(kind === 'article' ? [] : [['synopsis', 'Synopsis']])
+        .map(([k, t]) => h('button', { class: 'chip' + (tab === k ? ' on' : ''), onclick: () => { tab = k; draw(); } }, t)));
+      if (tab === 'answers') {
+        body.replaceChildren(
+          h('p', { class: 'sub' }, kind === 'article'
+            ? 'Answer these and Fablesmith writes the pitch email. Editors read hundreds: lead with the story, keep it under 300 words.'
+            : 'Answer these and Fablesmith writes the query letter in the standard order: personal line, the story, the book\'s details, you. Title, word count (' + (words ? words.toLocaleString('en-US') : 'none yet') + '), your name and contact details come from the book.'),
+          ...[].concat(...QUERY_FIELDS[kind].map(field)),
+          ...(kind === 'article' ? [] : [h('h3', { class: 'query-h' }, 'For the synopsis'),
+            h('p', { class: 'sub' }, 'A synopsis tells the whole story, ending included, in about a page. Present tense, third person.'),
+            ...[].concat(...SYN_FIELDS.map(([k, l, r]) => field([k, l, '', r])))]),
+          h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => { tab = 'letter'; draw(); } }, 'See the letter', icon('next'))));
+      } else if (tab === 'letter') {
+        letterBox.value = st.letter;
+        body.replaceChildren(
+          h('p', { class: 'sub' }, st.letterHand ? 'You have changed the letter by hand, so your answers no longer rewrite it.' : 'Built from your answers. Change anything you like.'),
+          letterBox,
+          h('div', { class: 'btns wrap' },
+            st.letterHand ? h('button', { class: 'btn secondary', onclick: async () => { if (!await confirmBox({ title: 'Rebuild from your answers?', message: 'Your changes to the letter will be replaced.', ok: 'Rebuild' })) return; st.letterHand = false; rebuild(); save(); draw(); } }, 'Rebuild from answers') : null,
+            h('button', { class: 'btn secondary', onclick: () => copyText(letterBox.value) }, 'Copy'),
+            h('button', { class: 'btn secondary', onclick: () => exportWord('letter') }, icon('word'), 'Word file'),
+            h('button', { class: 'btn', onclick: () => nav('#/submissions/' + encodeURIComponent(book.id)) }, icon('send'), 'Track where you send it')));
+      } else {
+        synBox.value = st.synopsis;
+        const sums = chapters.filter((c) => (c.summary || '').trim());
+        body.replaceChildren(
+          h('p', { class: 'sub' }, st.synHand ? 'You have changed the synopsis by hand, so your answers no longer rewrite it.' : 'Built from your answers. Change anything you like.'),
+          synBox, wc,
+          h('div', { class: 'btns wrap' },
+            sums.length ? h('button', { class: 'btn secondary', onclick: async () => {
+              if (synBox.value.trim() && !await confirmBox({ title: 'Start from chapter summaries?', message: 'The synopsis is replaced by the one-line summaries from your outline board (' + plural(sums.length, 'chapter') + '), ready for you to smooth into paragraphs.', ok: 'Use summaries' })) return;
+              st.synopsis = sums.map((c) => c.summary.trim().replace(/([^.!?])$/, '$1.')).join(' ');
+              st.synHand = true; save(); draw();
+            } }, 'Start from chapter summaries') : null,
+            st.synHand ? h('button', { class: 'btn secondary', onclick: async () => { if (!await confirmBox({ title: 'Rebuild from your answers?', message: 'Your changes to the synopsis will be replaced.', ok: 'Rebuild' })) return; st.synHand = false; rebuild(); save(); draw(); } }, 'Rebuild from answers') : null,
+            h('button', { class: 'btn secondary', onclick: () => copyText(synBox.value) }, 'Copy'),
+            h('button', { class: 'btn', onclick: () => exportWord('syn') }, icon('word'), 'Word file')));
+        countSyn();
+      }
+    };
+    draw();
+    view.replaceChildren(tabs, body);
+  }
+
   async function showTrash(token) {
     await DB.emptyTrash(DB.TRASH_DAYS); // anything older than 30 days is gone for good
     const items = await DB.listTrash();

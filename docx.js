@@ -50,9 +50,60 @@
   const tw = (inches) => Math.round(inches * 1440); // Word measures in twentieths of a point
   const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
 
+  // While making a review copy: suggested changes stay as Word tracked changes, and notes become
+  // Word comments. Comment start/end points ride inside the text as private characters.
+  let review = null;
+  const C_START = '\uE000', C_END = '\uE001', C_ID = 0xE100;
+  const SENT_RE = /([\uE000\uE001])([\uE100-\uEFFF])/;
   function runsXml(text) {
-    return Fmt.runs(text).map((r) => '<w:r>' + (r.b || r.i ? '<w:rPr>' + (r.b ? '<w:b/>' : '') + (r.i ? '<w:i/>' : '') + '</w:rPr>' : '') +
-      '<w:t xml:space="preserve">' + esc(r.t) + '</w:t></w:r>').join('');
+    return Fmt.runs(text, { track: !!review }).map((r) => {
+      const fmt = r.b || r.i ? '<w:rPr>' + (r.b ? '<w:b/>' : '') + (r.i ? '<w:i/>' : '') + '</w:rPr>' : '';
+      const one = (t) => {
+        if (!t) return '';
+        if (r.del) return '<w:del w:id="' + (review.rev++) + '" w:author="' + esc(review.author) + '" w:date="' + review.date + '"><w:r>' + fmt + '<w:delText xml:space="preserve">' + esc(t) + '</w:delText></w:r></w:del>';
+        const run = '<w:r>' + fmt + '<w:t xml:space="preserve">' + esc(t) + '</w:t></w:r>';
+        return r.ins ? '<w:ins w:id="' + (review.rev++) + '" w:author="' + esc(review.author) + '" w:date="' + review.date + '">' + run + '</w:ins>' : run;
+      };
+      if (!review) return one(r.t);
+      // split() with groups gives: text, mark, id, text, mark, id, …
+      const parts = r.t.split(SENT_RE);
+      let out = '';
+      for (let k = 0; k < parts.length; k++) {
+        if (k % 3 === 0) out += one(parts[k]);
+        else if (k % 3 === 1) {
+          const cid = parts[k + 1].charCodeAt(0) - C_ID;
+          out += parts[k] === C_START ? '<w:commentRangeStart w:id="' + cid + '"/>'
+            : '<w:commentRangeEnd w:id="' + cid + '"/><w:r><w:commentReference w:id="' + cid + '"/></w:r>';
+          k++;
+        }
+      }
+      return out;
+    }).join('');
+  }
+  // Put comment markers around each note's words in a chapter (the first place they appear).
+  function markNotes(body, notes) {
+    if (!review || !notes || !notes.length) return body;
+    const spots = [];
+    for (const n of notes) {
+      if (!n || !n.note) continue;
+      let s = n.text ? body.indexOf(n.text) : -1;
+      if (s < 0) continue;
+      let e = s + n.text.length;
+      // Keep the start after a line's own marking (# , > , bullets) so the line keeps its kind.
+      if (s === 0 || body[s - 1] === '\n') { const pre = /^(#{1,2}\s+|>\s?|\s*[\u2022\u25e6\u25aa\u2013\u27a4\u2713\u2610\u2611*-]\s+|\s*\w{1,3}[.)]\s+)/.exec(body.slice(s, e)); if (pre) s += pre[0].length; }
+      if (e <= s) continue;
+      const cid = review.comments.length;
+      review.comments.push({ id: cid, author: n.author || review.author, text: n.note, at: n.at });
+      spots.push({ at: s, mark: C_START + String.fromCharCode(C_ID + cid) }, { at: e, mark: C_END + String.fromCharCode(C_ID + cid) });
+    }
+    spots.sort((a, b) => b.at - a.at || (a.mark[0] === C_END ? 1 : -1));
+    for (const p of spots) body = body.slice(0, p.at) + p.mark + body.slice(p.at);
+    return body;
+  }
+  function commentsXml() {
+    return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
+      review.comments.map((c) => '<w:comment w:id="' + c.id + '" w:author="' + esc(c.author || 'Author') + '" w:date="' + (c.at ? new Date(c.at).toISOString().replace(/\.\d+Z$/, 'Z') : review.date) + '" w:initials="' + esc((c.author || 'A').split(/\s+/).map((w) => w[0] || '').join('').slice(0, 3)) + '">' +
+        String(c.text).split('\n').map((l) => '<w:p>' + plainRun(l) + '</w:p>').join('') + '</w:comment>').join('') + '</w:comments>';
   }
   function para(style, inner, extra) {
     return '<w:p><w:pPr><w:pStyle w:val="' + style + '"/>' + (extra || '') + '</w:pPr>' + inner + '</w:p>';
@@ -90,7 +141,7 @@
     chapters.forEach((c, i) => {
       if (!article) body += para('Heading1', runsXml(c.title || 'Chapter ' + (i + 1)), s.chapterNewPage || i === 0 ? '<w:pageBreakBefore/>' : '');
       let afterBreak = true;
-      for (const b of Fmt.parse(c.body)) {
+      for (const b of Fmt.parse(markNotes(c.body, review && review.notes && review.notes.get(c.id)), { track: !!review })) {
         // First paragraph after a heading or scene break is not indented (book convention).
         body += b.kind === 'p' && afterBreak ? para('NoIndent', runsXml(b.text)) : blockXml(b);
         afterBreak = b.kind !== 'p' && b.kind !== 'item' && b.kind !== 'quote';
@@ -137,25 +188,48 @@
     '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:ftr>';
 
   // Put a Word file together. parts: document, styles, settings, and a footer or header.
-  function pack(doc, styles, settings, hf) {
+  function pack(doc, styles, settings, hf, comments) {
     const rels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      (comments ? '<Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/>' : '') +
       '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
       '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/' + hf.kind + '" Target="' + hf.kind + '1.xml"/>' +
       '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/></Relationships>';
     return zip([
-      ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/><Override PartName="/word/' + hf.kind + '1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.' + hf.kind + '+xml"/></Types>'],
+      ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/><Override PartName="/word/' + hf.kind + '1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.' + hf.kind + '+xml"/>' +
+        (comments ? '<Override PartName="/word/comments.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"/>' : '') + '</Types>'],
       ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'],
       ['word/_rels/document.xml.rels', rels],
       ['word/document.xml', doc],
       ['word/styles.xml', styles],
       ['word/settings.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' + settings + '</w:settings>'],
       ['word/' + hf.kind + '1.xml', hf.xml],
-    ]);
+    ].concat(comments ? [['word/comments.xml', comments]] : []));
   }
 
-  function build(book, chapters) {
+  // A plain letter or a synopsis: one block of text, Times 12, 1-inch margins, with a heading line.
+  function letter(text, opts) {
+    opts = opts || {};
+    const s = Object.assign({}, Fmt.DEFAULTS, { font: 'times', size: 12, spacing: opts.double ? 2 : 1, indent: false, margin: 1, page: 'letter', pageNumbers: false, border: false, print: false });
+    let body = '';
+    if (opts.header) body += para('NoIndent', plainRun(opts.header), '<w:jc w:val="right"/><w:spacing w:after="240"/>');
+    if (opts.title) body += para('NoIndent', '<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">' + esc(opts.title) + '</w:t></w:r>', '<w:jc w:val="center"/><w:spacing w:after="240"/>');
+    for (const l of String(text || '').replace(/\r/g, '').split('\n')) body += para('Normal', l.trim() ? runsXml(l) : '', opts.double ? '' : '<w:spacing w:after="0"/>');
+    const doc = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ' + W + '><w:body>' + body +
+      '<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>';
+    return pack(doc, stylesXml(s), '', { kind: 'footer', xml: FOOTER });
+  }
+
+  // opts.review = { author, notes: Map(chapter id -> notes) }: a copy for an editor or beta reader,
+  // with your notes as comments, suggested changes still tracked, and Track Changes switched on.
+  function build(book, chapters, opts) {
     const s = Fmt.settings(book);
-    return pack(documentXml(book, chapters, s), stylesXml(s), s.print ? '<w:mirrorMargins/>' : '', { kind: 'footer', xml: FOOTER });
+    const r = opts && opts.review;
+    review = r ? { author: r.author || 'Author', notes: r.notes || new Map(), rev: 1, comments: [], date: new Date().toISOString().replace(/\.\d+Z$/, 'Z') } : null;
+    try {
+      const doc = documentXml(book, chapters, s);
+      const comments = review && review.comments.length ? commentsXml() : null;
+      return pack(doc, stylesXml(s), (s.print ? '<w:mirrorMargins/>' : '') + (review ? '<w:trackRevisions/>' : ''), { kind: 'footer', xml: FOOTER }, comments);
+    } finally { review = null; }
   }
 
   // ---- Standard manuscript format (what literary agents and publishers ask for) ----
@@ -167,6 +241,7 @@
     const author = (opts && opts.author) || d.author || '';
     const surname = author.trim().split(/\s+/).pop() || 'Author';
     const keyword = (book.title || 'Untitled').toUpperCase().split(/\s+/).filter((w) => !/^(THE|A|AN|OF)$/.test(w)).slice(0, 3).join(' ') || 'UNTITLED';
+    chapters = chapters.map((c) => (Fmt.hasChanges(c.body) ? Object.assign({}, c, { body: Fmt.accept(c.body) }) : c));
     const words = chapters.reduce((n, c) => n + (c.body.replace(/\[DESCRIBE[^\]]*\]/g, ' ').trim() ? c.body.replace(/\[DESCRIBE[^\]]*\]/g, ' ').trim().split(/\s+/).length : 0), 0);
     const article = !!(opts && opts.article);
     // Books round to the nearest thousand; editors want an article's count closer (nearest hundred, or ten when short).
@@ -219,5 +294,5 @@
     return pack(doc, styles, '', { kind: 'header', xml: header });
   }
 
-  self.Docx = { build, zip, manuscript };
+  self.Docx = { build, zip, manuscript, letter };
 })();

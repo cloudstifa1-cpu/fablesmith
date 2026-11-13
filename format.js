@@ -6,6 +6,9 @@
 //   1. item   2) item   a. item   b) item     ***  or  ---   (scene break)
 // Two leading spaces per level indent a list item. Inside a line:
 //   **bold**   _italic_
+// Suggested changes (from an editor's Word file, until you accept or reject them):
+//   {++added words++}   {--removed words--}
+// Everything except the Word export shows the text as if the changes were accepted.
 // Exposes a global `Fmt`.
 (function () {
   'use strict';
@@ -19,7 +22,15 @@
 
   // Split a chapter into blocks. Each block keeps where its text starts in
   // the chapter (`at`), so the page view can open the editor at that spot.
-  function parse(body) {
+  const CHANGE_RE = /\{\+\+([\s\S]*?)\+\+\}|\{--([\s\S]*?)--\}/g;
+  const hasChanges = (t) => /\{\+\+[\s\S]*?\+\+\}|\{--[\s\S]*?--\}/.test(String(t || ''));
+  // The text with every suggested change accepted.
+  const accept = (t) => String(t || '').replace(CHANGE_RE, (m, a) => (a != null ? a : ''));
+  // ...or every suggested change turned down.
+  const reject = (t) => String(t || '').replace(CHANGE_RE, (m, a, d) => (d != null ? d : ''));
+
+  function parse(body, opts) {
+    if (!(opts && opts.track) && hasChanges(body)) body = accept(body);
     const out = [];
     let pos = 0;
     for (const line of String(body || '').split('\n')) {
@@ -44,8 +55,26 @@
     return out;
   }
 
-  // Inline runs: [{ t, b, i }] from **bold** and _italic_.
-  function runs(text) {
+  // Inline runs: [{ t, b, i }] from **bold** and _italic_. With { track: true }, suggested changes
+  // stay in, marked ins/del (for the Word export); otherwise they read as accepted.
+  function runs(text, opts) {
+    text = String(text || '');
+    if (!hasChanges(text)) return plainRuns(text);
+    if (!(opts && opts.track)) return plainRuns(accept(text));
+    const out = [];
+    let last = 0, m;
+    CHANGE_RE.lastIndex = 0;
+    const re = new RegExp(CHANGE_RE.source, 'g');
+    while ((m = re.exec(text))) {
+      if (m.index > last) out.push(...plainRuns(text.slice(last, m.index)));
+      const ins = m[1] != null;
+      for (const r of plainRuns(ins ? m[1] : m[2])) out.push(Object.assign(r, ins ? { ins: true } : { del: true }));
+      last = re.lastIndex;
+    }
+    if (last < text.length) out.push(...plainRuns(text.slice(last)));
+    return out;
+  }
+  function plainRuns(text) {
     const out = [];
     const re = /\*\*(.+?)\*\*|(^|[^\w])_(.+?)_(?=[^\w]|$)/g;
     let last = 0, m;
@@ -128,5 +157,5 @@
     return Math.max(1, Math.floor(contentPt / (s.size * 1.15 * s.spacing)));
   }
 
-  self.Fmt = { BULLETS, parse, runs, PAGES, FONTS, SPACING, DEFAULTS, settings, linesPerPage, gutterFor, estimatePages, details, copyrightLines, backMatter };
+  self.Fmt = { BULLETS, parse, runs, hasChanges, accept, reject, CHANGE_RE, PAGES, FONTS, SPACING, DEFAULTS, settings, linesPerPage, gutterFor, estimatePages, details, copyrightLines, backMatter };
 })();

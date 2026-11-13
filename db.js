@@ -99,13 +99,18 @@
     if (source) book.source = String(source);
     // An article is one piece: put the parts together, each part's title as a heading.
     if (kind === 'article' && chapters && chapters.length > 1) {
-      chapters = [{ title: book.title, body: chapters.map((c, i) => (i && c.title ? '# ' + c.title + '\n\n' : '') + String(c.body || '').trim()).join('\n\n') }];
-    } else if (kind === 'article' && chapters && chapters.length === 1) chapters = [{ title: book.title, body: chapters[0].body }];
-    const list = (chapters && chapters.length ? chapters : [{ title: 'Chapter 1', body: '' }]).map((c, i) => ({
+      chapters = [{ title: book.title, body: chapters.map((c, i) => (i && c.title ? '# ' + c.title + '\n\n' : '') + String(c.body || '').trim()).join('\n\n'), notes: [].concat(...chapters.map((c) => c.notes || [])) }];
+    } else if (kind === 'article' && chapters && chapters.length === 1) chapters = [{ title: book.title, body: chapters[0].body, notes: chapters[0].notes }];
+    const src = chapters && chapters.length ? chapters : [{ title: 'Chapter 1', body: '' }];
+    const list = src.map((c, i) => ({
       id: uid(), book_id: book.id, title: String(c.title || ''), body: String(c.body || ''), order: i, created: now, updated: now,
     }));
     book.lastChapter = list[0].id;
-    await tx(['books', 'chapters'], 'readwrite', (b, c) => { b.add(book); list.forEach((x) => c.add(x)); });
+    await tx(['books', 'chapters', 'settings'], 'readwrite', (b, c, s) => {
+      b.add(book); list.forEach((x) => c.add(x));
+      // Comments from a Word file become notes on the text.
+      src.forEach((x, i) => { if (x.notes && x.notes.length) s.put({ key: 'notes:' + list[i].id, value: x.notes, at: now }); });
+    });
     return book;
   }
   async function getBook(id) { return (await tx('books', 'readonly', (s) => req(s.get(id)))) || null; }
@@ -285,6 +290,10 @@
   async function getSetting(key) { const r = await tx('settings', 'readonly', (s) => req(s.get(key))); return r ? r.value : undefined; }
   async function setSetting(key, value) { await tx('settings', 'readwrite', (s) => { s.put({ key, value, at: Date.now() }); }); }
 
+  async function settingsWithPrefix(prefix) {
+    return tx('settings', 'readonly', (s) => req(s.getAll(IDBKeyRange.bound(prefix, prefix + '\uffff'))));
+  }
+
   // ---- Words written per day (all devices added together) ----
   async function wordsByDay() {
     const all = await tx('settings', 'readonly', (s) => req(s.getAll(IDBKeyRange.bound('words:', 'words:\uffff'))));
@@ -408,6 +417,6 @@
     createNote, getNote, updateNote, listNoteMeta, eachNote,
     getSetting, setSetting, exportAll, importAll,
     listTrash, restoreTrash, purgeTrash, emptyTrash, TRASH_DAYS,
-    addSnapshot, listSnapshots, getSnapshot, lastSnapshotAt, uid, tx, req, toMeta, wordsByDay, dayKey,
+    addSnapshot, listSnapshots, settingsWithPrefix, getSnapshot, lastSnapshotAt, uid, tx, req, toMeta, wordsByDay, dayKey,
   };
 })();

@@ -161,36 +161,85 @@
     let titleOf = '';
     const chapters = [];
     let cur = null;
-    const paras = doc.getElementsByTagNameNS(W, 'p');
+    // Comments (an editor's notes in the margin) and tracked changes (their suggested edits).
+    const comments = new Map();
+    const cx = await z.read('word/comments.xml');
+    if (cx) {
+      const cd = new DOMParser().parseFromString(cx, 'application/xml');
+      for (const c of cd.getElementsByTagNameNS(W, 'comment')) {
+        const text = Array.from(c.getElementsByTagNameNS(W, 'p')).map((p) => Array.from(p.getElementsByTagNameNS(W, 't')).map((t) => t.textContent).join('')).join('\n').trim();
+        const when = Date.parse(attr(c, 'date') || '');
+        if (text) comments.set(attr(c, 'id'), { author: attr(c, 'author') || 'Editor', note: text, at: isNaN(when) ? Date.now() : when });
+      }
+    }
+    const open = new Map(); // comment id -> { text, para } while its range is open
+    const done = [];        // { id, text, chapter }
+    let changes = 0, paraNo = 0;
+    const runText = (r, mode) => {
+      const rPr = r.getElementsByTagNameNS(W, 'rPr')[0];
+      const on = (tag) => { const e = rPr && rPr.getElementsByTagNameNS(W, tag)[0]; return !!e && attr(e, 'val') !== '0' && attr(e, 'val') !== 'false'; };
+      let t = '';
+      for (const k of r.childNodes) {
+        if (k.localName === 't' || (k.localName === 'delText' && mode === 'del')) t += k.textContent;
+        else if (k.localName === 'tab') t += '\t';
+        else if (k.localName === 'br' || k.localName === 'cr') t += ' ';
+      }
+      if (!t) return '';
+      if (t.trim() && on('b')) t = t.replace(/^(\s*)(.*?)(\s*)$/, '$1**$2**$3');
+      else if (t.trim() && on('i')) t = t.replace(/^(\s*)(.*?)(\s*)$/, '$1_$2_$3');
+      if (mode === 'ins') t = '{++' + t + '++}';
+      else if (mode === 'del') t = '{--' + t + '--}';
+      return t;
+    };
+    const walk = (node, mode, add) => {
+      for (const k of node.childNodes) {
+        if (k.nodeType !== 1) continue;
+        const n = k.localName;
+        if (n === 'pPr' || n === 'rPr') continue;
+        if (n === 'r') { const t = runText(k, mode); if (t) add(t); }
+        else if (n === 'ins' || n === 'moveTo') walk(k, 'ins', add);
+        else if (n === 'del' || n === 'moveFrom') walk(k, 'del', add);
+        else if (n === 'commentRangeStart') open.set(attr(k, 'id'), { text: '', para: paraNo });
+        else if (n === 'commentRangeEnd') { const o = open.get(attr(k, 'id')); if (o) { done.push({ id: attr(k, 'id'), text: o.text, chapter: cur }); open.delete(attr(k, 'id')); } }
+        else walk(k, mode, add);
+      }
+    };
+    const tidy = (s) => s.replace(/\*\*\*\*/g, '').replace(/\+\+\}\{\+\+/g, '').replace(/--\}\{--/g, '');
+    const paras = Array.from(doc.getElementsByTagNameNS(W, 'p')).filter((p) => !p.parentNode || p.parentNode.localName !== 'txbxContent');
     for (const p of paras) {
+      paraNo++;
       const pPr = p.getElementsByTagNameNS(W, 'pPr')[0];
       const style = (attr(pPr && pPr.getElementsByTagNameNS(W, 'pStyle')[0], 'val') || '').toLowerCase();
       const isList = (pPr && pPr.getElementsByTagNameNS(W, 'numPr').length > 0) || /^list/.test(style);
       let text = '';
-      for (const r of p.getElementsByTagNameNS(W, 'r')) {
-        const rPr = r.getElementsByTagNameNS(W, 'rPr')[0];
-        const on = (tag) => { const e = rPr && rPr.getElementsByTagNameNS(W, tag)[0]; return !!e && attr(e, 'val') !== '0' && attr(e, 'val') !== 'false'; };
-        let t = '';
-        for (const k of r.childNodes) {
-          if (k.localName === 't') t += k.textContent;
-          else if (k.localName === 'tab') t += '\t';
-          else if (k.localName === 'br' || k.localName === 'cr') t += ' ';
-        }
-        if (!t) continue;
-        if (t.trim() && on('b')) t = t.replace(/^(\s*)(.*?)(\s*)$/, '$1**$2**$3');
-        else if (t.trim() && on('i')) t = t.replace(/^(\s*)(.*?)(\s*)$/, '$1_$2_$3');
-        text += t;
-      }
-      text = text.replace(/\*\*\*\*/g, '');
-      if (style === 'title' && !titleOf) { titleOf = text.replace(/\*\*|_/g, '').trim(); continue; }
-      if (/^heading1$|^heading 1$|^h1$/.test(style)) { cur = { title: text.replace(/\*\*|_/g, '').trim(), lines: [] }; chapters.push(cur); continue; }
+      // A comment's words: kept from the paragraph it starts in.
+      walk(p, null, (t) => { text += t; for (const o of open.values()) if (o.para === paraNo) o.text += t; });
+      changes += (text.match(/\{\+\+|\{--/g) || []).length;
+      text = tidy(text);
+      if (style === 'title' && !titleOf) { titleOf = Fmt.accept(text).replace(/\*\*|_/g, '').trim(); continue; }
+      if (/^heading1$|^heading 1$|^h1$/.test(style)) { cur = { title: Fmt.accept(text).replace(/\*\*|_/g, '').trim(), lines: [] }; chapters.push(cur); for (const d of done) if (d.chapter == null) d.chapter = cur; continue; }
       if (!cur) { cur = { title: '', lines: [] }; chapters.push(cur); }
+      for (const d of done) if (d.chapter == null) d.chapter = cur;
       if (/^heading2$/.test(style)) text = '# ' + text.trim();
       else if (/^heading[3-6]$/.test(style)) text = '## ' + text.trim();
       else if (isList && text.trim()) text = '• ' + text.trim().replace(/^[•\-–]\s*/, '');
       cur.lines.push(text.replace(/^\t+/, ''));
+      // A comment on just a point (no words) goes on that whole paragraph.
+      for (const d of done) if (!d.para && d.chapter === cur) { d.para = text; }
     }
-    return { title: titleOf, chapters: chapters.map((c, i) => ({ title: c.title, body: c.lines.join('\n').replace(/\n{3,}/g, '\n\n').trim() })).filter((c) => c.title || c.body) };
+    const out = chapters.map((c) => {
+      const body = c.lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+      const notes = [];
+      for (const d of done) {
+        const cm = comments.get(d.id);
+        if (!cm || d.chapter !== c) continue;
+        let anchor = tidy(d.text).trim();
+        if (!anchor || body.indexOf(anchor) < 0) anchor = String(d.para || '').replace(/^(#{1,2}\s+|•\s+)/, '').trim();
+        notes.push({ id: Math.random().toString(36).slice(2) + Date.now().toString(36), text: anchor, note: cm.note, author: cm.author, at: cm.at });
+      }
+      return { title: c.title, body, notes };
+    }).filter((c) => c.title || c.body);
+    return { title: titleOf, chapters: out, review: { changes, comments: done.filter((d) => comments.has(d.id)).length } };
   }
 
   // ePub: chapters in reading order; headings, lists, quotes, bold and italic are kept.
