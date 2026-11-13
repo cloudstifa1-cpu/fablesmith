@@ -85,9 +85,9 @@
   // kind: 'book' (default) or 'screenplay'.
   async function createBook(title, kind) {
     const now = Date.now();
-    const script = kind === 'screenplay';
-    const book = { id: uid(), title: clean(title, script ? 'Untitled screenplay' : 'Untitled book'), kind: script ? 'screenplay' : 'book', created: now, updated: now, lastChapter: null };
-    const ch = { id: uid(), book_id: book.id, title: script ? 'Script' : 'Chapter 1', body: script ? 'FADE IN:\n\n' : '', order: 0, created: now, updated: now };
+    const script = kind === 'screenplay', article = kind === 'article';
+    const book = { id: uid(), title: clean(title, script ? 'Untitled screenplay' : article ? 'Untitled article' : 'Untitled book'), kind: script || article ? kind : 'book', created: now, updated: now, lastChapter: null };
+    const ch = { id: uid(), book_id: book.id, title: script ? 'Script' : article ? book.title : 'Chapter 1', body: script ? 'FADE IN:\n\n' : '', order: 0, created: now, updated: now };
     book.lastChapter = ch.id;
     await tx(['books', 'chapters'], 'readwrite', (b, c) => { b.add(book); c.add(ch); });
     return book;
@@ -95,8 +95,12 @@
   // A new book with its chapters already filled in (used when opening a document).
   async function createBookFrom(title, chapters, kind, source) {
     const now = Date.now();
-    const book = { id: uid(), title: clean(title, 'Untitled book'), kind: kind === 'screenplay' ? 'screenplay' : 'book', created: now, updated: now, lastChapter: null };
+    const book = { id: uid(), title: clean(title, 'Untitled book'), kind: kind === 'screenplay' || kind === 'article' ? kind : 'book', created: now, updated: now, lastChapter: null };
     if (source) book.source = String(source);
+    // An article is one piece: put the parts together, each part's title as a heading.
+    if (kind === 'article' && chapters && chapters.length > 1) {
+      chapters = [{ title: book.title, body: chapters.map((c, i) => (i && c.title ? '# ' + c.title + '\n\n' : '') + String(c.body || '').trim()).join('\n\n') }];
+    } else if (kind === 'article' && chapters && chapters.length === 1) chapters = [{ title: book.title, body: chapters[0].body }];
     const list = (chapters && chapters.length ? chapters : [{ title: 'Chapter 1', body: '' }]).map((c, i) => ({
       id: uid(), book_id: book.id, title: String(c.title || ''), body: String(c.body || ''), order: i, created: now, updated: now,
     }));
@@ -123,6 +127,7 @@
       if ('lastChapter' in changes) b.lastChapter = changes.lastChapter;
       if ('format' in changes) b.format = Object.assign({}, b.format || {}, changes.format);
       if ('goal' in changes) b.goal = changes.goal;
+      if ('kind' in changes && (changes.kind === 'book' || changes.kind === 'article')) b.kind = changes.kind;
       if ('details' in changes) b.details = Object.assign({}, b.details || {}, changes.details);
       if (!changes.quiet) b.updated = Date.now();
       s.put(b);

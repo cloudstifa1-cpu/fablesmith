@@ -101,9 +101,10 @@
   }
 
   // ---- Front and back matter from a book's details ----
-  function details(book) { return Object.assign({ subtitle: '', author: '', copyright: '', isbn: '', dedication: '', ack: '', about: '', contact: '', cover: '' }, (book && book.details) || {}); }
+  function details(book) { return Object.assign({ subtitle: '', author: '', copyright: '', isbn: '', dedication: '', ack: '', about: '', contact: '', cover: '', rights: '' }, (book && book.details) || {}); }
   function copyrightLines(book) {
     const d = details(book);
+    if (book && book.kind === 'article') return [];
     if (!d.author && !d.copyright && !d.isbn) return [];
     const lines = (d.copyright || ('Copyright © ' + new Date().getFullYear() + ' ' + (d.author || '') + '. All rights reserved.')).split('\n');
     if (d.isbn) lines.push('ISBN ' + d.isbn);
@@ -112,6 +113,7 @@
   // Extra sections that go after the last chapter.
   function backMatter(book) {
     const d = details(book), out = [];
+    if (book && book.kind === 'article') return out;
     if (d.ack.trim()) out.push({ id: '', title: 'Acknowledgments', body: d.ack, back: true });
     if (d.about.trim()) out.push({ id: '', title: 'About the Author', body: d.about, back: true });
     return out;

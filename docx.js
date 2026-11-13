@@ -79,15 +79,16 @@
   function documentXml(book, chapters, s) {
     const p = Fmt.PAGES[s.page] || Fmt.PAGES.letter;
     const d = Fmt.details(book);
+    const article = book.kind === 'article';
     let body = para('Title', runsXml(book.title || 'Untitled book'));
     if (d.subtitle) body += para('Subtitle', plainRun(d.subtitle));
-    if (d.author) body += para('Byline', plainRun(d.author));
+    if (d.author) body += para('Byline', plainRun(article ? 'By ' + d.author : d.author));
     const cr = Fmt.copyrightLines(book);
     if (cr.length) { body += pageBreak + para('Spacer', '') + cr.map((l) => para('Small', plainRun(l))).join(''); }
     if (d.dedication.trim()) body += pageBreak + d.dedication.split('\n').map((l, i) => para('Dedication', plainRun(l), i === 0 ? '<w:spacing w:before="2880"/>' : '')).join('');
     chapters = chapters.concat(Fmt.backMatter(book));
     chapters.forEach((c, i) => {
-      body += para('Heading1', runsXml(c.title || 'Chapter ' + (i + 1)), s.chapterNewPage || i === 0 ? '<w:pageBreakBefore/>' : '');
+      if (!article) body += para('Heading1', runsXml(c.title || 'Chapter ' + (i + 1)), s.chapterNewPage || i === 0 ? '<w:pageBreakBefore/>' : '');
       let afterBreak = true;
       for (const b of Fmt.parse(c.body)) {
         // First paragraph after a heading or scene break is not indented (book convention).
@@ -167,7 +168,10 @@
     const surname = author.trim().split(/\s+/).pop() || 'Author';
     const keyword = (book.title || 'Untitled').toUpperCase().split(/\s+/).filter((w) => !/^(THE|A|AN|OF)$/.test(w)).slice(0, 3).join(' ') || 'UNTITLED';
     const words = chapters.reduce((n, c) => n + (c.body.replace(/\[DESCRIBE[^\]]*\]/g, ' ').trim() ? c.body.replace(/\[DESCRIBE[^\]]*\]/g, ' ').trim().split(/\s+/).length : 0), 0);
-    const rounded = words < 1000 ? Math.max(100, Math.round(words / 100) * 100) : Math.round(words / 1000) * 1000;
+    const article = !!(opts && opts.article);
+    // Books round to the nearest thousand; editors want an article's count closer (nearest hundred, or ten when short).
+    const rounded = article ? (words < 1000 ? Math.max(10, Math.round(words / 10) * 10) : Math.round(words / 100) * 100)
+      : words < 1000 ? Math.max(100, Math.round(words / 100) * 100) : Math.round(words / 1000) * 1000;
     const contact = (d.contact || author).split('\n').filter((l) => l.trim());
     const font = opts && opts.courier ? 'Courier New' : 'Times New Roman';
     const single = '<w:spacing w:line="240" w:lineRule="auto"/>';
@@ -175,12 +179,15 @@
     // Title page: contact top left, word count top right, title and byline halfway down.
     body += '<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="4680"/><w:gridCol w:w="4680"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="4680" w:type="dxa"/></w:tcPr>' +
       (contact.length ? contact.map((l) => para('Plain', plainRun(l), single)).join('') : para('Plain', '', single)) +
-      '</w:tc><w:tc><w:tcPr><w:tcW w:w="4680" w:type="dxa"/></w:tcPr>' + para('Plain', plainRun('About ' + rounded.toLocaleString('en-US') + ' words'), single + '<w:jc w:val="right"/>') + '</w:tc></w:tr></w:tbl>';
-    body += para('MsTitle', plainRun(book.title || 'Untitled'));
+      '</w:tc><w:tc><w:tcPr><w:tcW w:w="4680" w:type="dxa"/></w:tcPr>' + para('Plain', plainRun('About ' + rounded.toLocaleString('en-US') + ' words'), single + '<w:jc w:val="right"/>') +
+      (article && d.rights ? para('Plain', plainRun(d.rights), single + '<w:jc w:val="right"/>') : '') + '</w:tc></w:tr></w:tbl>';
+    // An article starts on the first page, a third of the way down; a book's title sits halfway down its own page.
+    body += para(article ? 'MsHead' : 'MsTitle', plainRun(book.title || 'Untitled'));
     if (d.subtitle) body += para('MsCenter', plainRun(d.subtitle));
-    body += para('MsCenter', plainRun('by ' + (author || 'Your Name')));
+    body += para('MsCenter', plainRun((article ? 'By ' : 'by ') + (author || 'Your Name')), article ? '<w:spacing w:after="480"/>' : '');
     chapters.forEach((c, i) => {
-      body += para('MsChapter', runsXml(c.title || 'Chapter ' + (i + 1)), '<w:pageBreakBefore/>');
+      if (article) { if (i > 0 && c.title) body += para('MsCenter', runsXml(c.title), '<w:keepNext/>'); }
+      else body += para('MsChapter', runsXml(c.title || 'Chapter ' + (i + 1)), '<w:pageBreakBefore/>');
       let afterBreak = true;
       for (const b of Fmt.parse(c.body)) {
         if (b.kind === 'break') { body += para('MsCenter', plainRun('#')); afterBreak = true; continue; }
@@ -190,7 +197,7 @@
         afterBreak = b.kind === 'h1' || b.kind === 'h2';
       }
     });
-    body += para('MsCenter', plainRun('END'), '<w:spacing w:before="480"/>');
+    body += para('MsCenter', plainRun(article ? '###' : 'END'), '<w:spacing w:before="480"/>');
     const doc = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ' + W + '><w:body>' + body +
       '<w:sectPr><w:headerReference w:type="default" r:id="rId2"/><w:pgSz w:w="12240" w:h="15840"/>' +
       '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/><w:titlePg/></w:sectPr></w:body></w:document>';
@@ -203,6 +210,7 @@
       '<w:style w:type="paragraph" w:styleId="MsFirst"><w:name w:val="Manuscript First"/><w:basedOn w:val="MsBody"/></w:style>' +
       '<w:style w:type="paragraph" w:styleId="MsCenter"><w:name w:val="Manuscript Center"/><w:basedOn w:val="Normal"/><w:pPr><w:jc w:val="center"/></w:pPr></w:style>' +
       '<w:style w:type="paragraph" w:styleId="MsTitle"><w:name w:val="Title"/><w:basedOn w:val="MsCenter"/><w:pPr><w:spacing w:before="4320"/></w:pPr></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="MsHead"><w:name w:val="Title"/><w:basedOn w:val="MsCenter"/><w:pPr><w:keepNext/><w:spacing w:before="2880"/></w:pPr></w:style>' +
       '<w:style w:type="paragraph" w:styleId="MsChapter"><w:name w:val="heading 1"/><w:basedOn w:val="MsCenter"/><w:next w:val="MsFirst"/><w:pPr><w:keepNext/><w:spacing w:before="3600" w:after="480"/><w:outlineLvl w:val="0"/></w:pPr></w:style>' +
       '<w:style w:type="paragraph" w:styleId="Header"><w:name w:val="header"/><w:basedOn w:val="Normal"/><w:pPr><w:jc w:val="right"/><w:spacing w:line="240" w:lineRule="auto"/></w:pPr></w:style>' +
       '</w:styles>';

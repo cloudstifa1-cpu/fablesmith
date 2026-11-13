@@ -71,7 +71,8 @@
   }
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; }
+html { margin: 0; height: 100%; }
+body { margin: 0; min-height: 100%; }
 body {
   background: var(--bg);
   color: var(--fg);
@@ -708,6 +709,7 @@ main.home-main { max-width: 760px; padding: 8px 0 60px; }
 .home-q { text-align: center; font-size: 1.6rem; margin: 28px 16px 18px; }
 .choices { display: grid; gap: 12px; padding: 0 12px 12px; }
 @media (min-width: 700px) { .choices { grid-template-columns: 1fr 1fr; } }
+@media (min-width: 1000px) { main.home-main { max-width: 1040px; } .choices { grid-template-columns: 1fr 1fr 1fr; } }
 .choice { display: flex; align-items: center; gap: 14px; padding: 20px 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: var(--fg); text-align: left; font: inherit; min-height: 120px; }
 .choice:active { background: var(--press); }
 .choice > svg:last-child { width: 22px; height: 22px; color: var(--muted); flex: none; }
@@ -793,3 +795,8 @@ body.locked .sp-tray { display: none; }
 /* Back button at the top of a long window (Book details) */
 .dlg-head { display: flex; align-items: center; gap: 6px; margin: -6px 0 4px -8px; }
 .dlg-head h2 { margin: 0; }
+
+/* Articles in Page view: headline, subhead and byline at the top of page one */
+.pv-chapter.pv-headline { padding-top: .25in; }
+.pv-subhead { text-align: center; font-style: italic; margin: -0.4em 0 0.6em; }
+.pv-byline { text-align: center; margin: 0 0 1.4em; font-size: 0.95em; }

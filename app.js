@@ -264,6 +264,7 @@
     if (location.hash.startsWith('#/map')) return { name: 'map' };
     if (location.hash.startsWith('#/books')) return { name: 'library', kind: 'book' };
     if (location.hash.startsWith('#/scripts')) return { name: 'library', kind: 'screenplay' };
+    if (location.hash.startsWith('#/articles')) return { name: 'library', kind: 'article' };
     return { name: 'home' };
   }
   function setBar({ title, back, actions = [] }) {
@@ -313,15 +314,16 @@
   const SORTS = { recent: 'Last edited', title: 'Title A–Z', newest: 'Newest first' };
 
   // ---- Front page (#/): what are you writing? ----
-  const kindOf = (b) => (b && b.kind === 'screenplay' ? 'screenplay' : 'book');
-  const shelfHash = (b) => (kindOf(b) === 'screenplay' ? '#/scripts' : '#/books');
+  const kindOf = (b) => (b && (b.kind === 'screenplay' || b.kind === 'article') ? b.kind : 'book');
+  const isArticle = (b) => kindOf(b) === 'article';
+  const shelfHash = (b) => (kindOf(b) === 'screenplay' ? '#/scripts' : kindOf(b) === 'article' ? '#/articles' : '#/books');
   async function showHome(token) {
     const [books, lastId, today] = await Promise.all([DB.listBooks(), DB.getSetting('lastChapter'), goalStatus()]);
     const last = lastId ? await DB.getChapter(lastId) : null;
     const lastBook = last ? books.find((b) => b.id === last.book_id) : null;
     if (stale(token)) return;
     setBar({ title: APP, actions: [iconBtn('search', 'Search', () => nav('#/search')), iconBtn('vault', 'Vault', () => nav('#/vault')), iconBtn('more', 'More', libraryMenu)] });
-    const nBooks = books.filter((b) => kindOf(b) === 'book').length, nScripts = books.length - nBooks;
+    const nBooks = books.filter((b) => kindOf(b) === 'book').length, nScripts = books.filter((b) => kindOf(b) === 'screenplay').length, nArticles = books.filter(isArticle).length;
     const choice = (kind, ic, title, sub, count, hash) => h('button', { class: 'choice choice-' + kind, onclick: () => nav(hash) },
       h('span', { class: 'choice-icon' }, icon(ic)),
       h('span', { class: 'choice-text' }, h('b', null, title), h('span', null, sub), h('small', null, count)),
@@ -331,16 +333,18 @@
       h('h2', { class: 'home-q' }, 'What are you writing?'),
       h('div', { class: 'choices' },
         choice('book', 'book', 'A book', 'Novels, stories, memoir, nonfiction', nBooks ? plural(nBooks, 'book') : 'Start your first one', '#/books'),
-        choice('screenplay', 'film', 'A screenplay', 'Film and TV scripts, in standard screenplay format', nScripts ? plural(nScripts, 'screenplay') : 'Start your first one', '#/scripts')),
+        choice('screenplay', 'film', 'A screenplay', 'Film and TV scripts, in standard screenplay format', nScripts ? plural(nScripts, 'screenplay') : 'Start your first one', '#/scripts'),
+        choice('article', 'edit', 'An article', 'Essays, blog posts, magazine and news pieces', nArticles ? plural(nArticles, 'article') : 'Start your first one', '#/articles')),
       last && lastBook ? h('button', { class: 'continue', onclick: () => nav(writeHash(last.id)) },
-        h('span', { class: 'si-text' }, h('small', null, 'Continue writing'), h('b', null, lastBook.title), h('span', null, kindOf(lastBook) === 'screenplay' ? 'Screenplay' : (last.title || 'Untitled chapter'))),
+        h('span', { class: 'si-text' }, h('small', null, 'Continue writing'), h('b', null, lastBook.title), h('span', null, kindOf(lastBook) === 'screenplay' ? 'Screenplay' : isArticle(lastBook) ? 'Article' : (last.title || 'Untitled chapter'))),
         icon('next')) : null,
       books.length ? todayCard(today) : null);
   }
 
   async function showLibrary(token, kind) {
-    kind = kind === 'screenplay' ? 'screenplay' : 'book';
-    const script = kind === 'screenplay';
+    kind = kind === 'screenplay' || kind === 'article' ? kind : 'book';
+    const script = kind === 'screenplay', article = kind === 'article';
+    const noun = script ? 'screenplay' : article ? 'article' : 'book';
     const [all, lastId, savedSort, today] = await Promise.all([DB.listBooks(), DB.getSetting('lastChapter'), DB.getSetting('librarySort'), goalStatus()]);
     const books = all.filter((b) => kindOf(b) === kind);
     if (savedSort) librarySort = savedSort;
@@ -348,7 +352,7 @@
     const lastBook = last ? books.find((b) => b.id === last.book_id) : null;
     if (stale(token)) return;
 
-    setBar({ title: script ? 'Screenplays' : 'Books', back: () => goBack('#/'), actions: [iconBtn('vault', 'Vault', () => nav('#/vault')), iconBtn('more', 'More', libraryMenu)] });
+    setBar({ title: script ? 'Screenplays' : article ? 'Articles' : 'Books', back: () => goBack('#/'), actions: [iconBtn('vault', 'Vault', () => nav('#/vault')), iconBtn('more', 'More', libraryMenu)] });
 
     const searchBox = h('button', { class: 'search search-btn', onclick: () => nav('#/search') },
       icon('search'), h('span', null, 'Search all your writing'));
@@ -358,12 +362,12 @@
     view.replaceChildren(
       h('div', { class: 'tools' }, searchBox),
       last && lastBook ? h('button', { class: 'continue', onclick: () => nav(writeHash(last.id)) },
-        h('span', { class: 'si-text' }, h('small', null, 'Continue writing'), h('b', null, lastBook.title), h('span', null, last.title || 'Untitled chapter')),
+        h('span', { class: 'si-text' }, h('small', null, 'Continue writing'), h('b', null, lastBook.title), h('span', null, article ? 'Article' : last.title || 'Untitled chapter')),
         icon('next')) : null,
       books.length ? todayCard(today) : null,
-      h('div', { class: 'section-head' }, h('span', null, books.length ? plural(books.length, script ? 'screenplay' : 'book') : ''), sortBtn),
+      h('div', { class: 'section-head' }, h('span', null, books.length ? plural(books.length, noun) : ''), sortBtn),
       listEl,
-      h('button', { class: 'btn fab', onclick: () => newBook(kind) }, icon('plus'), script ? 'New screenplay' : 'New book'));
+      h('button', { class: 'btn fab', onclick: () => newBook(kind) }, icon('plus'), 'New ' + noun));
 
     function render() {
       const sorted = books.slice().sort(
@@ -371,7 +375,11 @@
           : librarySort === 'newest' ? (a, b) => b.created - a.created
             : (a, b) => b.updated - a.updated);
       if (!sorted.length) {
-        listEl.replaceChildren(script
+        listEl.replaceChildren(article
+          ? h('div', { class: 'empty' }, icon('edit'), h('h2', null, 'Start your first article'),
+            h('p', null, 'Articles are one piece, no chapters: essays, blog posts, magazine and news stories. Export them in the format editors expect.'),
+            h('button', { class: 'btn', onclick: () => newBook(kind) }, icon('plus'), 'New article'))
+          : script
           ? h('div', { class: 'empty' }, icon('film'), h('h2', null, 'Start your first screenplay'),
             h('p', null, 'Type, and Fablesmith formats it as a screenplay: Tab or the buttons switch between scene heading, action, character and dialogue.'),
             h('button', { class: 'btn', onclick: () => newBook(kind) }, icon('plus'), 'New screenplay'))
@@ -384,7 +392,7 @@
       listEl.replaceChildren(...sorted.map((b) => h('div', { class: 'card' },
         h('a', { class: 'main', href: bookHash(b.id), onclick: (e) => { e.preventDefault(); nav(bookHash(b.id)); } },
           h('div', { class: 'name' }, b.title),
-          h('div', { class: 'sub' }, (script ? 'About ' + plural(Math.max(1, Math.round(b.words / 170)), 'page') : plural(b.chapters, 'chapter')) + ' · ' + plural(b.words, 'word') + ' · edited ' + relTime(b.updated))),
+          h('div', { class: 'sub' }, (script ? 'About ' + plural(Math.max(1, Math.round(b.words / 170)), 'page') + ' · ' : article ? '' : plural(b.chapters, 'chapter') + ' · ') + plural(b.words, 'word') + ' · edited ' + relTime(b.updated))),
         iconBtn('more', 'Book options', () => bookMenu(b)))));
     }
     async function chooseSort() {
@@ -398,16 +406,29 @@
   }
 
   async function newBook(kind) {
-    const script = kind === 'screenplay';
-    const title = await askText({ title: script ? 'New screenplay' : 'New book', placeholder: script ? 'Screenplay title' : 'Book or story title', ok: 'Create' });
+    const script = kind === 'screenplay', article = kind === 'article';
+    const title = await askText({ title: script ? 'New screenplay' : article ? 'New article' : 'New book', placeholder: script ? 'Screenplay title' : article ? 'Headline' : 'Book or story title', ok: 'Create' });
     if (!title) return;
-    const b = await DB.createBook(title, script ? 'screenplay' : 'book');
+    const b = await DB.createBook(title, script ? 'screenplay' : article ? 'article' : 'book');
     nav(writeHash(b.lastChapter));
   }
 
   async function bookMenu(b) {
     if (kindOf(b) === 'screenplay') return scriptMenu(b);
-    const v = await actionSheet(b.title, [
+    const article = isArticle(b);
+    const v = await actionSheet(b.title, article ? [
+      { label: 'Page view', sub: 'See it as finished pages', icon: 'pages', value: 'pages' },
+      { label: 'Page setup', sub: 'Page size, font, spacing, margins', icon: 'setup', value: 'setup' },
+      { label: 'Rename', icon: 'edit', value: 'rename' },
+      { label: 'Article details', sub: 'Byline, subhead, your contact details, rights offered', icon: 'edit', value: 'details' },
+      { label: 'Word goal and deadline', icon: 'target', value: 'goal' },
+      { label: 'Submission copy for editors (.docx)', sub: 'Standard article format: contact details, word count, byline, double spaced, ends with ###', icon: 'word', value: 'manuscript' },
+      { label: 'Export as PDF', sub: 'Looks exactly like Page view', icon: 'pages', value: 'pdf' },
+      { label: 'Export to Word (.docx)', icon: 'word', value: 'docx' },
+      { label: 'Export as text (.txt)', icon: 'download', value: 'txt' },
+      { label: 'Move to Books', sub: 'Make it a book with chapters', icon: 'book', value: 'tobook' },
+      { label: 'Delete article', icon: 'trash', value: 'delete', danger: true },
+    ] : [
       { label: 'Page view', sub: 'See it as finished pages', icon: 'pages', value: 'pages' },
       { label: 'Page setup', sub: 'Page size, font, spacing, margins', icon: 'setup', value: 'setup' },
       { label: 'Rename', icon: 'edit', value: 'rename' },
@@ -421,13 +442,18 @@
       { label: 'Export to Word (.docx)', icon: 'word', value: 'docx' },
       { label: 'Manuscript for agents and publishers (.docx)', sub: 'Standard manuscript format: double spaced, title page, word count, page headers', icon: 'word', value: 'manuscript' },
       { label: 'Export as text (.txt)', icon: 'download', value: 'txt' },
+      { label: 'Move to Articles', sub: 'For an essay, blog post or magazine piece: one piece, no chapters', icon: 'edit', value: 'toarticle' },
       { label: 'Delete book', icon: 'trash', value: 'delete', danger: true },
     ]);
     if (v === 'pages') nav('#/pages/' + encodeURIComponent(b.id));
     else if (v === 'setup') { if (await pageSetup(b.id)) route(); }
     else if (v === 'rename') {
-      const t = await askText({ title: 'Rename book', value: b.title });
-      if (t && t !== b.title) { await DB.updateBook(b.id, { title: t }); route(); }
+      const t = await askText({ title: article ? 'Rename article' : 'Rename book', value: b.title });
+      if (t && t !== b.title) {
+        await DB.updateBook(b.id, { title: t });
+        if (article) { const [c] = await DB.listChapters(b.id); if (c) await DB.updateChapter(c.id, { title: t }); }
+        route();
+      }
     } else if (v === 'pdf') {
       await exportPdf(b.id);
     } else if (v === 'epub') {
@@ -446,8 +472,10 @@
       await exportManuscript(b.id);
     } else if (v === 'docx' || v === 'txt') {
       await exportBook(b.id, v);
+    } else if (v === 'toarticle' || v === 'tobook') {
+      await moveKind(b, v === 'toarticle' ? 'article' : 'book');
     } else if (v === 'delete') {
-      const ok = await confirmBox({ title: 'Delete "' + b.title + '"?', message: 'It moves to the Trash with all its chapters, and stays there for ' + DB.TRASH_DAYS + ' days in case you change your mind. Your vault entries are kept.', ok: 'Delete', danger: true });
+      const ok = await confirmBox({ title: 'Delete "' + b.title + '"?', message: article ? 'It moves to the Trash, and stays there for ' + DB.TRASH_DAYS + ' days in case you change your mind.' : 'It moves to the Trash with all its chapters, and stays there for ' + DB.TRASH_DAYS + ' days in case you change your mind. Your vault entries are kept.', ok: 'Delete', danger: true });
       if (!ok) return;
       const tid = await DB.deleteBook(b.id);
       if (parse().name === 'library') route(); else replace('#/');
@@ -492,11 +520,11 @@
     if (!book) return;
     const d = Fmt.details(book);
     if (!d.author || !d.contact) {
-      const ok = await confirmBox({ title: 'Your name and contact details', message: 'A manuscript\'s first page has your name, address, email and phone, so agents can reach you. Add them now? (You can also skip this.)', ok: 'Add them' });
+      const ok = await confirmBox({ title: 'Your name and contact details', message: isArticle(book) ? 'The first page of an article you send to an editor has your name, address, email and phone in the top corner, and your byline under the headline. Add them now? (You can also skip this.)' : 'A manuscript\'s first page has your name, address, email and phone, so agents can reach you. Add them now? (You can also skip this.)', ok: 'Add them' });
       if (ok) { await bookDetails(bookId); book = await DB.getBook(bookId); }
     }
     const chapters = await DB.bookChapters(bookId);
-    download(safeName(book.title) + ' - manuscript.docx', Docx.manuscript(book, chapters, { author: Fmt.details(book).author || (await DB.getSetting('authorName')) }), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    download(safeName(book.title) + (isArticle(book) ? ' - submission.docx' : ' - manuscript.docx'), Docx.manuscript(book, chapters, { author: Fmt.details(book).author || (await DB.getSetting('authorName')), article: isArticle(book) }), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
   }
 
   async function exportEpub(bookId) {
@@ -572,11 +600,13 @@
       if (!v) return;
       if (v === 'mine') { replace(bookHash(have.id)); return; }
     }
-    const b = await DB.createBookFrom(doc.title, doc.chapters, doc.kind, name);
+    // Opened from the Articles shelf: it becomes an article (one piece, no chapters).
+    const asArticle = parse().kind === 'article' && doc.kind !== 'screenplay';
+    const b = await DB.createBookFrom(doc.title, doc.chapters, asArticle ? 'article' : doc.kind, name);
     await addImportedEntries(doc.entries);
     replace(bookHash(b.id));
     const isBook = /\.epub$/i.test(name);
-    toast('Opened "' + b.title + '": ' + plural(doc.chapters.length, 'chapter') + '.', isBook ? { label: 'Read it', fn: () => nav('#/ebook/' + encodeURIComponent(b.id)) } : null);
+    toast('Opened "' + b.title + '"' + (asArticle ? '.' : ': ' + plural(doc.chapters.length, 'chapter') + '.'), isBook ? { label: 'Read it', fn: () => nav('#/ebook/' + encodeURIComponent(b.id)) } : null);
   }
   async function pickDocument() {
     const f = await pickFile('.docx,.pdf,.epub,.txt,.md,.markdown,.zip,.fountain,.fdx,application/zip,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/epub+zip,text/plain,text/markdown');
@@ -598,6 +628,24 @@
   }
   self.__writerCheckFile = checkHandedFile;
 
+  // Books <-> Articles. Chapters join into one piece (each title becomes a heading) when it becomes an article.
+  async function moveKind(b, kind) {
+    const chapters = await DB.bookChapters(b.id);
+    if (kind === 'article' && chapters.length > 1) {
+      const ok = await confirmBox({ title: 'Make "' + b.title + '" an article?', message: 'Its ' + chapters.length + ' chapters join into one piece, and each chapter title becomes a heading in the text. Version history keeps the chapters as they were.', ok: 'Make it an article' });
+      if (!ok) return;
+      for (const c of chapters) await DB.addSnapshot({ id: c.id, book_id: b.id, title: c.title, body: c.body }, 'before-move').catch(() => {});
+      const body = chapters.map((c, i) => (i && c.title ? '# ' + c.title + '\n\n' : '') + c.body.trim()).join('\n\n');
+      await DB.updateChapter(chapters[0].id, { title: b.title, body });
+      for (const c of chapters.slice(1)) await DB.deleteChapter(c.id);
+    } else if (kind === 'article' && chapters[0]) {
+      await DB.updateChapter(chapters[0].id, { title: b.title });
+    }
+    await DB.updateBook(b.id, { kind });
+    toast('"' + b.title + '" is now in ' + (kind === 'article' ? 'Articles.' : 'Books.'), { label: 'Go there', fn: () => nav(kind === 'article' ? '#/articles' : '#/books') });
+    route();
+  }
+
   async function exportBook(bookId, kind) {
     const [book, chapters] = await Promise.all([DB.getBook(bookId), DB.bookChapters(bookId)]);
     if (!book) return;
@@ -605,7 +653,8 @@
       download(safeName(book.title) + '.docx', Docx.build(book, chapters), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
     } else {
       let out = book.title + '\n';
-      chapters.forEach((c, i) => { out += '\n\n' + chapterName(c, i) + '\n\n' + c.body + '\n'; });
+      if (isArticle(book)) { const d = Fmt.details(book); out += (d.subtitle ? d.subtitle + '\n' : '') + (d.author ? 'By ' + d.author + '\n' : '') + '\n' + chapters.map((c) => c.body).join('\n\n') + '\n'; }
+      else chapters.forEach((c, i) => { out += '\n\n' + chapterName(c, i) + '\n\n' + c.body + '\n'; });
       download(safeName(book.title) + '.txt', out, 'text/plain');
     }
   }
@@ -644,6 +693,12 @@
     const back = () => goBack(shelfHash(book));
     if (!book) { setBar({ title: 'Not found', back }); view.replaceChildren(h('div', { class: 'notice' }, 'This book no longer exists.')); return; }
     if (kindOf(book) === 'screenplay') { await showScriptHome(book, chapters, token); return; }
+    // An article is one piece: go straight to writing it.
+    if (isArticle(book)) {
+      const c = chapters[0] || await DB.createChapter(book.id);
+      if (stale(token)) return;
+      history.replaceState({ d: depth() }, '', writeHash(c.id)); route(); return;
+    }
 
     setBar({
       title: book.title, back,
@@ -820,7 +875,7 @@
 
     const stateEl = h('span', { class: 'save-state' });
     setBar({
-      title: book.title, back: () => goBack(bookHash(book.id)),
+      title: book.title, back: () => goBack(isArticle(book) ? '#/articles' : bookHash(book.id)),
       actions: [stateEl,
         iconBtn('pages', 'Page view', () => { pagesFrom = id; nav('#/pages/' + encodeURIComponent(book.id)); }),
         iconBtn('search', 'Find and replace', () => openFind()),
@@ -830,7 +885,10 @@
     const keepSel = (e) => e.preventDefault(); // toolbar taps keep the text selection
     const tool = (ic, label, onclick) => h('button', { class: 'tool', onmousedown: keepSel, onpointerdown: keepSel, onclick }, icon(ic), label);
     const itool = (ic, label, onclick) => h('button', { class: 'tool icon-only', title: label, 'aria-label': label, onmousedown: keepSel, onpointerdown: keepSel, onclick }, icon(ic));
-    const fTitle = h('input', { class: 'page-title', value: ch.title, placeholder: 'Chapter ' + (idx + 1), autocomplete: 'off', 'aria-label': 'Chapter title' });
+    const article = isArticle(book);
+    const fTitle = article
+      ? h('input', { class: 'page-title', value: ch.title || book.title, placeholder: 'Headline', autocomplete: 'off', 'aria-label': 'Headline' })
+      : h('input', { class: 'page-title', value: ch.title, placeholder: 'Chapter ' + (idx + 1), autocomplete: 'off', 'aria-label': 'Chapter title' });
     const backdrop = h('div', { class: 'backdrop', 'aria-hidden': 'true' });
     // Draft mode: no red lines, no corrections, just writing. Revise mode turns spell check on.
     const mode = (await DB.getSetting('writeMode')) === 'revise' ? 'revise' : 'draft';
@@ -874,18 +932,18 @@
         tool('format', 'Format', formatMenu),
         tool('pencil', 'Describe', describeMenu),
         h('button', { class: 'tool', onmousedown: keepSel, onpointerdown: keepSel, onclick: nextPlaceholder }, icon('jump'), phLabel),
-        tool('list', 'Chapters', jumpMenu),
+        article ? tool('search', 'Find', () => openFind()) : tool('list', 'Chapters', jumpMenu),
         tool('vault', 'Vault', () => nav('#/vault')));
     const center = [
       toolbar,
       h('div', { class: 'paper' },
-        h('div', { class: 'chap-num' }, 'Chapter ' + (idx + 1) + ' of ' + chapters.length,
+        h('div', { class: 'chap-num' }, article ? 'Article' : 'Chapter ' + (idx + 1) + ' of ' + chapters.length,
           h('button', { class: 'mode-pill ' + mode, onclick: switchMode, title: 'Switch between Draft and Revise' }, mode === 'draft' ? 'Draft mode' : 'Revise mode', icon('downc')),
           ),
         fTitle,
         h('div', { class: 'editor' }, backdrop, markLayer, ta),
         h('div', { class: 'page-foot' }, pagesEl, todayEl, wordsEl)),
-      h('div', { class: 'chap-nav' },
+      article ? null : h('div', { class: 'chap-nav' },
         h('button', { class: 'btn secondary', disabled: !prevC, onclick: () => prevC && replace(writeHash(prevC.id)) }, icon('prev'), 'Previous'),
         nextC ? h('button', { class: 'btn secondary', onclick: () => replace(writeHash(nextC.id)) }, 'Next chapter', icon('next'))
           : h('button', { class: 'btn secondary', onclick: addChapter }, icon('plus'), 'New chapter'))];
@@ -899,25 +957,29 @@
       const totalEl = h('span');
       const side = h('aside', { class: 'side side-left' },
         h('div', { class: 'side-head' }, h('a', { class: 'side-book', href: bookHash(book.id), onclick: (e) => { e.preventDefault(); nav(bookHash(book.id)); } }, book.title)),
+        ...(article ? [
+          h('div', { class: 'side-label' }, 'Article'),
+          h('button', { class: 'text-btn', onclick: async () => { await saver.flush(); bookDetails(book.id); } }, icon('edit'), 'Article details'),
+          h('button', { class: 'text-btn', onclick: async () => { await saver.flush(); exportManuscript(book.id); } }, icon('word'), 'Submission copy for editors')] : [
         h('div', { class: 'side-label' }, 'Chapters'),
         h('div', { class: 'chap-list' }, ...chapters.map((c, i) => h('button', {
           class: 'chap-item' + (c.id === id ? ' on' : ''), onclick: () => { if (c.id !== id) replace(writeHash(c.id)); },
         }, h('span', { class: 'num' }, (i + 1) + '.'), h('span', { class: 'ct' }, chapterName(c, i)), h('span', { class: 'cw' }, fmt(c.words))))),
-        h('button', { class: 'btn secondary side-btn', onclick: addChapter }, icon('plus'), 'New chapter'),
+        h('button', { class: 'btn secondary side-btn', onclick: addChapter }, icon('plus'), 'New chapter')]),
         h('div', { class: 'side-foot' }, totalEl,
           h('button', { class: 'text-btn', onclick: () => { pagesFrom = id; nav('#/pages/' + encodeURIComponent(book.id)); } }, icon('pages'), 'Page view'),
           h('button', { class: 'text-btn', onclick: () => exportPdf(book.id) }, icon('pages'), 'Export as PDF'),
           h('button', { class: 'text-btn', onclick: () => exportBook(book.id, 'docx') }, icon('word'), 'Export to Word')));
-      bookTotal = () => { totalEl.textContent = plural(total + DB.words(ta.value), 'word') + ' in this book'; };
+      bookTotal = () => { totalEl.textContent = plural(total + DB.words(ta.value), 'word') + (article ? '' : ' in this book'); };
       view.className = 'write-main desk';
       view.replaceChildren(h('div', { class: 'desk-grid' },
         side,
-        h('section', { class: 'desk-center' }, ...center),
+        h('section', { class: 'desk-center' }, ...center.filter(Boolean)),
         h('aside', { class: 'side side-right' }, h('div', { class: 'side-label' }, 'Vault'), panel, inChapter, notesPanel)));
       showPanelList();
     } else {
       view.className = 'write-main';
-      view.replaceChildren(...center);
+      view.replaceChildren(...center.filter(Boolean));
     }
 
     async function showPanelList() {
@@ -1020,7 +1082,11 @@
     }
     function refresh() { paint(); counts(); showInChapter(); if (checks) checks.update(); }
 
-    const saver = autosave(() => DB.updateChapter(id, { title: fTitle.value, body: ta.value }), stateEl);
+    const saver = autosave(async () => {
+      await DB.updateChapter(id, { title: fTitle.value, body: ta.value });
+      const t = fTitle.value.trim();
+      if (article && t && t !== book.title) { book.title = t; await DB.updateBook(book.id, { title: t, quiet: true }); titleEl.textContent = t; }
+    }, stateEl);
     currentFlush = () => saver.flush();
     fTitle.addEventListener('input', saver.changed);
     // Keep a described passage's link when it's edited right in the chapter.
@@ -1759,7 +1825,16 @@
         { label: 'Version history', sub: 'Earlier versions of this chapter, saved automatically', icon: 'undo', value: 'history' },
       ];
       items.push({ sep: true }, { label: 'Options', sub: 'Light or dark, page view, page setup, cursor pad', icon: 'setup', value: 'options' });
+      if (article) items.splice(items.length - 1, 0, { label: 'Article details', sub: 'Byline, subhead, contact details, rights offered', icon: 'edit', value: 'details' },
+        { label: 'Submission copy for editors (.docx)', sub: 'Contact details, word count, byline, double spaced', icon: 'word', value: 'manuscript' },
+        { label: 'Export as PDF', icon: 'pages', value: 'pdf' }, { label: 'Export to Word (.docx)', icon: 'word', value: 'docx' });
       const v = await actionSheet(fTitle.value || 'This chapter', items);
+      if (v === 'details' || v === 'manuscript' || v === 'pdf' || v === 'docx') {
+        await saver.flush();
+        if (v === 'details') await bookDetails(book.id); else if (v === 'manuscript') await exportManuscript(book.id);
+        else if (v === 'pdf') await exportPdf(book.id); else await exportBook(book.id, 'docx');
+        return;
+      }
       if (v === 'notes') notesMenu();
       else if (v === 'focus') setFocus(true);
       else if (v === 'typewriter') { typewriter = !typewriter; await DB.setSetting('focus:typewriter', typewriter); toast('Typewriter scrolling ' + (typewriter ? 'on.' : 'off.')); if (typewriter) keepLine(); }
@@ -2683,7 +2758,8 @@
       const q = [];
       const d = Fmt.details(book);
       if (print) gutter = Fmt.gutterFor(Fmt.estimatePages(s, chapters.reduce((n, c) => n + DB.words(c.body), 0))) * DPI;
-      if (onlyFrom == null) {
+      const article = isArticle(book);
+      if (onlyFrom == null && !article) {
         q.push(() => {
           newPage(true);
           content.append(h('div', { class: 'pv-title' }, book.title, d.subtitle ? h('div', { class: 'pv-subtitle' }, d.subtitle) : null, d.author ? h('div', { class: 'pv-author' }, d.author) : null));
@@ -2708,7 +2784,12 @@
           else if (content.childNodes.length) content.append(h('div', { class: 'pv-gap' }));
           const hb = { kind: 'h1ch', text: '', at: 0, runs: [{ t: c.title || 'Chapter ' + (i + 1) }] };
           add(hb, c.id);
-          const last = content.lastChild; if (last) last.className = 'pv-chapter';
+          const last = content.lastChild; if (last) last.className = 'pv-chapter' + (article ? ' pv-headline' : '');
+          // An article: subhead and byline under the headline, then straight into the text.
+          if (article && i === 0) {
+            if (d.subtitle) content.append(h('div', { class: 'pv-subhead' }, d.subtitle));
+            if (d.author) content.append(h('div', { class: 'pv-byline' }, 'By ' + d.author));
+          }
         });
         let first = true;
         for (const b of Fmt.parse(c.body)) {
@@ -3241,6 +3322,7 @@
     const d = Fmt.details(book);
     const saved = await DB.getSetting('authorName');
     let cover = d.cover || '';
+    const article = isArticle(book);
     const res = await openDialog((done) => {
       const f = (name, label, value, ph, rows) => [h('label', { class: 'lbl' }, label), rows
         ? Object.assign(h('textarea', { class: 'field', name, rows, placeholder: ph || '' }), { value: value || '' })
@@ -3258,7 +3340,14 @@
       const form = h('form', { class: 'details-form', onsubmit: (e) => { e.preventDefault(); const x = Object.fromEntries(new FormData(form)); x.cover = cover; done(x); } },
         h('div', { class: 'dlg-head' },
           h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Back', onclick: () => done(null) }, backIcon()),
-          h('h2', null, script ? 'Title page' : 'Book details')),
+          h('h2', null, script ? 'Title page' : article ? 'Article details' : 'Book details')),
+        ...(article ? [
+          h('p', { class: 'sub' }, 'These go on the first page of the copy you send to editors. Leave anything blank to skip it.'),
+          ...f('author', 'Byline (your name or pen name)', d.author || saved, 'Your name'),
+          ...f('subtitle', 'Subhead (a short line under the headline; optional)', d.subtitle, 'e.g. What I learned walking the Camino'),
+          ...f('contact', 'Your contact details (top left of the first page)', d.contact, 'Name\nStreet address\nCity, State ZIP\nemail@example.com · phone', 4),
+          ...f('rights', 'Rights offered (optional, under the word count)', d.rights, 'e.g. First North American Serial Rights'),
+          h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn secondary', onclick: () => done(null) }, 'Cancel'), h('button', { class: 'btn' }, 'Save'))] : [
         h('p', { class: 'sub' }, script ? 'The title page says "Written by" your name, with your contact details in the corner, the way producers expect.' : 'These make the title page, copyright page, dedication and back pages in Page view, PDF, Word and ebook exports. Leave anything blank to skip it.'),
         ...(script ? [] : f('subtitle', 'Subtitle (a line under the title; most books leave this blank)', d.subtitle, 'e.g. A Novel')),
         ...f('author', script ? 'Written by' : 'Author name (or pen name)', d.author || saved, 'Your name'),
@@ -3272,13 +3361,13 @@
         ...f('contact', 'Your contact details (for the manuscript you send to agents)', d.contact, 'Name\nStreet address\nCity, State ZIP\nemail@example.com · phone', 4),
         h('label', { class: 'lbl' }, 'Cover (for the ebook)'), coverBox,
         h('p', { class: 'sub' }, 'Ebook stores like a cover 1600 × 2560 pixels or bigger.')]),
-        h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn secondary', onclick: () => done(null) }, 'Cancel'), h('button', { class: 'btn' }, 'Save')));
+        h('div', { class: 'btns' }, h('button', { type: 'button', class: 'btn secondary', onclick: () => done(null) }, 'Cancel'), h('button', { class: 'btn' }, 'Save'))]));
       return [form];
     });
     if (!res) return false;
     await DB.updateBook(bookId, { details: res });
     if (res.author) await DB.setSetting('authorName', res.author);
-    toast('Book details saved.');
+    toast(article ? 'Article details saved.' : 'Book details saved.');
     return true;
   }
 
@@ -3397,7 +3486,7 @@
   // ---- Version history (#/history/:chapterId) ----
   const SNAP_REASONS = {
     auto: 'Saved automatically', 'before-replace': 'Before Replace all', 'before-restore': 'Before going back to an older version',
-    sync: 'From your other device', 'before-sync': 'Before syncing', 'before-restore-backup': 'Before restoring a backup',
+    sync: 'From your other device', 'before-sync': 'Before syncing', 'before-move': 'Before it became an article', 'before-restore-backup': 'Before restoring a backup',
   };
   async function showHistory(chId, token) {
     const ch = await DB.getChapter(chId);
