@@ -144,6 +144,7 @@
   }
 
   function grow(ta) {
+    if (!(ta instanceof HTMLTextAreaElement)) return;
     const y = window.scrollY;
     ta.style.height = 'auto';
     ta.style.height = ta.scrollHeight + 'px';
@@ -968,8 +969,19 @@
     // Draft mode: no red lines, no corrections, just writing. Revise mode turns spell check on.
     const mode = (await DB.getSetting('writeMode')) === 'revise' ? 'revise' : 'draft';
     if (stale(token)) return;
-    const ta = h('textarea', { class: 'page-text', placeholder: mode === 'draft' ? 'Start writing. Messy is fine — nothing gets corrected in Draft mode.' : 'Start writing…',
-      spellcheck: mode === 'revise' ? 'true' : 'false', autocorrect: mode === 'revise' ? 'on' : 'off', 'aria-label': 'Chapter text' });
+    // Show formatting (bold as bold, headings as headings) unless turned off in Options.
+    const rich = (await DB.getSetting('richText')) !== false && self.RichText && RichText.supported();
+    if (stale(token)) return;
+    const taAttrs = { class: 'page-text', placeholder: mode === 'draft' ? 'Start writing. Messy is fine — nothing gets corrected in Draft mode.' : 'Start writing…',
+      spellcheck: mode === 'revise' ? 'true' : 'false', autocorrect: mode === 'revise' ? 'on' : 'off', 'aria-label': 'Chapter text' };
+    const ta = rich ? RichText.create(taAttrs) : h('textarea', taAttrs);
+    // Where a stretch of text is on screen (search hits, Describe later reminders).
+    const spot = (sel) => {
+      if (!rich) return backdrop.querySelector(sel);
+      if (sel === 'mark.hit') return ta.anchor(hit);
+      const at = +(/\d+/.exec(sel) || [0])[0];
+      return ta.anchor({ s: at, e: at + 1 });
+    };
     ta.value = ch.body;
     const hist = editHistory(ta, () => JSON.stringify(described), (d) => { described = JSON.parse(d); saveDescribed(); }, () => {
       hit = null; refresh(); saver.changed(); if (markers) markers.later(); updateUndoButtons();
@@ -1018,7 +1030,7 @@
           ),
         fTitle,
         changesBar,
-        h('div', { class: 'editor' }, backdrop, markLayer, ta),
+        h('div', { class: 'editor' + (rich ? ' rich' : '') }, backdrop, markLayer, ta),
         h('div', { class: 'page-foot' }, pagesEl, todayEl, wordsEl)),
       article ? null : h('div', { class: 'chap-nav' },
         h('button', { class: 'btn secondary', disabled: !prevC, onclick: () => prevC && replace(writeHash(prevC.id)) }, icon('prev'), 'Previous'),
@@ -1165,7 +1177,7 @@
       }
       html += out(pos, t.length);
       if (!t || t.endsWith('\n')) html += ' ';
-      backdrop.innerHTML = html;
+      if (rich) ta.paint(marks, hit); else backdrop.innerHTML = html;
     }
     function counts() {
       const n = DB.words(ta.value);
@@ -1553,7 +1565,7 @@
       if (i < 0) { toast('No Describe later reminders in this chapter.'); return; }
       let end = v.indexOf(']', i); end = end < 0 ? v.length : end + 1;
       ta.focus(); ta.setSelectionRange(i, end);
-      const span = backdrop.querySelector('[data-ph="' + i + '"]');
+      const span = spot('[data-ph="' + i + '"]');
       if (span) span.scrollIntoView({ block: 'center' });
     }
 
@@ -1581,7 +1593,7 @@
       const m = fs.list[fs.at];
       hit = { s: m.s, e: m.e }; paint();
       if (focusText) { ta.focus({ preventScroll: true }); ta.setSelectionRange(m.s, m.e); }
-      const mark = backdrop.querySelector('mark.hit');
+      const mark = spot('mark.hit');
       if (mark) mark.scrollIntoView({ block: 'center' });
       updateFindCount();
     }
@@ -1865,7 +1877,7 @@
       function show() {
         const p = parts[i];
         hit = { s: p.s, e: p.e }; paint();
-        const mk = backdrop.querySelector('mark.hit');
+        const mk = spot('mark.hit');
         if (mk) { const r = mk.getBoundingClientRect(); if (r.top < 140 || r.bottom > innerHeight - 120) window.scrollBy({ top: r.top - innerHeight / 3, behavior: 'smooth' }); }
         label.textContent = 'Reading ' + (i + 1) + ' of ' + parts.length;
       }
@@ -2034,7 +2046,7 @@
       const s = Math.min(pendingFind.s, ta.value.length), e = Math.min(pendingFind.e, ta.value.length);
       hit = { s, e }; paint();
       ta.setSelectionRange(s, s);
-      const mark = backdrop.querySelector('mark.hit');
+      const mark = spot('mark.hit');
       if (mark) mark.scrollIntoView({ block: 'center' });
       pendingFind = null;
     } else if (pendingFind) {
@@ -2046,7 +2058,7 @@
         hit = { s: at, e: at + q.length };
         paint();
         ta.setSelectionRange(at, at + q.length);
-        const mark = backdrop.querySelector('mark.hit');
+        const mark = spot('mark.hit');
         if (mark) mark.scrollIntoView({ block: 'center' });
       }
       pendingFind = null;
@@ -2539,7 +2551,7 @@
   // The browser forgets its own undo history whenever the app changes the text (Format, Describe
   // later, Replace…), so the editor keeps its own: every change, typed or not, can be undone.
   function editHistory(ta, getExtra, setExtra, after) {
-    const proto = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
+    const proto = Object.getOwnPropertyDescriptor(ta instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : ta, 'value');
     const undo = [], redo = [];
     const LIMIT = 300;
     let lastType = '', lastAt = 0, applying = false;
@@ -2653,6 +2665,7 @@
 
   // Screen position of character i in the editor, measured on the colored copy behind the text box.
   function caretRect(ta, i) {
+    if (ta.rectAt) return ta.rectAt(i);
     const backdrop = ta.parentNode.querySelector('.backdrop');
     const v = ta.value, w = document.createTreeWalker(backdrop, NodeFilter.SHOW_TEXT);
     const r = document.createRange();
@@ -2743,6 +2756,9 @@
       items.push({ label: 'Page setup', sub: 'Page size, font, spacing, margins', icon: 'setup', value: 'setup' });
     }
     items.push({ label: 'Page markers while writing: ' + (marks === false ? 'Off' : 'On'), sub: 'A line where each page ends', icon: 'pages', value: 'marks' });
+    const richOn = (await DB.getSetting('richText')) !== false;
+    if (self.RichText && RichText.supported()) items.push({ label: 'Show formatting: ' + (richOn ? 'On' : 'Off'),
+      sub: richOn ? 'Bold, italics and headings look finished (turn off to see the ** and # marks)' : 'Turn on to see bold, italics and headings as they will look', icon: 'format', value: 'rich' });
     const locked = !!(await DB.getSetting('lock:pin'));
     items.push({ label: 'App lock (PIN): ' + (locked ? 'On' : 'Off'), sub: 'Ask for a PIN when Fablesmith opens', icon: 'lock', value: 'lock' });
     items.push({ label: 'Cursor pad: ' + (pad ? 'On' : 'Off'), sub: 'Arrows at the bottom right for moving the cursor', icon: 'pad', value: 'pad' });
@@ -2763,6 +2779,9 @@
       lockSettings();
     } else if (v === 'pad') {
       await DB.setSetting('cursorPad', !pad); route();
+    } else if (v === 'rich') {
+      if (currentFlush) await currentFlush();
+      await DB.setSetting('richText', !richOn); route();
     }
   }
 

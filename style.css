@@ -837,3 +837,54 @@ body.locked .sp-tray { display: none; }
 dialog.sheet > .review-box { margin: 0 16px; }
 dialog.sheet > .review-box .btns { margin: 8px 0 0; }
 @media (max-width: 420px) { .sub-stats { grid-template-columns: repeat(2, 1fr); } }
+
+/* Show formatting: the page shows bold, italics, headings and quotes as they will look.
+   The text is still saved with its marks; they are just not shown. */
+.editor.rich .backdrop { display: none; }
+.editor .rich-ed {
+  position: relative; display: block; min-height: 55vh; padding: 0 0 2em; margin: 0; border: 0; outline: 0;
+  font-family: Georgia, "Times New Roman", serif; font-size: 1.12rem; font-weight: 400; line-height: 1.75;
+  color: var(--fg); caret-color: var(--fg); white-space: pre-wrap; overflow-wrap: break-word; tab-size: 4;
+  -webkit-text-size-adjust: 100%; text-size-adjust: 100%;
+}
+.desk-center .editor .rich-ed { font-size: 1.2rem; line-height: 1.8; }
+.rich-ed::selection, .rich-ed *::selection { background: var(--sel); }
+.rich-ed.is-empty::before { content: attr(placeholder); position: absolute; top: 0; left: 0; right: 0; color: var(--fg); opacity: .8; pointer-events: none; }
+.rich-ed .rb { min-height: 1.75em; }
+.rich-ed b { font-weight: 700; }
+.rich-ed i { font-style: italic; }
+.rich-ed .rb-h1 { font-size: 1.6em; font-weight: 700; line-height: 1.35; margin: .5em 0 .25em; }
+.rich-ed .rb-h2 { font-size: 1.3em; font-weight: 700; line-height: 1.4; margin: .4em 0 .2em; }
+.rich-ed .rb-quote { margin: .2em 0 .2em 1.6em; padding-left: .9em; border-left: 3px solid var(--accent); font-style: italic; }
+.rich-ed .rb-brk { text-align: center; letter-spacing: .3em; color: var(--accent); }
+.rich-ed .rb-raw { }
+/* Colored ranges are drawn with highlights (they never change the text). */
+::highlight(fs-lk) { text-decoration: underline 1.5px; text-underline-offset: 3px; color: var(--link); }
+::highlight(fs-lk-character) { color: #b8730a; } ::highlight(fs-lk-place) { color: #0d8a72; } ::highlight(fs-lk-thing) { color: #7b4fc9; }
+::highlight(fs-ph) { color: #8a6d1f; background-color: rgba(200, 160, 40, .16); }
+::highlight(fs-ds) { text-decoration: underline dotted 2px; text-underline-offset: 4px; }
+::highlight(fs-mn) { background-color: rgba(120, 190, 90, .22); }
+::highlight(fs-rv) { text-decoration-line: underline; text-decoration-style: wavy; text-decoration-thickness: 1.5px; }
+::highlight(fs-rv-repeat) { text-decoration-color: #9b59d0; } ::highlight(fs-rv-filter) { text-decoration-color: #10a38a; }
+::highlight(fs-rv-adverb) { text-decoration-color: #e08a1e; } ::highlight(fs-rv-weak) { text-decoration-color: #8a94a6; }
+::highlight(fs-rv-passive) { text-decoration-color: #3a7bd5; } ::highlight(fs-rv-tags) { text-decoration-color: #d94f8a; }
+::highlight(fs-rv-long) { background-color: rgba(224, 180, 40, .16); }
+::highlight(fs-tc-ins) { color: #1d7a3a; text-decoration: underline 2px #2e9e4f; background-color: rgba(46, 158, 79, .10); }
+::highlight(fs-tc-del) { color: #b3261e; text-decoration: line-through #b3261e; background-color: rgba(179, 38, 30, .08); }
+::highlight(fs-hit) { background-color: rgba(227, 194, 122, .55); }
+:root[data-theme="dark"] ::highlight(fs-lk-character) { color: #f0b455; }
+:root[data-theme="dark"] ::highlight(fs-lk-place) { color: #62d6bd; }
+:root[data-theme="dark"] ::highlight(fs-lk-thing) { color: #b99af0; }
+:root[data-theme="dark"] ::highlight(fs-lk-note) { color: #d9c9a3; }
+:root[data-theme="dark"] ::highlight(fs-ph) { color: #e0c070; background-color: rgba(224, 192, 112, .14); }
+:root[data-theme="dark"] ::highlight(fs-tc-ins) { color: #6fd28c; }
+:root[data-theme="dark"] ::highlight(fs-tc-del) { color: #ff8a80; text-decoration-color: #ff8a80; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) ::highlight(fs-lk-character) { color: #f0b455; }
+  :root:not([data-theme="light"]) ::highlight(fs-lk-place) { color: #62d6bd; }
+  :root:not([data-theme="light"]) ::highlight(fs-lk-thing) { color: #b99af0; }
+  :root:not([data-theme="light"]) ::highlight(fs-lk-note) { color: #d9c9a3; }
+  :root:not([data-theme="light"]) ::highlight(fs-ph) { color: #e0c070; background-color: rgba(224, 192, 112, .14); }
+  :root:not([data-theme="light"]) ::highlight(fs-tc-ins) { color: #6fd28c; }
+  :root:not([data-theme="light"]) ::highlight(fs-tc-del) { color: #ff8a80; text-decoration-color: #ff8a80; }
+}
