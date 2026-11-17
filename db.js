@@ -283,6 +283,10 @@
       if ('body' in ch) n.body = String(ch.body);
       if ('deleted' in ch) n.deleted = !!ch.deleted;
       if ('world' in ch) n.world = String(ch.world || '').trim();  // '' = Shared: every book can use it
+      // Facts that change from a chapter on: [{ id, book, ch, label, value }]
+      if ('changes' in ch) n.changes = (Array.isArray(ch.changes) ? ch.changes : []).slice(0, 300)
+        .filter((c) => c && c.ch && String(c.label || '').trim())
+        .map((c) => ({ id: String(c.id || uid()), book: String(c.book || ''), ch: String(c.ch), label: String(c.label).trim().slice(0, 28), value: String(c.value || '').trim().slice(0, 500) }));
       if ('image' in ch) n.image = ch.image || null;   // a small picture, as a data: address
       if ('links' in ch) n.links = (ch.links || []).filter((l) => l && l.to && l.to !== id).map((l) => ({ to: l.to, label: String(l.label || '').trim() }));
       n.updated = Date.now();
