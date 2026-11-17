@@ -888,3 +888,11 @@ dialog.sheet > .review-box .btns { margin: 8px 0 0; }
   :root:not([data-theme="light"]) ::highlight(fs-tc-ins) { color: #6fd28c; }
   :root:not([data-theme="light"]) ::highlight(fs-tc-del) { color: #ff8a80; text-decoration-color: #ff8a80; }
 }
+
+/* Worlds and series */
+.row-2 { display: grid; grid-template-columns: 1fr 110px; gap: 10px; }
+.world-chips { margin-top: 8px; }
+.world-chips .chip span { display: inline-flex; align-items: center; gap: 4px; }
+.world-chips .chip svg { width: 15px; height: 15px; }
+.card .series-line { color: var(--link); font-weight: 600; }
+.typetag.world-tag { color: var(--link); border-color: var(--link); }

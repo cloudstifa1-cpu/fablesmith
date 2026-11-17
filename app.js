@@ -83,6 +83,17 @@
       template: 'What it is:\nLooks like:\nWhat it does:\nWho has it:\n' },
     note: { label: 'Note', plural: 'Notes', pick: 'General note', icon: 'note', template: '' },
   };
+
+  // ---- Worlds and series ----
+  // A world is a separate vault: a book set in a world links only to that world's entries and to
+  // Shared entries (no world). A book with no world links to every entry, as before.
+  const worldOf = (x) => (x && x.world) || '';
+  const forBook = (metas, book) => { const w = worldOf(book); return w ? metas.filter((m) => !m.world || m.world === w) : metas; };
+  async function worldNames() {
+    const [books, metas] = await Promise.all([DB.listBooks(), DB.listNoteMeta()]);
+    return [...new Set(books.map(worldOf).concat(metas.map(worldOf)).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  }
+  const seriesText = (b) => (b && b.series && b.series.name ? b.series.name + (b.series.num ? ' · Book ' + b.series.num : '') : '');
   const typeOf = (t) => TYPES[t] || TYPES.note;
   const DESCRIBE = [['person', 'A person or character'], ['inside', 'A place, inside'], ['outside', 'A place, outside'], ['structure', 'A structure or building'], ['object', 'A thing or object'], ['creature', 'A creature']];
 
@@ -316,7 +327,7 @@
 
   // ---- Library (#/) ----
   let librarySort = 'recent';
-  const SORTS = { recent: 'Last edited', title: 'Title A–Z', newest: 'Newest first' };
+  const SORTS = { recent: 'Last edited', title: 'Title A–Z', newest: 'Newest first', series: 'By series' };
 
   // ---- Front page (#/): what are you writing? ----
   const kindOf = (b) => (b && (b.kind === 'screenplay' || b.kind === 'article') ? b.kind : 'book');
@@ -378,6 +389,10 @@
       const sorted = books.slice().sort(
         librarySort === 'title' ? (a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' })
           : librarySort === 'newest' ? (a, b) => b.created - a.created
+            : librarySort === 'series' ? (a, b) => {
+              const x = (a.series && a.series.name) || '\uffff' + a.title, y = (b.series && b.series.name) || '\uffff' + b.title;
+              return x.localeCompare(y, undefined, { sensitivity: 'base' }) || ((a.series && a.series.num) || 0) - ((b.series && b.series.num) || 0);
+            }
             : (a, b) => b.updated - a.updated);
       if (!sorted.length) {
         listEl.replaceChildren(article
@@ -397,6 +412,7 @@
       listEl.replaceChildren(...sorted.map((b) => h('div', { class: 'card' },
         h('a', { class: 'main', href: bookHash(b.id), onclick: (e) => { e.preventDefault(); nav(bookHash(b.id)); } },
           h('div', { class: 'name' }, b.title),
+          seriesText(b) || worldOf(b) ? h('div', { class: 'sub series-line' }, [seriesText(b), worldOf(b) ? 'World: ' + worldOf(b) : ''].filter(Boolean).join(' · ')) : null,
           h('div', { class: 'sub' }, (script ? 'About ' + plural(Math.max(1, Math.round(b.words / 170)), 'page') + ' · ' : article ? '' : plural(b.chapters, 'chapter') + ' · ') + plural(b.words, 'word') + ' · edited ' + relTime(b.updated))),
         iconBtn('more', 'Book options', () => bookMenu(b)))));
     }
@@ -875,12 +891,13 @@
   async function scriptToVault(bookId) {
     const parts = await DB.bookChapters(bookId);
     const els = parts.flatMap((c) => Script.parse(c.body));
-    const metas = await DB.listNoteMeta();
+    const sbook = await DB.getBook(bookId), world = worldOf(sbook);
+    const metas = forBook(await DB.listNoteMeta(), sbook);
     const known = new Set(metas.flatMap((m) => [m.title, ...m.aliases]).map((x) => x.toUpperCase()));
     const nice = (t) => t.toLowerCase().replace(/(^|[\s'’-])([a-z])/g, (m, a, b) => a + b.toUpperCase());
     let n = 0;
-    for (const [name] of Script.characters(els)) if (!known.has(name)) { await DB.createNote({ title: nice(name), type: 'character', aliases: [name], body: TYPES.character.template }); known.add(name); n++; }
-    for (const [loc] of Script.locations(els)) if (!known.has(loc)) { await DB.createNote({ title: nice(loc), type: 'place', aliases: [loc], body: TYPES.place.template }); known.add(loc); n++; }
+    for (const [name] of Script.characters(els)) if (!known.has(name)) { await DB.createNote({ title: nice(name), type: 'character', aliases: [name], body: TYPES.character.template, world }); known.add(name); n++; }
+    for (const [loc] of Script.locations(els)) if (!known.has(loc)) { await DB.createNote({ title: nice(loc), type: 'place', aliases: [loc], body: TYPES.place.template, world }); known.add(loc); n++; }
     toast(n ? 'Added ' + plural(n, 'entry', 'entries') + ' to the vault.' : 'Everyone and everywhere is already in the vault.', n ? { label: 'Open vault', fn: () => nav('#/vault') } : null);
   }
 
@@ -930,8 +947,9 @@
     const ch = await DB.getChapter(id);
     if (stale(token)) return;
     if (!ch) { setBar({ title: 'Not found', back: () => goBack('#/') }); view.replaceChildren(h('div', { class: 'notice' }, 'This chapter no longer exists.')); return; }
-    const [book, chapters, metas] = await Promise.all([DB.getBook(ch.book_id), DB.listChapters(ch.book_id), DB.listNoteMeta()]);
+    const [book, chapters, allMetas] = await Promise.all([DB.getBook(ch.book_id), DB.listChapters(ch.book_id), DB.listNoteMeta()]);
     if (stale(token)) return;
+    const metas = forBook(allMetas, book);
     if (kindOf(book) === 'screenplay') { await showScriptEditor(ch, book, chapters, metas, token); return; }
     let matcher = Links.build(metas);
     const idx = chapters.findIndex((c) => c.id === id);
@@ -1073,21 +1091,21 @@
 
     async function showPanelList() {
       if (panelEditor) { await panelEditor.stop(); panelEditor = null; }
-      await vaultList(panel, { panel: true, open: openInPanel });
+      await vaultList(panel, { panel: true, open: openInPanel, book });
     }
     async function openInPanel(eid) {
       if (panelEditor) { await panelEditor.stop(); panelEditor = null; }
       panelEditor = await entryEditor(panel, eid, { panel: true, onBack: showPanelList, onChange: reloadLinks, open: (x) => openInPanel(x), isStale: () => stale(token) });
     }
     async function reloadLinks() {
-      matcher = Links.build(await DB.listNoteMeta());
+      matcher = Links.build(forBook(await DB.listNoteMeta(), book));
       if (!stale(token)) paint();
     }
     // Entries mentioned in this chapter (computer layout).
     const showInChapter = debounce(async () => {
       if (!wide) return;
       const counts = Links.countMentions(matcher, ta.value);
-      const metasNow = await DB.listNoteMeta();
+      const metasNow = forBook(await DB.listNoteMeta(), book);
       const byId = new Map(metasNow.map((m) => [m.id, m]));
       const items = [...counts].filter(([eid]) => byId.has(eid));
       inChapter.replaceChildren(h('div', { class: 'side-label' }, 'In this chapter'),
@@ -1453,7 +1471,7 @@
       if (!eid) {
         const type = await pickType(w.text);
         if (!type) return;
-        eid = (await DB.createNote({ title: w.text, type, body: TYPES[type].template })).id;
+        eid = (await DB.createNote({ title: w.text, type, body: TYPES[type].template, world: worldOf(book) })).id;
         focusEntry = eid;
         if (wide) await reloadLinks();
       }
@@ -2479,7 +2497,7 @@
         { sep: true }, { label: 'Options', icon: 'setup', value: 'options' }]);
       if (v === 'help') help();
       else if (v === 'pages') { await saver.flush(); nav('#/pages/' + encodeURIComponent(book.id)); }
-      else if (v === 'vault') { await saver.flush(); await scriptToVault(book.id); matcher = Links.build(await DB.listNoteMeta()); paintLinks(); }
+      else if (v === 'vault') { await saver.flush(); await scriptToVault(book.id); matcher = Links.build(forBook(await DB.listNoteMeta(), book)); paintLinks(); }
       else if (v === 'details') bookDetails(book.id, true);
       else if (v === 'history') { await saver.flush(); nav('#/history/' + encodeURIComponent(id)); }
       else if (v === 'mode') { await saver.flush(); await DB.setSetting('writeMode', mode === 'draft' ? 'revise' : 'draft'); route(); }
@@ -3458,13 +3476,22 @@
     return h('a', { class: 'row', href, onclick: (e) => { e.preventDefault(); open ? open(m.id) : nav(href); } },
       h('span', { class: 'type-ic' }, icon(typeOf(m.type).icon)),
       h('div', { class: 'text' },
-        h('div', { class: 't' }, m.title, h('span', { class: 'typetag' }, typeOf(m.type).label)),
+        h('div', { class: 't' }, m.title, h('span', { class: 'typetag' }, typeOf(m.type).label), m.world ? h('span', { class: 'typetag world-tag' }, m.world) : null),
         h('div', { class: 'p' }, (m.preview != null ? m.preview : String(m.body || '').replace(/\s+/g, ' ').slice(0, 140)) || (m.aliases.length ? 'Also called ' + m.aliases.join(', ') : 'No details yet'))));
   }
 
   // Builds the searchable, filterable entry list into `root`. open(id) opens an entry.
-  async function vaultList(root, { open, panel }) {
-    const metas = await DB.listNoteMeta();
+  async function vaultList(root, { open, panel, book }) {
+    const all = await DB.listNoteMeta();
+    const metas = book ? forBook(all, book) : all;
+    // Worlds: separate vaults for separate stories (chips only on the full vault page).
+    const worlds = book ? [] : await worldNames();
+    if (vaultUi.world == null || (vaultUi.world !== '*' && vaultUi.world !== '' && !worlds.includes(vaultUi.world))) vaultUi.world = '*';
+    const wdefs = [['*', 'All worlds'], ['', 'Shared']].concat(worlds.map((w) => [w, w]));
+    const wchips = worlds.length ? wdefs.map(([k, label]) => h('button', {
+      class: 'chip', 'aria-pressed': String(vaultUi.world === k), title: k === '' ? 'Entries every book can use' : k === '*' ? 'Every entry' : 'Entries in ' + k,
+      onclick: () => { vaultUi.world = k; wchips.forEach((c, i) => c.setAttribute('aria-pressed', String(wdefs[i][0] === k))); render(); },
+    }, k && k !== '*' ? h('span', null, icon('map'), ' ', label) : label)) : [];
     const input = h('input', { type: 'search', placeholder: 'Find an entry', value: vaultUi.q, enterkeyhint: 'search', 'aria-label': 'Find an entry' });
     const defs = [['all', 'All']].concat(Object.keys(TYPES).map((k) => [k, TYPES[k].plural]));
     const chips = defs.map(([k, label]) => h('button', {
@@ -3475,12 +3502,15 @@
     const newBtn = panel ? h('button', { class: 'btn secondary panel-new', onclick: newEntry }, icon('plus'), 'New entry')
       : h('button', { class: 'btn fab', onclick: newEntry }, icon('plus'), 'New entry');
     root.replaceChildren(...[
-      h('div', { class: 'tools' }, h('label', { class: 'search' }, icon('search'), input), h('div', { class: 'chips' }, ...chips)),
+      h('div', { class: 'tools' }, h('label', { class: 'search' }, icon('search'), input), h('div', { class: 'chips' }, ...chips),
+        wchips.length ? h('div', { class: 'chips world-chips', 'aria-label': 'Worlds' }, ...wchips) : null),
       panel ? newBtn : null, listEl, panel ? null : newBtn].filter(Boolean));
 
     function render() {
       const q = vaultUi.q.trim().toLowerCase();
+      const wsel = book ? '*' : vaultUi.world;
       const rows = metas.filter((m) => (vaultUi.filter === 'all' || (m.type || 'note') === vaultUi.filter) &&
+        (wsel === '*' || (m.world || '') === wsel) &&
         (!q || m.title.toLowerCase().includes(q) || m.aliases.some((a) => a.toLowerCase().includes(q)) || m.preview.toLowerCase().includes(q)));
       if (!metas.length) {
         listEl.replaceChildren(h('div', { class: 'empty small' }, icon('vault'), h('h2', null, 'Your vault is empty'),
@@ -3496,7 +3526,7 @@
       if (!name) return;
       const type = await pickType(name);
       if (!type) return;
-      const n = await DB.createNote({ title: name, type, body: TYPES[type].template });
+      const n = await DB.createNote({ title: name, type, body: TYPES[type].template, world: book ? worldOf(book) : (vaultUi.world !== '*' ? vaultUi.world : '') });
       focusEntry = n.id;
       open ? open(n.id) : nav('#/entry/' + encodeURIComponent(n.id));
     }
@@ -3511,6 +3541,7 @@
     const saved = await DB.getSetting('authorName');
     let cover = d.cover || '';
     const article = isArticle(book);
+    const worldList = article ? [] : await worldNames();
     const res = await openDialog((done) => {
       const f = (name, label, value, ph, rows) => [h('label', { class: 'lbl' }, label), rows
         ? Object.assign(h('textarea', { class: 'field', name, rows, placeholder: ph || '' }), { value: value || '' })
@@ -3539,6 +3570,16 @@
         h('p', { class: 'sub' }, script ? 'The title page says "Written by" your name, with your contact details in the corner, the way producers expect.' : 'These make the title page, copyright page, dedication and back pages in Page view, PDF, Word and ebook exports. Leave anything blank to skip it.'),
         ...(script ? [] : f('subtitle', 'Subtitle (a line under the title; most books leave this blank)', d.subtitle, 'e.g. A Novel')),
         ...f('author', script ? 'Written by' : 'Author name (or pen name)', d.author || saved, 'Your name'),
+        // World and series: which vault this story uses, and where it sits in a series.
+        h('label', { class: 'lbl', for: 'bd-world' }, 'World (its own vault of characters and places)'),
+        h('input', { class: 'field', name: 'world', id: 'bd-world', value: book.world || '', list: 'bd-worlds', autocomplete: 'off', placeholder: 'None: links to every vault entry' }),
+        h('datalist', { id: 'bd-worlds' }, ...worldList.map((w) => h('option', { value: w }))),
+        h('p', { class: 'sub' }, 'Give books set in the same world the same name. They then link only to that world\'s entries and Shared ones, so a name in one story never lights up in another.'),
+        ...(script ? [] : [
+          h('label', { class: 'lbl', for: 'bd-series' }, 'Series (optional)'),
+          h('div', { class: 'row-2' },
+            h('input', { class: 'field', name: 'seriesName', id: 'bd-series', value: (book.series && book.series.name) || '', placeholder: 'Series name', autocomplete: 'off' }),
+            h('input', { class: 'field', name: 'seriesNum', type: 'number', min: '1', max: '999', value: (book.series && book.series.num) || '', placeholder: 'Book #', 'aria-label': 'Book number in the series' }))]),
         ...(script ? f('contact', 'Contact details (bottom of the title page)', d.contact, 'Name\nemail@example.com · phone\nAgent or manager', 4) : []),
         ...(script ? [] : [
         ...f('copyright', 'Copyright line', d.copyright, 'Copyright © ' + new Date().getFullYear() + ' Your Name. All rights reserved.', 2),
@@ -3553,7 +3594,11 @@
       return [form];
     });
     if (!res) return false;
-    await DB.updateBook(bookId, { details: res });
+    const { world, seriesName, seriesNum, ...det } = res;
+    const extra = {};
+    if (world !== undefined) extra.world = world;
+    if (seriesName !== undefined) extra.series = { name: seriesName, num: seriesNum };
+    await DB.updateBook(bookId, Object.assign({ details: det }, extra));
     if (res.author) await DB.setSetting('authorName', res.author);
     toast(article ? 'Article details saved.' : 'Book details saved.');
     return true;
@@ -4178,7 +4223,8 @@
 
   // ---- Story timeline (#/timeline/:bookId): what happens when ----
   async function showTimeline(bookId, token) {
-    const [book, chapters, metas] = await Promise.all([DB.getBook(bookId), DB.listChapters(bookId), DB.listNoteMeta()]);
+    const [book, chapters, allMetas] = await Promise.all([DB.getBook(bookId), DB.listChapters(bookId), DB.listNoteMeta()]);
+    const metas = forBook(allMetas, book);
     if (stale(token)) return;
     if (!book) { setBar({ title: 'Not found', back: () => goBack('#/') }); return; }
     let events = (await DB.getSetting('timeline:' + bookId)) || [];
@@ -4319,6 +4365,30 @@
     const fAliases = h('input', { class: 'field', value: note.aliases.join(', '), placeholder: 'Nicknames, titles, short names', autocomplete: 'off', id: 'e-aliases' });
     const fBody = h('textarea', { class: 'field', placeholder: 'Details…', id: 'e-body', rows: 6 });
     fBody.value = note.body;
+    // World: which story's vault this entry belongs to ('' = Shared, every book can use it).
+    const NEWW = '\u0001new';
+    const fWorld = h('select', { class: 'field', id: 'e-world' });
+    async function fillWorlds(sel) {
+      const ws = await worldNames();
+      if (sel && !ws.includes(sel)) ws.push(sel);
+      fWorld.replaceChildren(h('option', { value: '' }, 'Shared — every book can use it'),
+        ...ws.map((w) => h('option', { value: w }, w)), h('option', { value: NEWW }, 'New world…'));
+      fWorld.value = sel || '';
+    }
+    await fillWorlds(note.world || '');
+    fWorld.addEventListener('change', async () => {
+      let w = fWorld.value;
+      if (w === NEWW) {
+        const name = await askText({ title: 'New world', placeholder: 'World name', ok: 'Create' });
+        if (!name || !name.trim()) { fWorld.value = note.world || ''; return; }
+        w = name.trim();
+        await fillWorlds(w);
+      }
+      await DB.updateNote(id, { world: w });
+      note.world = w;
+      if (opts.onChange) opts.onChange();
+      toast(w ? 'Now in the world "' + w + '". Books set in it (or in no world) link to it.' : 'Now Shared: every book can link to it.');
+    });
     const appears = h('div', { class: 'appears' }, h('p', { class: 'sub' }, 'Looking through your books…'));
     const seenEl = h('div');
     const head = header(typeOf(note.type).label);
@@ -4368,6 +4438,7 @@
       h('label', { for: 'e-name' }, 'Name'), fTitle,
       h('label', { for: 'e-type' }, 'Type'), fType,
       h('label', { for: 'e-aliases' }, 'Also called (separate with commas)'), fAliases,
+      h('label', { for: 'e-world' }, 'World'), fWorld,
       h('label', { for: 'e-body' }, 'Details'), fBody,
       h('div', { class: 'label' }, 'Connections'), connBox,
       h('div', { class: 'label' }, 'Appears in'), seenEl, appears)].filter(Boolean));
@@ -4407,8 +4478,11 @@
     const matcher = Links.build(metas);
     const bookById = new Map(books.map((b) => [b.id, b]));
     const hits = [];
+    // A book in another world never links to this entry, so it isn't counted.
+    const matchers = new Map();
+    const matcherFor = (b) => { const w = worldOf(b); if (!w) return matcher; if (!matchers.has(w)) matchers.set(w, Links.build(forBook(metas, b))); return matchers.get(w); };
     await DB.eachChapter(null, (c) => {
-      const ranges = Links.findLinks(matcher, c.body).filter((r) => r.id === id);
+      const ranges = Links.findLinks(matcherFor(bookById.get(c.book_id)), c.body).filter((r) => r.id === id);
       if (ranges.length) hits.push({ c, n: ranges.length, word: c.body.slice(ranges[0].s, ranges[0].e) });
     });
     if (opts.isStale && opts.isStale()) return { stop: () => saver.stop() };

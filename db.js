@@ -27,7 +27,7 @@
 
   function toMeta(n) {
     return { id: n.id, title: n.title, type: n.type || 'note', aliases: n.aliases, preview: preview(n.body), updated: n.updated, deleted: n.deleted,
-      img: !!n.image, links: (n.links || []).map((l) => ({ to: l.to, label: l.label })) };
+      img: !!n.image, links: (n.links || []).map((l) => ({ to: l.to, label: l.label })), world: n.world || '' };
   }
 
   function open() {
@@ -134,6 +134,8 @@
       if ('goal' in changes) b.goal = changes.goal;
       if ('kind' in changes && (changes.kind === 'book' || changes.kind === 'article')) b.kind = changes.kind;
       if ('details' in changes) b.details = Object.assign({}, b.details || {}, changes.details);
+      if ('world' in changes) b.world = String(changes.world || '').trim();  // the vault world this book uses
+      if ('series' in changes) b.series = changes.series && String(changes.series.name || '').trim() ? { name: String(changes.series.name).trim(), num: Math.max(0, parseInt(changes.series.num, 10) || 0) } : null;
       if (!changes.quiet) b.updated = Date.now();
       s.put(b);
       return b;
@@ -257,9 +259,10 @@
   }
 
   // ---- Vault entries ----
-  async function createNote({ title, type = 'note', aliases = [], body = '' }) {
+  async function createNote({ title, type = 'note', aliases = [], body = '', world = '' }) {
     const now = Date.now();
     const n = { id: uid(), title: clean(title, 'Untitled'), type, aliases: cleanAliases(aliases), body: String(body), created: now, updated: now, deleted: false };
+    if (String(world || '').trim()) n.world = String(world).trim();
     await tx(['notes', 'meta'], 'readwrite', (a, m) => { a.add(n); m.put(toMeta(n)); });
     return n;
   }
@@ -273,6 +276,7 @@
       if ('aliases' in ch) n.aliases = cleanAliases(ch.aliases);
       if ('body' in ch) n.body = String(ch.body);
       if ('deleted' in ch) n.deleted = !!ch.deleted;
+      if ('world' in ch) n.world = String(ch.world || '').trim();  // '' = Shared: every book can use it
       if ('image' in ch) n.image = ch.image || null;   // a small picture, as a data: address
       if ('links' in ch) n.links = (ch.links || []).filter((l) => l && l.to && l.to !== id).map((l) => ({ to: l.to, label: String(l.label || '').trim() }));
       n.updated = Date.now();
