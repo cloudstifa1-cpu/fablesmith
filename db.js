@@ -160,18 +160,22 @@
   async function listChapters(bookId) {
     const out = [];
     await tx('chapters', 'readonly', (s) => each(s.index('book_id'), IDBKeyRange.only(bookId), (c) => {
-      out.push({ id: c.id, book_id: c.book_id, title: c.title, order: c.order, words: words(c.body), updated: c.updated, summary: c.summary || '', status: c.status || '', color: c.color || '' });
+      out.push({ id: c.id, book_id: c.book_id, title: c.title, order: c.order, words: words(c.body), updated: c.updated, summary: c.summary || '', status: c.status || '', color: c.color || '', part: !!c.part, scenes: c.scenes || [] });
     }));
     return out.sort((a, b) => a.order - b.order);
   }
   async function getChapter(id) { return (await tx('chapters', 'readonly', (s) => req(s.get(id)))) || null; }
-  async function createChapter(bookId, title) {
+  // opts.part: a part divider ("Part One"), a title page between chapters with no text of its own.
+  async function createChapter(bookId, title, opts) {
     const list = await listChapters(bookId);
     const now = Date.now();
+    const part = !!(opts && opts.part);
+    const n = list.filter((c) => !!c.part === part).length + 1;
     const ch = {
-      id: uid(), book_id: bookId, title: clean(title, 'Chapter ' + (list.length + 1)), body: '',
+      id: uid(), book_id: bookId, title: clean(title, (part ? 'Part ' : 'Chapter ') + n), body: '',
       order: list.length ? list[list.length - 1].order + 1 : 0, created: now, updated: now,
     };
+    if (part) ch.part = true;
     await tx(['chapters', 'books'], 'readwrite', async (c, b) => {
       c.add(ch);
       const book = await req(b.get(bookId));
@@ -195,6 +199,8 @@
       if (!ch) throw new Error('Chapter not found');
       if ('title' in changes) ch.title = String(changes.title);
       for (const k of ['summary', 'status', 'color']) if (k in changes) ch[k] = changes[k] == null ? '' : String(changes[k]);
+      if ('scenes' in changes) ch.scenes = Array.isArray(changes.scenes) ? changes.scenes.slice(0, 500).map((x) => (self.Scenes ? Scenes.clean(x) : x)) : [];
+      if ('part' in changes) { if (changes.part) ch.part = true; else delete ch.part; }
       if ('body' in changes) {
         const before = words(ch.body);
         ch.body = String(changes.body);
