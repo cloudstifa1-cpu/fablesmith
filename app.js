@@ -56,6 +56,7 @@
     upc: '<svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg>',
     downc: '<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>',
     close: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+    spark: '<svg viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg>',
     speaker: '<svg viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10H4z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></svg>',
     play: '<svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7V5z"/></svg>',
     pause: '<svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>',
@@ -1006,6 +1007,7 @@
       actions: [stateEl,
         iconBtn('pages', 'Page view', () => { pagesFrom = id; nav('#/pages/' + encodeURIComponent(book.id)); }),
         iconBtn('search', 'Find and replace', () => openFind()),
+        iconBtn('spark', 'AI help', () => aiMenu()),
         iconBtn('more', 'Chapter tools and options', () => writeMenu())],
     });
 
@@ -1606,15 +1608,25 @@
 
     // Tap a reminder: its questions appear, with room to answer in your own words.
     // The describe window: questions, room to write, and (when editing) the current passage.
-    function describeDialog({ what, qs, text, editing }) {
+    function describeDialog({ what, qs, text, editing, ai }) {
       return openDialog((done) => {
         const box = h('textarea', { class: 'field describe-box', rows: 7, placeholder: 'Write it however it comes. Messy is fine.', spellcheck: 'false' });
         box.value = text || '';
+        // AI drafts: three versions to pick from; the picked one goes in the box to change freely.
+        const options = h('div', { class: 'ai-options' });
+        const aiBtn = ai ? h('button', { type: 'button', class: 'btn secondary ai-btn', onclick: async () => {
+          aiBtn.disabled = true; aiBtn.replaceChildren(icon('spark'), ' Writing three versions…');
+          const vs = await ai();
+          aiBtn.disabled = false; aiBtn.replaceChildren(icon('spark'), ' Three more versions');
+          if (vs && vs.length) options.replaceChildren(h('p', { class: 'sub' }, 'Tap one to put it in the box. Then change it however you like.'),
+            ...vs.map((t, i) => h('button', { type: 'button', class: 'ai-option', onclick: () => { box.value = t; box.focus(); } }, h('b', null, 'Version ' + (i + 1) + ': '), t)));
+        } }, icon('spark'), ' Write three versions with AI') : null;
         return [
           h('h2', null, (editing ? 'Your description of the ' : 'Describe the ') + what),
           h('p', null, editing ? 'Change it however you like. It goes back in the same place in your chapter.' : 'Take a moment. Answer whichever questions help, in your own words. None of them are required.'),
           qs.length ? h('ul', { class: 'describe-qs' }, ...qs.map((q) => h('li', null, q.charAt(0).toUpperCase() + q.slice(1) + '?'))) : null,
           box,
+          aiBtn, options,
           h('div', { class: 'btns' },
             editing ? h('button', { class: 'btn secondary', title: 'Keep the words, remove the link to the questions', onclick: () => done({ unlink: true }) }, 'Remove link') : null,
             h('button', { class: 'btn secondary', onclick: () => done(null) }, editing ? 'Cancel' : 'Not now'),
@@ -1636,6 +1648,187 @@
       requestAnimationFrame(holdPlace); setTimeout(holdPlace, 150); setTimeout(holdPlace, 400);
     }
 
+    // ---- AI help on this chapter ----
+    // What the AI is told: the book, earlier chapter summaries, and vault notes on who and what is
+    // in this chapter (facts as they stand here).
+    async function aiContext() {
+      await saver.flush();
+      const all = forBook(await DB.listNoteMeta(), book);
+      const found = [...new Set(Links.findLinks(Links.build(all), ta.value).map((r) => r.id))].slice(0, 30);
+      const order = await storyOrder();
+      const notes = [];
+      for (const nid of found) {
+        const n = await DB.getNote(nid);
+        if (!n || n.deleted) continue;
+        const facts = factsAt(n, id, order).map((f) => f.k + ': ' + f.v).join('; ');
+        notes.push('- ' + n.title + ' (' + typeOf(n.type).label + ')' + (n.aliases.length ? ', also called ' + n.aliases.join(', ') : '') +
+          (facts ? '. ' + facts : n.body ? '. ' + n.body.replace(/\s+/g, ' ').slice(0, 300) : ''));
+      }
+      const before = chapters.slice(0, Math.max(0, chapters.findIndex((c) => c.id === id)));
+      const sums = before.filter((c) => c.summary).map((c) => '- ' + (c.title || 'Chapter') + ': ' + c.summary).slice(-40);
+      return 'Book: "' + book.title + '"' + (worldOf(book) ? ' (world: ' + worldOf(book) + ')' : '') + '\nThis chapter: ' + (ch.title || 'untitled') +
+        (sums.length ? '\n\nEarlier chapters, in order:\n' + sums.join('\n') : '') +
+        (notes.length ? '\n\nThe writer\'s vault notes on who and what appears in this chapter, as of this chapter:\n' + notes.join('\n') : '');
+    }
+    async function aiDescribe(ph, what, qs) {
+      const v = ta.value;
+      const ctx = await aiContext();
+      const out = await aiCall('', { max: 2500, prompt: ctx + '\n\nThe writer left a reminder to describe ' + what + (qs.length ? ', with these questions: ' + qs.join('? ') + '?' : '') + '.' +
+        '\n\nText just before the reminder:\n"""' + v.slice(Math.max(0, ph.s - 5000), ph.s) + '"""\n\nText just after it:\n"""' + v.slice(ph.e, ph.e + 1500) + '"""' +
+        '\n\nWrite three different versions of the description that fit exactly in that spot, in the same voice, tense and point of view as the text around it. ' +
+        'Each one to three paragraphs. Use the facts in the notes and the text; only small sensory details may be new. Answer only with JSON: ["version 1", "version 2", "version 3"]' }, true);
+      if (out == null) return null;
+      const arr = FableAI.json(out);
+      return Array.isArray(arr) ? arr.filter((x) => typeof x === 'string' && x.trim()).slice(0, 3) : [out];
+    }
+    // A list of places in the chapter (quote + note); tapping one selects it in the text.
+    async function showFindings(title, list, none) {
+      const at = await openDialog((done) => [h('h2', null, title),
+        list.length ? h('div', { class: 'ai-findings' }, ...list.map((f, i) => h('button', { type: 'button', class: 'ai-finding', onclick: () => done(i) },
+          f.quote ? h('i', null, '\u201c' + f.quote + '\u201d') : null, h('span', null, f.problem || f.note || ''))))
+          : h('p', null, none),
+        h('p', { class: 'sub' }, 'The AI can be wrong. Tap one to see it in your chapter.'),
+        h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(null) }, 'Close'))]);
+      if (at == null) return;
+      const q = String(list[at].quote || '');
+      let i = q ? ta.value.indexOf(q) : -1;
+      if (i < 0 && q) i = ta.value.toLowerCase().indexOf(q.toLowerCase().slice(0, 30));
+      if (i < 0) { toast('Couldn\'t find those exact words. Maybe the AI changed them a little.'); return; }
+      jumpAt(i);
+      ta.setSelectionRange(i, i + q.length);
+    }
+    async function aiContinuity() {
+      const ctx = await aiContext();
+      const out = await aiCall('Checking continuity…', { max: 2500, prompt: ctx + '\n\nThe chapter:\n"""' + clip(ta.value, 80000) + '"""' +
+        '\n\nFind places where this chapter contradicts the vault notes, the earlier chapters, or itself: names, looks, ages, places, who knows what, timing. ' +
+        'Only real contradictions, no style advice. Answer only with JSON: [{"quote": "exact words copied from the chapter, 3 to 12 words", "problem": "what doesn\'t match, in plain words"}]. If there are none, answer [].' });
+      if (out == null) return;
+      const list = FableAI.json(out);
+      if (!Array.isArray(list)) { toast('The AI\'s answer couldn\'t be read. Try again.'); return; }
+      showFindings('Continuity check', list, 'No contradictions found in this chapter.');
+    }
+    async function aiNewNames() {
+      const all = forBook(await DB.listNoteMeta(), book);
+      const known = new Set(all.flatMap((m) => [m.title].concat(m.aliases || [])).map((x) => x.toLowerCase()));
+      await saver.flush();
+      const out = await aiCall('Looking for new names…', { max: 3000, prompt: 'A chapter of the book "' + book.title + '":\n"""' + clip(ta.value, 80000) + '"""' +
+        '\n\nAlready in the writer\'s vault: ' + ([...known].slice(0, 500).join(', ') || 'nothing yet') +
+        '\n\nList the named characters, places and important things in this chapter that are not in the vault yet. For each, give only facts the chapter states. ' +
+        'Answer only with JSON: [{"name": "…", "type": "character" or "place" or "thing", "facts": ["Label: value"]}]. If there are none, answer [].' });
+      if (out == null) return;
+      let list = FableAI.json(out);
+      if (!Array.isArray(list)) { toast('The AI\'s answer couldn\'t be read. Try again.'); return; }
+      list = list.filter((x) => x && x.name && !known.has(String(x.name).toLowerCase())).slice(0, 40);
+      if (!list.length) { toast('No new names found. Everyone here is already in your vault.'); return; }
+      const picks = await openDialog((done) => {
+        const boxes = list.map(() => h('input', { type: 'checkbox', checked: true }));
+        return [h('h2', null, 'New names in this chapter'), h('p', null, 'Untick any you don\'t want. The ticked ones become vault entries' + (worldOf(book) ? ' in ' + worldOf(book) : '') + '.'),
+          h('div', { class: 'ai-findings' }, ...list.map((x, i) => h('label', { class: 'ai-pick' }, boxes[i],
+            h('span', null, h('b', null, x.name), ' · ' + (TYPES[x.type] ? TYPES[x.type].label : 'Note'),
+              (x.facts || []).length ? h('span', { class: 'sub' }, ' — ' + x.facts.join('; ')) : null)))),
+          h('div', { class: 'btns' }, h('button', { class: 'btn secondary', onclick: () => done(null) }, 'Cancel'),
+            h('button', { class: 'btn', onclick: () => done(list.filter((x, i) => boxes[i].checked)) }, 'Add to vault'))];
+      });
+      if (!picks || !picks.length) return;
+      for (const x of picks) {
+        const type = TYPES[x.type] ? x.type : 'note';
+        await DB.createNote({ title: String(x.name).slice(0, 80), type, body: (x.facts || []).map(String).join('\n'), world: worldOf(book) });
+      }
+      await reloadLinks();
+      toast(plural(picks.length, 'entry', 'entries') + ' added to the vault.');
+    }
+    async function aiSummary() {
+      await saver.flush();
+      const out = await aiCall('Summarizing…', { max: 400, prompt: 'Summarize this chapter in one or two plain sentences for the writer\'s outline board: what happens, who is in it, what changes. No title, no quotation marks.\n\n"""' + clip(ta.value, 80000) + '"""' });
+      if (!out) return;
+      const t = await askText({ title: 'Chapter summary', value: out.replace(/^["\u201c']+|["\u201d']+$/g, ''), ok: 'Save to outline board', allowEmpty: true });
+      if (t == null) return;
+      await DB.updateChapter(id, { summary: t, noCount: true });
+      const c = chapters.find((x) => x.id === id); if (c) c.summary = t;
+      toast('Saved. It shows on the outline board, and the AI uses it for later chapters.');
+    }
+    async function aiNotes() {
+      const ctx = await aiContext();
+      const out = await aiCall('Reading like an editor…', { max: 2000, prompt: ctx + '\n\nThe chapter:\n"""' + clip(ta.value, 80000) + '"""' +
+        '\n\nGive editor\'s notes on this chapter: first what works, then the three to six most useful things to improve (pacing, stakes, clarity, character, where a reader might lose interest). ' +
+        'Point to the exact place for each. Advice only: don\'t rewrite the chapter. Short headings and short paragraphs, no tables.' });
+      if (!out) return;
+      await openDialog((done) => [h('h2', null, 'Editor\'s notes'),
+        h('div', { class: 'ai-notes' }, ...out.split(/\n{2,}/).map((p) => h('p', null, p.replace(/^#+\s*/gm, '').replace(/\*\*/g, '')))),
+        h('p', { class: 'sub' }, 'Advice from the AI. Your book, your call.'),
+        h('div', { class: 'btns' },
+          h('button', { class: 'btn secondary', onclick: () => { if (navigator.clipboard) navigator.clipboard.writeText(out).then(() => toast('Copied.'), () => {}); } }, 'Copy'),
+          h('button', { class: 'btn', onclick: () => done(null) }, 'Close'))]);
+    }
+    async function aiTalk() {
+      const people = forBook(await DB.listNoteMeta(), book).filter((m) => (m.type || 'note') === 'character').sort((a, b) => a.title.localeCompare(b.title));
+      if (!people.length) { toast('Add characters to the vault first.'); return; }
+      const pick = await actionSheet('Talk to a character', people.map((m) => ({ label: m.title, icon: 'person', value: m.id })));
+      if (!pick) return;
+      await saver.flush();
+      const n = await DB.getNote(pick);
+      const facts = factsAt(n, id, await storyOrder()).map((f) => f.k + ': ' + f.v).join('\n');
+      // Where they appear in this book, up to this chapter.
+      const names = [n.title].concat(n.aliases || []).filter(Boolean);
+      const re = new RegExp('\\b(' + names.map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')\\b', 'i');
+      const snips = [];
+      for (const c of await DB.bookChapters(book.id)) {
+        const body = c.id === id ? ta.value : c.body || '';
+        const m = re.exec(body);
+        if (m) snips.push('[' + (c.title || 'Chapter') + '] …' + body.slice(Math.max(0, m.index - 600), m.index + 900) + '…');
+        if (c.id === id) break;
+      }
+      const system = AI_SYSTEM + '\n\nYou are now playing ' + n.title + ', a character in the writer\'s book "' + book.title + '", so the writer can get to know them. ' +
+        'Stay in character and talk as they would at this point in the story (chapter: ' + (ch.title || 'untitled') + '). Know only what they would know. Keep answers short, like real talk.' +
+        '\n\nThe writer\'s notes on ' + n.title + ':\n' + String(n.body || '').slice(0, 4000) + (facts ? '\n\nFacts at this point:\n' + facts : '') +
+        (snips.length ? '\n\nScenes they appear in:\n' + clip(snips.slice(-8).join('\n\n'), 14000) : '');
+      const msgs = [];
+      await openDialog((done) => {
+        const log = h('div', { class: 'ai-chat' }, h('p', { class: 'sub' }, 'Ask ' + n.title + ' anything. It\'s the AI playing them from your notes, so it can get things wrong.'));
+        const input = h('input', { class: 'field', placeholder: 'Ask ' + n.title + '…', 'aria-label': 'Your question', autocomplete: 'off' });
+        const send = async () => {
+          const q = input.value.trim();
+          if (!q || input.disabled) return;
+          input.value = ''; input.disabled = true;
+          msgs.push({ role: 'user', content: q });
+          log.append(h('div', { class: 'msg me' }, q));
+          const wait = h('div', { class: 'msg them' }, '…'); log.append(wait); log.scrollTop = log.scrollHeight;
+          const a = await aiCall('', { system, messages: msgs, max: 700 }, true);
+          input.disabled = false; input.focus();
+          if (a == null) { msgs.pop(); wait.remove(); return; }
+          msgs.push({ role: 'assistant', content: a });
+          wait.replaceChildren(h('b', null, n.title + ': '), a); log.scrollTop = log.scrollHeight;
+        };
+        input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); send(); } });
+        return [h('h2', null, 'Talking to ' + n.title), log,
+          h('div', { class: 'ai-ask' }, input, h('button', { class: 'btn', onclick: send }, 'Send')),
+          h('div', { class: 'btns' }, h('button', { class: 'btn secondary', onclick: () => done(null) }, 'Close'))];
+      });
+    }
+    async function aiMenu() {
+      const ph = reminderAt(ta.selectionStart);
+      const items = [];
+      if (ph) items.push({ label: 'Fill this Describe later', sub: 'Three versions to pick from, written from your notes', icon: 'pencil', value: 'describe' });
+      items.push(
+        { label: 'Check continuity', sub: 'Places that don\'t match your vault or earlier chapters', icon: 'check', value: 'continuity' },
+        { label: 'Find new names for the vault', sub: 'Characters, places and things not in your vault yet', icon: 'vault', value: 'names' },
+        { label: 'Summarize this chapter', sub: 'One or two sentences for the outline board', icon: 'board', value: 'summary' },
+        { label: 'Editor\'s notes on this chapter', sub: 'What works and what to improve. Advice, not rewrites', icon: 'edit', value: 'notes' },
+        { label: 'Talk to a character', sub: 'Interview them, played from your notes', icon: 'person', value: 'talk' },
+        { sep: true },
+        { label: 'AI settings', sub: FableAI.connected() ? 'Connected to ' + FableAI.providerName() : 'Connect your own AI account', icon: 'spark', value: 'settings' });
+      const v = await actionSheet('AI help', items);
+      if (!v) return;
+      if (v === 'settings') { await aiSettings(); return; }
+      if (!(await aiReady())) return;
+      if (v === 'describe') describeNow(ph);
+      else if (v === 'continuity') aiContinuity();
+      else if (v === 'names') aiNewNames();
+      else if (v === 'summary') aiSummary();
+      else if (v === 'notes') aiNotes();
+      else if (v === 'talk') aiTalk();
+    }
+
     // Tap a reminder: its questions appear, with room to answer in your own words.
     async function describeNow(ph) {
       const head = /^\[DESCRIBE\s+([^—\-]+)/.exec(ph.text);
@@ -1643,7 +1836,7 @@
       const qs = (ph.text.split(/[—-]\s/)[1] || '').replace(/\]$/, '').split('?').map((q) => q.trim()).filter(Boolean);
       const y = window.scrollY;
       ta.blur();
-      const res = await describeDialog({ what, qs, text: '' });
+      const res = await describeDialog({ what, qs, text: '', ai: FableAI.connected() ? () => aiDescribe(ph, what, qs) : null });
       if (!res || !res.text) { window.scrollTo(0, y); return; }
       described = described.concat([{ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), what, qs, text: res.text }]);
       saveDescribed();
@@ -4238,6 +4431,50 @@
   // ---- Outline board (#/board/:bookId): a card per chapter, drag to reorder ----
   const STATUS = { '': ['Not started', '#8a94a6'], idea: ['Idea', '#8a94a6'], draft: ['First draft', '#e08a1e'], revised: ['Revised', '#3a7bd5'], done: ['Done', '#10a38a'] };
   const CARD_COLORS = ['', '#e5484d', '#f59e0b', '#10a38a', '#3a7bd5', '#9b59d0', '#d94f8a'];
+  // ---- AI help (the writer's own AI account; see ai.js) ----
+  const AI_SYSTEM = 'You help a fiction writer with their own book. The book and its world belong to the writer: follow their facts, names and style, ' +
+    'and never invent facts that contradict the notes you are given. Their story may contain violence or dark themes; treat it as fiction. ' +
+    'When you talk to the writer, use plain, clear words.';
+  function aiBusy(text) {
+    const el = h('div', { class: 'ai-busy', role: 'status' }, icon('spark'), ' ' + (text || 'Thinking…'));
+    document.body.append(el);
+    return () => el.remove();
+  }
+  async function aiCall(text, opts, quiet) {
+    const stop = quiet ? () => {} : aiBusy(text);
+    try { return await FableAI.ask(Object.assign({ system: AI_SYSTEM }, opts)); } catch (e) { toast(e.message); return null; } finally { stop(); }
+  }
+  async function aiSettings() {
+    const on = FableAI.connected();
+    const v = await openDialog((done) => {
+      const lv = h('select', { class: 'field', 'aria-label': 'Quality' }, ...Object.entries(FableAI.LEVELS).map(([k, l]) => h('option', { value: k }, l)));
+      lv.value = FableAI.level();
+      lv.onchange = () => FableAI.setLevel(lv.value);
+      const key = h('input', { class: 'field', type: 'password', placeholder: 'Paste a key (sk-ant-… or sk-or-…)', autocomplete: 'off', 'aria-label': 'AI key' });
+      return [h('h2', null, 'AI help'),
+        h('p', null, on ? 'Connected to ' + FableAI.providerName() + '. It uses your own AI account, so you pay the AI company directly for what you use (usually a few cents a request). Your key stays on this device only.'
+          : 'AI help uses your own AI account, so you pay the AI company directly for what you use (usually a few cents a request). Your key stays on this device only: it is never synced or put in backups. Your book is sent to the AI only when you ask for help.'),
+        h('label', { class: 'lbl' }, 'Quality'), lv,
+        ...(on ? [] : [
+          h('button', { class: 'btn wide', onclick: () => done('openrouter') }, icon('spark'), ' Connect with OpenRouter (sign in, nothing to copy)'),
+          h('label', { class: 'lbl' }, 'Or paste a key from console.anthropic.com or openrouter.ai'), key]),
+        h('div', { class: 'btns' },
+          on ? h('button', { class: 'btn secondary', onclick: () => done('forget') }, 'Disconnect')
+            : h('button', { class: 'btn secondary', onclick: () => done('paste:' + key.value) }, 'Save key'),
+          h('button', { class: 'btn', onclick: () => done(null) }, 'Done'))];
+    });
+    if (v === 'openrouter') { try { await FableAI.connectOpenRouter(); } catch (e) { toast('OpenRouter sign-in can\'t start here. Paste a key instead.'); } }
+    else if (v === 'forget') { FableAI.forget(); toast('AI help disconnected. The key was removed from this device.'); }
+    else if (v && v.startsWith('paste:')) {
+      const k = v.slice(6).trim();
+      if (k.length < 20) { toast('That doesn\'t look like a whole key. Copy it again.'); return; }
+      FableAI.setKey(/^sk-or-/.test(k) ? 'openrouter' : 'anthropic', k);
+      toast('AI help is connected.');
+    }
+  }
+  async function aiReady() { if (FableAI.connected()) return true; await aiSettings(); return FableAI.connected(); }
+  const clip = (t, n) => (t.length > n ? t.slice(0, n) + '\n[…]' : t);
+
   // ---- Scenes: cards for the parts of a chapter between scene breaks ----
   // One line for a scene: color, name, where it stands, point of view, words.
   function sceneLine(sc, people, onclick) {
@@ -5029,6 +5266,7 @@
   window.addEventListener('resize', debounce(() => { if (isWide() !== wasWide) { wasWide = isWide(); route(); } }, 250));
   showLock();
   route();
+  if (self.FableAI) FableAI.finishOpenRouter().then((ok) => { if (ok) toast('AI help is connected through OpenRouter.'); }).catch((e) => toast(e.message));
   setTimeout(() => checkUpdate(false), 8000);
   if (Sync.available) {
     setTimeout(() => backgroundSync('start'), 1500);

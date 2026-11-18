@@ -931,3 +931,26 @@ dialog.sheet > .review-box .btns { margin: 8px 0 0; }
 .facts .since { font-size: .88em; font-style: italic; color: var(--link); }
 .facts-now { margin-bottom: 10px; padding: 8px 10px; border: 1px solid var(--accent); border-radius: 10px; }
 .facts-now:empty { display: none; }
+
+/* AI help */
+.ai-busy { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 50; display: flex; align-items: center; gap: 8px;
+  background: var(--card, #222); color: var(--fg); border: 2px solid var(--accent); border-radius: 999px; padding: 10px 18px; font-weight: 600; box-shadow: 0 6px 24px rgba(0,0,0,.3); }
+.ai-busy svg { width: 18px; height: 18px; animation: ai-spin 1.4s linear infinite; }
+@keyframes ai-spin { to { transform: rotate(360deg); } }
+.btn.wide { width: 100%; justify-content: center; margin: 6px 0 4px; }
+.ai-btn { margin-top: 8px; }
+.ai-options { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.ai-options:empty { display: none; }
+.ai-option, .ai-finding { text-align: left; font: inherit; color: var(--fg); background: transparent; border: 1px solid var(--line, rgba(128,128,128,.4)); border-radius: 10px; padding: 10px 12px; cursor: pointer; white-space: pre-wrap; line-height: 1.5; }
+.ai-option:hover, .ai-finding:hover { border-color: var(--accent); }
+.ai-findings { display: flex; flex-direction: column; gap: 8px; max-height: 55vh; overflow: auto; margin: 6px 0; }
+.ai-finding { display: flex; flex-direction: column; gap: 4px; }
+.ai-finding i { color: var(--link); }
+.ai-pick { display: flex; gap: 10px; align-items: flex-start; padding: 6px 4px; color: var(--fg); }
+.ai-pick input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
+.ai-notes { max-height: 60vh; overflow: auto; color: var(--fg); line-height: 1.55; }
+.ai-chat { display: flex; flex-direction: column; gap: 8px; max-height: 50vh; min-height: 140px; overflow: auto; margin: 6px 0 10px; }
+.ai-chat .msg { padding: 8px 12px; border-radius: 12px; max-width: 88%; line-height: 1.5; white-space: pre-wrap; color: var(--fg); }
+.ai-chat .msg.me { align-self: flex-end; background: var(--sel); }
+.ai-chat .msg.them { align-self: flex-start; border: 1px solid var(--line, rgba(128,128,128,.4)); }
+.ai-ask { display: flex; gap: 8px; } .ai-ask .field { flex: 1; margin: 0; }
