@@ -114,7 +114,7 @@
       case 'h1': return para('Heading2', runsXml(b.text));
       case 'h2': return para('Heading3', runsXml(b.text));
       case 'quote': return para('Quote', runsXml(b.text));
-      case 'break': return para('SceneBreak', '<w:r><w:t>*   *   *</w:t></w:r>');
+      case 'break': return para('SceneBreak', '<w:r><w:t xml:space="preserve">' + esc(ornamentText) + '</w:t></w:r>');
       case 'item': {
         const left = 360 + b.level * 360 + 360;
         return para('ListPara', '<w:r><w:t xml:space="preserve">' + esc(b.mark) + '</w:t></w:r><w:r><w:tab/></w:r>' + runsXml(b.text),
@@ -125,6 +125,22 @@
   }
 
   const plainRun = (t) => '<w:r><w:t xml:space="preserve">' + esc(t) + '</w:t></w:r>';
+  let ornamentText = '*   *   *'; // the scene break mark from the book design (set per document)
+  // Book design: the chapter's first paragraph with a drop cap and/or small capitals.
+  function openingXml(b, s) {
+    const o = (s.dropCap || s.smallCaps) && !/^[*_{]/.test(b.text) ? Fmt.opening(b.text) : null;
+    if (!o || b.text.slice(0, o.len).indexOf('[') >= 0) return null;
+    const sz = Math.round(s.size * 2), line = Math.round(240 * s.spacing), lines = s.spacing >= 1.5 ? 2 : 3;
+    let out = '';
+    let lead = o.lead + o.letter;
+    if (s.dropCap) {
+      out += '<w:p><w:pPr><w:pStyle w:val="NoIndent"/><w:framePr w:dropCap="drop" w:lines="' + lines + '" w:wrap="around" w:vAnchor="text" w:hAnchor="text"/>' +
+        '<w:spacing w:after="0" w:line="' + line * lines + '" w:lineRule="exact"/></w:pPr><w:r><w:rPr><w:position w:val="-4"/><w:sz w:val="' + Math.round(sz * lines * 1.6) + '"/></w:rPr><w:t>' + esc(lead) + '</w:t></w:r></w:p>';
+      lead = '';
+    }
+    const rest = s.smallCaps && o.rest ? '<w:r><w:rPr><w:smallCaps/></w:rPr><w:t xml:space="preserve">' + esc(o.rest) + '</w:t></w:r>' : (o.rest ? plainRun(o.rest) : '');
+    return out + para('NoIndent', (lead ? plainRun(lead) : '') + rest + runsXml(b.text.slice(o.len)));
+  }
   const pageBreak = '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
 
   function documentXml(book, chapters, s) {
@@ -138,13 +154,23 @@
     if (cr.length) { body += pageBreak + para('Spacer', '') + cr.map((l) => para('Small', plainRun(l))).join(''); }
     if (d.dedication.trim()) body += pageBreak + d.dedication.split('\n').map((l, i) => para('Dedication', plainRun(l), i === 0 ? '<w:spacing w:before="2880"/>' : '')).join('');
     chapters = chapters.concat(Fmt.backMatter(book));
+    ornamentText = Fmt.ornament(s);
+    const nums = Fmt.chapterNumbers(chapters);
     chapters.forEach((c, i) => {
-      if (!article) body += para('Heading1', runsXml(c.title || 'Chapter ' + (i + 1)), s.chapterNewPage || i === 0 ? '<w:pageBreakBefore/>' : '');
-      let afterBreak = true;
+      // A part: its own title page.
+      if (c.part) { body += para('PartTitle', runsXml(c.title || 'Part'), '<w:pageBreakBefore/>'); return; }
+      const newPage = s.chapterNewPage || i === 0 || (chapters[i - 1] && chapters[i - 1].part) ? '<w:pageBreakBefore/>' : '';
+      const label = article || c.back ? '' : Fmt.chapterLabel(s, nums.get(c.id));
+      if (!article && label) body += para('ChapterLabel', plainRun(label), newPage);
+      if (!article && s.theme === 'fantasy') body += para('ChapterOrnament', plainRun('❦'), label ? '' : newPage);
+      if (!article) body += para('Heading1', runsXml(c.title || 'Chapter ' + (i + 1)), label || s.theme === 'fantasy' ? '' : newPage);
+      let afterBreak = true, opening = !article;
       for (const b of Fmt.parse(markNotes(c.body, review && review.notes && review.notes.get(c.id)), { track: !!review })) {
         // First paragraph after a heading or scene break is not indented (book convention).
-        body += b.kind === 'p' && afterBreak ? para('NoIndent', runsXml(b.text)) : blockXml(b);
+        const fancy = opening && b.kind === 'p' && !review ? openingXml(b, s) : null;
+        body += fancy || (b.kind === 'p' && afterBreak ? para('NoIndent', runsXml(b.text)) : blockXml(b));
         afterBreak = b.kind !== 'p' && b.kind !== 'item' && b.kind !== 'quote';
+        opening = false;
       }
     });
     const border = s.border ? '<w:pgBorders w:offsetFrom="text"><w:top w:val="single" w:sz="6" w:space="24" w:color="000000"/><w:left w:val="single" w:sz="6" w:space="24" w:color="000000"/><w:bottom w:val="single" w:sz="6" w:space="24" w:color="000000"/><w:right w:val="single" w:sz="6" w:space="24" w:color="000000"/></w:pgBorders>' : '';
@@ -158,6 +184,16 @@
       border + '<w:titlePg/></w:sectPr></w:body></w:document>';
   }
 
+  // Chapter titles in the chosen book design.
+  function heading1(s, sz) {
+    const t = s.theme || 'classic';
+    const before = s.chapterLabel && s.chapterLabel !== 'none' || t === 'fantasy' ? 0 : t === 'minimal' ? 2880 : 1440;
+    const rpr = t === 'elegant' ? '<w:i/><w:sz w:val="' + Math.round(sz * 1.5) + '"/>' : t === 'minimal' ? '<w:sz w:val="' + Math.round(sz * 1.15) + '"/>'
+      : t === 'modern' ? '<w:b/><w:caps/><w:spacing w:val="20"/><w:sz w:val="' + Math.round(sz * 1.15) + '"/>' : t === 'fantasy' ? '<w:b/><w:sz w:val="' + Math.round(sz * 1.6) + '"/>' : '<w:b/><w:sz w:val="' + Math.round(sz * 1.3) + '"/>';
+    const rule = t === 'elegant' ? '<w:pBdr><w:bottom w:val="single" w:sz="4" w:space="6" w:color="auto"/></w:pBdr>' : '';
+    return '<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="NoIndent"/><w:pPr><w:keepNext/>' + rule + '<w:spacing w:before="' + before + '" w:after="480"/><w:ind w:firstLine="0"/>' +
+      '<w:jc w:val="' + (t === 'modern' ? 'left' : 'center') + '"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr>' + rpr + '</w:rPr></w:style>';
+  }
   function stylesXml(s) {
     const f = (Fmt.FONTS[s.font] || Fmt.FONTS.times).word;
     const sz = Math.round(s.size * 2);
@@ -172,7 +208,10 @@
       '<w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:basedOn w:val="Normal"/><w:pPr><w:ind w:left="720" w:right="720" w:firstLine="0"/><w:spacing w:before="120" w:after="120"/></w:pPr><w:rPr><w:i/></w:rPr></w:style>' +
       '<w:style w:type="paragraph" w:styleId="SceneBreak"><w:name w:val="Scene Break"/><w:basedOn w:val="Normal"/><w:pPr><w:jc w:val="center"/><w:ind w:firstLine="0"/></w:pPr></w:style>' +
       '<w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/><w:basedOn w:val="Normal"/><w:pPr><w:jc w:val="center"/><w:ind w:firstLine="0"/><w:spacing w:before="3600"/></w:pPr><w:rPr><w:sz w:val="' + Math.round(sz * 1.75) + '"/></w:rPr></w:style>' +
-      '<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="NoIndent"/><w:pPr><w:keepNext/><w:jc w:val="center"/><w:ind w:firstLine="0"/><w:spacing w:before="1440" w:after="480"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/><w:sz w:val="' + Math.round(sz * 1.3) + '"/></w:rPr></w:style>' +
+      heading1(s, sz) +
+      '<w:style w:type="paragraph" w:styleId="ChapterLabel"><w:name w:val="Chapter Label"/><w:basedOn w:val="Normal"/><w:next w:val="Heading1"/><w:pPr><w:keepNext/><w:jc w:val="' + (s.theme === 'modern' ? 'left' : 'center') + '"/><w:ind w:firstLine="0"/><w:spacing w:before="1440" w:after="240"/></w:pPr><w:rPr>' + (s.theme === 'modern' ? '<w:sz w:val="' + Math.round(sz * 3) + '"/>' : '<w:caps/><w:spacing w:val="40"/><w:sz w:val="' + Math.round(sz * 0.85) + '"/>') + '</w:rPr></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="ChapterOrnament"><w:name w:val="Chapter Ornament"/><w:basedOn w:val="Normal"/><w:next w:val="Heading1"/><w:pPr><w:keepNext/><w:jc w:val="center"/><w:ind w:firstLine="0"/><w:spacing w:before="1200" w:after="120"/></w:pPr><w:rPr><w:sz w:val="' + Math.round(sz * 1.5) + '"/></w:rPr></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="PartTitle"><w:name w:val="Part Title"/><w:basedOn w:val="Normal"/><w:pPr><w:jc w:val="center"/><w:ind w:firstLine="0"/><w:spacing w:before="4320"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr>' + (s.theme === 'elegant' ? '<w:i/>' : s.theme === 'minimal' ? '' : '<w:b/>') + (s.theme === 'modern' ? '<w:caps/>' : '') + '<w:sz w:val="' + Math.round(sz * 1.8) + '"/></w:rPr></w:style>' +
       '<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:next w:val="NoIndent"/><w:pPr><w:keepNext/><w:ind w:firstLine="0"/><w:spacing w:before="240" w:after="120"/><w:outlineLvl w:val="1"/></w:pPr><w:rPr><w:b/><w:sz w:val="' + Math.round(sz * 1.15) + '"/></w:rPr></w:style>' +
       '<w:style w:type="paragraph" w:styleId="Heading3"><w:name w:val="heading 3"/><w:basedOn w:val="Normal"/><w:next w:val="NoIndent"/><w:pPr><w:keepNext/><w:ind w:firstLine="0"/><w:spacing w:before="240" w:after="120"/><w:outlineLvl w:val="2"/></w:pPr><w:rPr><w:b/><w:i/></w:rPr></w:style>' +
       '<w:style w:type="paragraph" w:styleId="Subtitle"><w:name w:val="Subtitle"/><w:basedOn w:val="Normal"/><w:pPr><w:jc w:val="center"/><w:ind w:firstLine="0"/><w:spacing w:before="240"/></w:pPr><w:rPr><w:i/><w:sz w:val="' + Math.round(sz * 1.2) + '"/></w:rPr></w:style>' +
@@ -188,7 +227,24 @@
     '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:ftr>';
 
   // Put a Word file together. parts: document, styles, settings, and a footer or header.
+  // Word wants the settings inside a paragraph's <w:pPr> in a fixed order; put them in that order.
+  const PPR_ORDER = ['pStyle', 'keepNext', 'keepLines', 'pageBreakBefore', 'framePr', 'widowControl', 'numPr', 'suppressLineNumbers', 'pBdr', 'shd', 'tabs',
+    'suppressAutoHyphens', 'kinsoku', 'wordWrap', 'overflowPunct', 'topLinePunct', 'autoSpaceDE', 'autoSpaceDN', 'bidi', 'adjustRightInd', 'snapToGrid',
+    'spacing', 'ind', 'contextualSpacing', 'mirrorIndents', 'suppressOverlap', 'jc', 'textDirection', 'textAlignment', 'textboxTightWrap', 'outlineLvl', 'divId', 'cnfStyle', 'rPr', 'sectPr', 'pPrChange'];
+  function orderPPr(xml) {
+    return xml.replace(/<w:pPr>([\s\S]*?)<\/w:pPr>/g, (all, inner) => {
+      const parts = [];
+      const re = /<w:(\w+)\b[^>]*?(?:\/>|>[\s\S]*?<\/w:\1>)/g;
+      let m, used = 0;
+      while ((m = re.exec(inner))) { parts.push({ name: m[1], xml: m[0], i: parts.length }); used += m[0].length; }
+      if (used !== inner.length) return all; // something unexpected: leave it as it was
+      const rank = (n) => { const k = PPR_ORDER.indexOf(n); return k < 0 ? 99 : k; };
+      parts.sort((x, y) => rank(x.name) - rank(y.name) || x.i - y.i);
+      return '<w:pPr>' + parts.map((x) => x.xml).join('') + '</w:pPr>';
+    });
+  }
   function pack(doc, styles, settings, hf, comments) {
+    doc = orderPPr(doc); styles = orderPPr(styles);
     const rels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
       (comments ? '<Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/>' : '') +
       '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +

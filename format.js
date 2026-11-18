@@ -112,7 +112,53 @@
   };
   const SPACING = { 1: 'Single', 1.5: '1.5 lines', 2: 'Double' };
   const DEFAULTS = { page: 'letter', font: 'times', size: 12, spacing: 2, margin: 1, indent: true, border: false, pageNumbers: true, chapterNewPage: true, view: 'flip',
-    print: false, chapterRight: false };
+    print: false, chapterRight: false,
+    // Book design: the look of chapter openings and scene breaks (Page view, PDF, ebook and Word).
+    theme: 'classic', chapterLabel: 'none', dropCap: false, smallCaps: false, ornament: 'stars' };
+
+  // ---- Book design ----
+  const THEMES = {
+    classic: 'Classic: bold, centered chapter titles',
+    elegant: 'Elegant: small capitals, italic title, a thin rule',
+    fantasy: 'Fantasy: an ornament above a large title',
+    modern: 'Modern: big chapter number, title on the left',
+    minimal: 'Minimal: just the title, lots of space',
+  };
+  const ORNAMENTS = { stars: '*   *   *', fleuron: '❦', asterism: '⁂', diamond: '◆  ◆  ◆', tilde: '~  ~  ~', line: '———', blank: ' ' };
+  const ORNAMENT_LABELS = { stars: '* * *', fleuron: '❦ (leaf)', asterism: '⁂', diamond: '◆ ◆ ◆', tilde: '~ ~ ~', line: '——— (a line)', blank: 'Blank space' };
+  const LABELS = { none: 'No label', word: 'Chapter One', number: 'Chapter 1', roman: 'Chapter I', numeral: '1 (number only)' };
+  const ONES = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+  const TENS = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+  function numberWord(n) {
+    if (n < 20) return ONES[n] || String(n);
+    if (n < 100) return TENS[Math.floor(n / 10)] + (n % 10 ? '-' + ONES[n % 10] : '');
+    if (n < 1000) return ONES[Math.floor(n / 100)] + ' Hundred' + (n % 100 ? ' ' + numberWord(n % 100) : '');
+    return String(n);
+  }
+  function roman(n) {
+    let out = '';
+    for (const [v, r] of [[1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']]) while (n >= v) { out += r; n -= v; }
+    return out;
+  }
+  // The small line above a chapter title ("Chapter One"), or '' for none.
+  function chapterLabel(s, n) {
+    const k = s.chapterLabel || 'none';
+    if (k === 'none' || !n) return '';
+    return k === 'word' ? 'Chapter ' + numberWord(n) : k === 'roman' ? 'Chapter ' + roman(n) : k === 'numeral' ? String(n) : 'Chapter ' + n;
+  }
+  const ornament = (s) => ORNAMENTS[s.ornament] || ORNAMENTS.stars;
+  // Chapter numbers for a list of chapters (parts and back matter left out): Map(id -> n).
+  function chapterNumbers(chapters) {
+    const out = new Map(); let n = 0;
+    for (const c of chapters) if (!c.part && !c.back) out.set(c.id, ++n);
+    return out;
+  }
+  // The first letter (after any opening quote) and the next few words, for drop caps and small caps.
+  function opening(text) {
+    const m = /^([“"‘'(\[]*)(\S)(\S*(?:\s+\S+){0,3})/.exec(text);
+    if (!m) return null;
+    return { lead: m[1], letter: m[2], rest: m[3], len: m[0].length };
+  }
 
   // ---- Printed books: the inside margin (gutter) grows with the page count, as Amazon KDP asks ----
   function gutterFor(pages) {
@@ -157,5 +203,5 @@
     return Math.max(1, Math.floor(contentPt / (s.size * 1.15 * s.spacing)));
   }
 
-  self.Fmt = { BULLETS, parse, runs, hasChanges, accept, reject, CHANGE_RE, PAGES, FONTS, SPACING, DEFAULTS, settings, linesPerPage, gutterFor, estimatePages, details, copyrightLines, backMatter };
+  self.Fmt = { THEMES, ORNAMENTS, ORNAMENT_LABELS, LABELS, chapterLabel, ornament, chapterNumbers, opening, numberWord, roman, BULLETS, parse, runs, hasChanges, accept, reject, CHANGE_RE, PAGES, FONTS, SPACING, DEFAULTS, settings, linesPerPage, gutterFor, estimatePages, details, copyrightLines, backMatter };
 })();

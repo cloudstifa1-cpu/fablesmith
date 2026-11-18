@@ -3115,7 +3115,8 @@
         const f = new FormData(form);
         done({ page: f.get('page'), font: f.get('font'), size: +f.get('size'), spacing: +f.get('spacing'), margin: +f.get('margin'),
           indent: f.has('indent'), border: f.has('border'), pageNumbers: f.has('pageNumbers'), chapterNewPage: f.has('chapterNewPage'),
-          print: f.has('print'), chapterRight: f.has('chapterRight') });
+          print: f.has('print'), chapterRight: f.has('chapterRight'),
+          theme: f.get('theme'), chapterLabel: f.get('chapterLabel'), ornament: f.get('ornament'), dropCap: f.has('dropCap'), smallCaps: f.has('smallCaps') });
       } },
       h('h2', null, 'Page setup'),
       h('label', null, 'Page size'), sel('page', pages, s.page),
@@ -3130,6 +3131,14 @@
       check('chapterNewPage', 'Start each chapter on a new page', s.chapterNewPage),
       check('print', 'Printed book (Amazon KDP and others): wider inside margin for the binding, sized to the page count', s.print),
       check('chapterRight', 'Printed book: start chapters on a right-hand page', s.chapterRight),
+      h('h3', { class: 'setup-sub' }, 'Book design'),
+      h('label', null, 'Chapter openings'), sel('theme', Fmt.THEMES, s.theme),
+      h('div', { class: 'two' },
+        h('div', null, h('label', null, 'Above each chapter title'), sel('chapterLabel', Fmt.LABELS, s.chapterLabel)),
+        h('div', null, h('label', null, 'Scene breaks'), sel('ornament', Fmt.ORNAMENT_LABELS, s.ornament))),
+      check('dropCap', 'Drop cap: a big first letter at the start of each chapter', s.dropCap),
+      check('smallCaps', 'Small capitals for the first few words of each chapter', s.smallCaps),
+      h('p', { class: 'sub' }, 'The design shows in Page view, PDF, ebook and Word files.'),
       h('p', { class: 'lines' }),
       h('div', { class: 'btns' },
         h('button', { type: 'button', class: 'btn secondary', onclick: () => done(null) }, 'Cancel'),
@@ -3219,7 +3228,21 @@
         }
         p += r.t.length;
       }
+      if (b.opening && !cont && from === 0 && (s.dropCap || s.smallCaps)) decorate(n);
       return n;
+    }
+    // Book design: a drop cap and/or small capitals at the start of a chapter.
+    function decorate(n) {
+      const w = document.createTreeWalker(n, NodeFilter.SHOW_TEXT);
+      const t = w.nextNode();
+      const o = t && Fmt.opening(t.data);
+      if (!o) return;
+      const lines = s.spacing >= 1.5 ? 2 : 3;
+      const frag = document.createDocumentFragment();
+      if (s.dropCap) frag.append(h('span', { class: 'pv-drop', style: 'font-size:' + Math.round(lineH * lines * 0.8) + 'px;line-height:' + Math.round(lineH * lines) + 'px' }, o.lead + o.letter));
+      else frag.append(o.lead + o.letter);
+      frag.append(s.smallCaps && o.rest ? h('span', { class: 'pv-sc' }, o.rest) : o.rest, t.data.slice(o.len));
+      t.replaceWith(frag);
     }
     // Add a block, moving to a new page or splitting it between pages when it doesn't fit.
     function add(b, chId) {
@@ -3274,8 +3297,19 @@
         });
       }
       const all = opts.noBack ? chapters : chapters.concat(Fmt.backMatter(book));
+      const nums = Fmt.chapterNumbers(all);
       all.forEach((c, i) => {
         if (onlyFrom != null && i < onlyFrom) return;
+        // A part: its own title page (on a right-hand page in printed books), no page number.
+        if (c.part) {
+          q.push(() => {
+            if (print && (pages.length + 1) % 2 === 0) newPage(true);
+            newPage(true);
+            content.append(h('div', { class: 'pv-part pvt-' + (s.theme || 'classic'), 'data-ch': c.id, 'data-at': 0 }, c.title || 'Part'));
+            content = null;
+          });
+          return;
+        }
         q.push(() => {
           if (s.chapterNewPage || i === 0 || !content) {
             // Printed books can start every chapter on a right-hand (odd) page.
@@ -3285,16 +3319,22 @@
           else if (content.childNodes.length) content.append(h('div', { class: 'pv-gap' }));
           const hb = { kind: 'h1ch', text: '', at: 0, runs: [{ t: c.title || 'Chapter ' + (i + 1) }] };
           add(hb, c.id);
-          const last = content.lastChild; if (last) last.className = 'pv-chapter' + (article ? ' pv-headline' : '');
+          const last = content.lastChild;
+          if (last) {
+            last.className = 'pv-chapter' + (article ? ' pv-headline' : ' pvt-' + (s.theme || 'classic'));
+            const lab = article ? '' : Fmt.chapterLabel(s, nums.get(c.id));
+            if (lab) last.prepend(h('span', { class: 'pv-chlabel' }, lab));
+          }
           // An article: subhead and byline under the headline, then straight into the text.
           if (article && i === 0) {
             if (d.subtitle) content.append(h('div', { class: 'pv-subhead' }, d.subtitle));
             if (d.author) content.append(h('div', { class: 'pv-byline' }, 'By ' + d.author));
           }
         });
-        let first = true;
+        let first = true, opening = !article;
         for (const b of Fmt.parse(c.body)) {
-          const blk = Object.assign({}, b, { runs: b.kind === 'break' ? [{ t: '*   *   *' }] : Fmt.runs(b.text), first: first && b.kind === 'p' });
+          const blk = Object.assign({}, b, { runs: b.kind === 'break' ? [{ t: Fmt.ornament(s) }] : Fmt.runs(b.text), first: first && b.kind === 'p', opening: opening && b.kind === 'p' });
+          opening = false;
           first = b.kind !== 'p' && b.kind !== 'item' && b.kind !== 'quote';
           q.push(() => add(blk, c.id));
         }

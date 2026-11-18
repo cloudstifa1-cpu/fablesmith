@@ -19,20 +19,33 @@
     }).join('');
   }
 
-  function chapterXhtml(title, body, lang) {
-    let html = '', first = true;
+  // d: book design for this chapter { theme, label, ornament, dropCap, smallCaps, part }.
+  function chapterXhtml(title, body, lang, d) {
+    d = d || { theme: 'classic', label: '', ornament: '* * *' };
+    const wrap = (inner) => '<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="' + lang + '" lang="' + lang + '">\n' +
+      '<head><meta charset="utf-8"/><title>' + xesc(title) + '</title><link rel="stylesheet" type="text/css" href="style.css"/></head>\n<body>' + inner + '</body></html>\n';
+    if (d.part) return wrap('<section epub:type="part" class="part t-' + d.theme + '"><h1>' + xesc(title) + '</h1></section>');
+    let html = '', first = true, opening = true;
     for (const b of Fmt.parse(body)) {
       if (b.kind === 'h1') html += '<h2>' + inline(b.text) + '</h2>\n';
       else if (b.kind === 'h2') html += '<h3>' + inline(b.text) + '</h3>\n';
       else if (b.kind === 'quote') html += '<blockquote><p>' + inline(b.text) + '</p></blockquote>\n';
-      else if (b.kind === 'break') html += '<p class="break">* * *</p>\n';
+      else if (b.kind === 'break') html += '<p class="break">' + xesc(d.ornament.replace(/ {3}/g, ' ')) + '</p>\n';
       else if (b.kind === 'item') html += '<p class="li lv' + b.level + '"><span class="mk">' + xesc(b.mark) + '</span> ' + inline(b.text) + '</p>\n';
-      else html += '<p' + (first ? ' class="first"' : '') + '>' + inline(b.text) + '</p>\n';
+      else {
+        let inner = inline(b.text);
+        // Drop cap / small capitals on the chapter's first paragraph (only when it starts with plain text).
+        const o = opening && (d.dropCap || d.smallCaps) && !/^[*_]/.test(b.text) ? Fmt.opening(b.text) : null;
+        if (o && b.text.slice(0, o.len).indexOf('[') < 0) {
+          inner = xesc(o.lead) + (d.dropCap ? '<span class="drop">' + xesc(o.letter) + '</span>' : xesc(o.letter)) +
+            (d.smallCaps && o.rest ? '<span class="sc">' + xesc(o.rest) + '</span>' : xesc(o.rest)) + inline(b.text.slice(o.len));
+        }
+        html += '<p' + (first ? ' class="first"' : '') + '>' + inner + '</p>\n';
+      }
       first = b.kind !== 'p' && b.kind !== 'item' && b.kind !== 'quote';
+      opening = false;
     }
-    return '<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="' + lang + '" lang="' + lang + '">\n' +
-      '<head><meta charset="utf-8"/><title>' + xesc(title) + '</title><link rel="stylesheet" type="text/css" href="style.css"/></head>\n' +
-      '<body><section epub:type="chapter"><h1>' + xesc(title) + '</h1>\n' + html + '</section></body></html>\n';
+    return wrap('<section epub:type="chapter" class="t-' + d.theme + '"><h1>' + (d.label ? '<span class="chlabel">' + xesc(d.label) + '</span>' : '') + xesc(title) + '</h1>\n' + html + '</section>');
   }
 
   const CSS = 'body { font-family: serif; line-height: 1.5; margin: 0 5%; }\n' +
@@ -44,7 +57,15 @@
     '.todo { color: #8a6514; } .title { text-align: center; margin-top: 30%; } .title h1 { page-break-before: auto; font-size: 2em; } .title p { text-align: center; text-indent: 0; }\n' +
     '.subtitle { font-style: italic; } .author { margin-top: 2em; } .front p { text-indent: 0; text-align: center; }\n' +
     '.copyright { margin-top: 60%; font-size: .85em; } .copyright p { text-indent: 0; text-align: left; margin: 0 0 .5em; }\n' +
-    '.dedication { margin-top: 30%; font-style: italic; } .cover { margin: 0; padding: 0; text-align: center; } .cover img { max-width: 100%; max-height: 100%; }\n';
+    '.dedication { margin-top: 30%; font-style: italic; } .cover { margin: 0; padding: 0; text-align: center; } .cover img { max-width: 100%; max-height: 100%; }\n' +
+    // Book design (chapter openings, parts, drop caps)
+    'h1 .chlabel { display: block; font-size: .6em; font-weight: normal; letter-spacing: .18em; text-transform: uppercase; margin-bottom: .6em; }\n' +
+    '.t-elegant h1 { font-weight: normal; font-style: italic; } .t-elegant h1 .chlabel { font-style: normal; } .t-elegant h1:after { content: ""; display: block; width: 30%; margin: .6em auto 0; border-top: 1px solid; }\n' +
+    '.t-fantasy h1 { font-size: 1.6em; } .t-fantasy h1:before { content: "\\2766"; display: block; font-weight: normal; margin-bottom: .3em; }\n' +
+    '.t-modern h1 { text-align: left; text-transform: uppercase; letter-spacing: .06em; font-size: 1.1em; } .t-modern h1 .chlabel { font-size: 2.6em; letter-spacing: 0; text-transform: none; }\n' +
+    '.t-minimal h1 { font-weight: normal; font-size: 1.15em; margin-top: 5em; }\n' +
+    '.part { text-align: center; } .part h1 { margin-top: 40%; font-size: 1.8em; page-break-before: auto; }\n' +
+    '.drop { float: left; font-size: 3.2em; line-height: .9; margin: .05em .08em 0 0; } .sc { font-variant: small-caps; letter-spacing: .04em; }\n';
 
   const page = (title, cls, inner, type) => '<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="en" lang="en"><head><meta charset="utf-8"/><title>' + xesc(title) + '</title><link rel="stylesheet" type="text/css" href="style.css"/></head><body' + (type ? ' epub:type="' + type + '"' : '') + '><div class="' + cls + '">' + inner + '</div></body></html>\n';
   function dataUrlBytes(u) {
@@ -81,7 +102,10 @@
     if (d.dedication.trim()) { files.push(['OEBPS/dedication.xhtml', page('Dedication', 'dedication front', d.dedication.split('\n').map((l) => '<p>' + xesc(l) + '</p>').join(''), 'dedication')]); front.push('dedication'); }
     for (const f of front) extra.push('<item id="' + f + '" href="' + f + '.xhtml" media-type="application/xhtml+xml"/>');
     const names = chapters.map((c, i) => c.title || 'Chapter ' + (i + 1));
-    chapters.forEach((c, i) => files.push(['OEBPS/ch' + (i + 1) + '.xhtml', chapterXhtml(names[i], c.body, lang)]));
+    const fs = Fmt.settings(book), nums = Fmt.chapterNumbers(chapters);
+    chapters.forEach((c, i) => files.push(['OEBPS/ch' + (i + 1) + '.xhtml', chapterXhtml(names[i], c.body, lang, {
+      theme: fs.theme || 'classic', label: c.back ? '' : Fmt.chapterLabel(fs, nums.get(c.id)), ornament: Fmt.ornament(fs).trim() || '\u00a0',
+      dropCap: fs.dropCap, smallCaps: fs.smallCaps, part: !!c.part })]));
     const navLis = names.map((n, i) => '<li><a href="ch' + (i + 1) + '.xhtml">' + xesc(n) + '</a></li>').join('');
     files.push(['OEBPS/nav.xhtml', '<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="en" lang="en"><head><meta charset="utf-8"/><title>Contents</title></head><body><nav epub:type="toc" id="toc"><h1>Contents</h1><ol>' + navLis + '</ol></nav></body></html>\n']);
     const navPoints = names.map((n, i) => '<navPoint id="np' + (i + 1) + '" playOrder="' + (i + 1) + '"><navLabel><text>' + xesc(n) + '</text></navLabel><content src="ch' + (i + 1) + '.xhtml"/></navPoint>').join('');

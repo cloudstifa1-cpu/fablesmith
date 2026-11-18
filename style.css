@@ -954,3 +954,20 @@ dialog.sheet > .review-box .btns { margin: 8px 0 0; }
 .ai-chat .msg.me { align-self: flex-end; background: var(--sel); }
 .ai-chat .msg.them { align-self: flex-start; border: 1px solid var(--line, rgba(128,128,128,.4)); }
 .ai-ask { display: flex; gap: 8px; } .ai-ask .field { flex: 1; margin: 0; }
+
+/* Book design: chapter openings, part pages, drop caps (Page view and PDF) */
+.pv-chlabel { display: block; font-size: .62em; font-weight: 400; letter-spacing: .18em; text-transform: uppercase; margin-bottom: .7em; }
+.pv-chapter.pvt-elegant { font-weight: 400 !important; font-style: italic; font-size: 1.5em !important; }
+.pv-chapter.pvt-elegant .pv-chlabel { font-style: normal; }
+.pv-chapter.pvt-elegant::after { content: ''; display: block; width: 28%; margin: .7em auto 0; border-top: 1px solid currentColor; }
+.pv-chapter.pvt-fantasy { font-size: 1.6em !important; letter-spacing: .03em; }
+.pv-chapter.pvt-fantasy::before { content: '❦'; display: block; font-size: 1.1em; font-weight: 400; margin-bottom: .35em; }
+.pv-chapter.pvt-modern { text-align: left; text-transform: uppercase; letter-spacing: .06em; font-size: 1.15em !important; }
+.pv-chapter.pvt-modern .pv-chlabel { font-size: 3em; letter-spacing: 0; font-weight: 300; text-transform: none; margin-bottom: .2em; }
+.pv-chapter.pvt-minimal { font-weight: 400 !important; font-size: 1.15em !important; padding-top: 2.2in; }
+.pv-part { text-align: center; padding-top: 38%; font-size: 1.8em; font-weight: 700; }
+.pv-part.pvt-elegant { font-weight: 400; font-style: italic; } .pv-part.pvt-modern { text-transform: uppercase; letter-spacing: .08em; } .pv-part.pvt-minimal { font-weight: 400; font-size: 1.4em; }
+.pv-part.pvt-fantasy::before { content: '❦'; display: block; font-weight: 400; margin-bottom: .4em; }
+.pv-drop { float: left; margin: 0 .06em 0 0; font-weight: 400; }
+.pv-sc { font-variant: small-caps; letter-spacing: .04em; }
+.setup-sub { margin: 18px 0 4px; font-size: 1.05em; }
