@@ -273,7 +273,7 @@
   }
   function replace(hash) { history.replaceState({ d: depth() }, '', hash); route(); }
   function parse() {
-    const m = location.hash.match(/^#\/(book|write|entry|pages|ebook|history|timeline|board|query|submissions)\/([^/?]+)/);
+    const m = location.hash.match(/^#\/(book|write|entry|pages|ebook|history|timeline|board|query|submissions|report)\/([^/?]+)/);
     if (m) return { name: m[1], id: decodeURIComponent(m[2]) };
     if (location.hash.startsWith('#/search')) return { name: 'search' };
     if (location.hash.startsWith('#/vault')) return { name: 'vault' };
@@ -316,6 +316,7 @@
       else if (r.name === 'map') await showMap(token);
       else if (r.name === 'timeline') await showTimeline(r.id, token);
       else if (r.name === 'board') await showBoard(r.id, token);
+      else if (r.name === 'report') await showReport(r.id, token);
       else if (r.name === 'history') await showHistory(r.id, token);
       else if (r.name === 'pages') await showPages(r.id, token);
       else if (r.name === 'ebook') await showPages(r.id, token, true);
@@ -466,6 +467,7 @@
       { label: 'Book details and front matter', sub: 'Author, copyright, dedication, about the author, cover', icon: 'edit', value: 'details' },
       { label: 'Word goal and finish date', icon: 'target', value: 'goal' },
       { label: 'Outline board', sub: 'A card per chapter and scene: summary, status, drag to reorder', icon: 'board', value: 'board' },
+      { label: 'Revision report', sub: 'Pacing, sentence lengths, most-used words, repeated phrases, clichés, chapter by chapter', icon: 'check', value: 'report' },
       { label: 'Cover size', sub: 'Spine width and full cover size for a paperback, plus a template', icon: 'image', value: 'cover' },
       { label: 'Audiobook', sub: 'Each chapter as a sound file in the phone app\'s voice, or a narration script', icon: 'play', value: 'audio' },
       { label: 'Add a part', sub: 'A "Part One" title page at the end; move it where it goes', icon: 'book', value: 'part' },
@@ -499,6 +501,8 @@
       if (await bookDetails(b.id) && parse().name !== 'library') route();
     } else if (v === 'board') {
       nav('#/board/' + encodeURIComponent(b.id));
+    } else if (v === 'report') {
+      nav('#/report/' + encodeURIComponent(b.id));
     } else if (v === 'cover') {
       coverCalculator(b.id);
     } else if (v === 'audio') {
@@ -4851,6 +4855,65 @@
   }
   async function aiReady() { if (FableAI.connected()) return true; await aiSettings(); return FableAI.connected(); }
   const clip = (t, n) => (t.length > n ? t.slice(0, n) + '\n[…]' : t);
+
+  // ---- Revision report: the whole book's numbers for revising (see report.js) ----
+  async function showReport(bookId, token) {
+    const book = await DB.getBook(bookId);
+    if (stale(token)) return;
+    if (!book) { setBar({ title: 'Not found', back: () => goBack('#/') }); view.replaceChildren(h('div', { class: 'notice' }, 'This book no longer exists.')); return; }
+    setBar({ title: 'Revision report', back: () => goBack(bookHash(book.id)) });
+    view.replaceChildren(h('div', { class: 'notice' }, 'Reading the whole book…'));
+    const chapters = (await DB.bookChapters(book.id)).filter((c) => !c.part);
+    if (stale(token)) return;
+    const R = Report.analyze(chapters);
+    const pct = (x) => Math.round(x * 100) + '%';
+    const one = (x) => (Math.round(x * 10) / 10).toString();
+    const open = (id, at) => { jumpTo = { id, at: at || 0 }; nav(writeHash(id)); };
+    const level = (g) => (g < 6 ? 'very easy' : g < 9 ? 'easy, like most popular novels' : g < 12 ? 'medium' : g < 15 ? 'harder' : 'hard');
+    const stat = (label, value, note) => h('div', { class: 'rp-stat' }, h('div', { class: 'rp-v' }, value), h('div', { class: 'rp-l' }, label), note ? h('div', { class: 'rp-n' }, note) : null);
+    const bar = (frac, cls) => h('span', { class: 'rp-bar ' + (cls || '') }, h('span', { style: 'width:' + Math.max(2, Math.min(100, Math.round(frac * 100))) + '%' }));
+    const section = (title, help, ...kids) => h('section', { class: 'rp-sec' }, h('h2', null, title), help ? h('p', { class: 'rp-help' }, help) : null, ...kids);
+    const kinds = Revise.KINDS;
+    const maxAvg = Math.max(25, ...R.chapters.map((c) => c.avg));
+    const maxHist = Math.max(1, ...R.hist);
+    const histLabels = ['1–5', '6–10', '11–15', '16–20', '21–25', '26–30', '31–35', '36–40', '41+'];
+    view.className = 'report-main';
+    view.replaceChildren(
+      h('div', { class: 'rp-head' }, h('h1', null, book.title), h('p', { class: 'rp-help' }, 'Everything here is worked out on this device. Numbers are a guide, not rules: your book, your call.')),
+      h('div', { class: 'rp-stats' },
+        stat('words', fmt(R.words)), stat('chapters', String(R.chapters.length)), stat('sentences', fmt(R.sentences)),
+        stat('words per sentence', one(R.avg), R.avg > 20 ? 'on the long side' : R.avg < 10 ? 'short and quick' : 'a comfortable mix'),
+        stat('reading level (grade)', one(Math.max(0, R.grade)), level(R.grade)),
+        stat('dialogue', pct(R.dialogue), 'of the words are inside quotes')),
+      section('Chapter by chapter', 'Tap a chapter to open it. Bars help you spot a chapter that is much slower, wordier or quieter than the rest.',
+        h('div', { class: 'rp-table-wrap' }, h('table', { class: 'rp-table' },
+          h('thead', null, h('tr', null, h('th', null, 'Chapter'), h('th', null, 'Words'), h('th', null, 'Words per sentence'), h('th', null, 'Dialogue'), h('th', null, 'Grade'),
+            ...Object.keys(kinds).map((k) => h('th', { title: kinds[k].tip }, kinds[k].label)))),
+          h('tbody', null, ...R.chapters.map((c, i) => h('tr', { class: 'rp-row', tabindex: '0', onclick: () => open(c.id), onkeydown: (e) => { if (e.key === 'Enter') open(c.id); } },
+            h('td', { class: 'rp-name' }, (i + 1) + '. ' + (c.title || 'Chapter ' + (i + 1))),
+            h('td', null, fmt(c.words)),
+            h('td', null, bar(c.avg / maxAvg), ' ', one(c.avg)),
+            h('td', null, bar(c.dialogue, 'dlg'), ' ', pct(c.dialogue)),
+            h('td', null, one(Math.max(0, c.grade))),
+            ...Object.keys(kinds).map((k) => h('td', { class: c.counts[k] && c.words && c.counts[k] * 1000 / c.words > 8 ? 'rp-hot' : '' }, String(c.counts[k] || 0))))))))),
+      section('Sentence lengths', 'A mix of short and long sentences keeps the reader moving. A tall bar on one side means many sentences are about the same length.',
+        h('div', { class: 'rp-hist' }, ...R.hist.map((n, i) => h('div', { class: 'rp-col' }, h('div', { class: 'rp-colbar', style: 'height:' + Math.round(n / maxHist * 100) + '%' }), h('div', { class: 'rp-coln' }, String(n)), h('div', { class: 'rp-coll' }, histLabels[i] + ' words'))))),
+      section('How sentences start', 'If many sentences start with the same word ("He", "She", "The"), try starting some differently.',
+        h('div', { class: 'rp-list' }, ...R.starts.map((x) => h('div', { class: 'rp-li' }, h('b', null, x.word[0].toUpperCase() + x.word.slice(1)), ' ', bar(x.share * 4), ' ' + pct(x.share) + ' of sentences', x.share > 0.15 ? h('span', { class: 'rp-warn' }, ' — a lot') : null)))),
+      section('Most-used words', 'Your most frequent words, leaving out small ones like "the" and "said". Character names belong here; other words near the top may be leaning too hard.',
+        h('div', { class: 'rp-cloud' }, ...R.top.map(([w, n]) => h('span', { class: 'rp-word' }, w, h('small', null, ' ' + n))))),
+      section('Repeated phrases', 'The same three words used again and again. Tap one to see the first time it appears.',
+        R.phrases.length ? h('div', { class: 'rp-list' }, ...R.phrases.map((p) => h('button', { class: 'rp-li rp-go', onclick: () => open(p.at.id, p.at.s) }, h('b', null, '"' + p.text + '"'), ' × ' + p.n, h('span', { class: 'rp-where' }, ' first in ' + (p.at.title || 'a chapter')))))
+          : h('p', null, 'No phrase comes up three times or more. Nice.')),
+      section('Clichés', 'Well-worn phrases readers have seen many times. Tap one to open it in your chapter.',
+        R.cliches.length ? h('div', { class: 'rp-list' }, ...R.cliches.slice(0, 60).map((x) => h('button', { class: 'rp-li rp-go', onclick: () => open(x.id, x.s) }, h('b', null, '"' + x.text + '"'), h('span', { class: 'rp-where' }, ' in ' + (x.title || 'a chapter')))))
+          : h('p', null, 'No common clichés found.')),
+      section('Longest sentences', 'Long sentences are fine on purpose. Tap one to look at it again.',
+        h('div', { class: 'rp-list' }, ...R.longest.map((x) => h('button', { class: 'rp-li rp-go rp-long', onclick: () => open(x.id, x.s) }, h('b', null, x.words + ' words'), h('span', { class: 'rp-where' }, ' in ' + (x.title || 'a chapter')), h('span', { class: 'rp-quote' }, x.text.length > 220 ? x.text.slice(0, 220) + '…' : x.text))))),
+      section('All the checks', 'Totals for the whole book. Open a chapter and turn on Revise mode to see each one underlined.',
+        h('div', { class: 'rp-list' }, ...Object.keys(kinds).map((k) => h('div', { class: 'rp-li' }, h('b', null, kinds[k].label + ': ' + (R.checks[k] || 0)), h('span', { class: 'rp-where' }, ' ' + kinds[k].tip)))))
+    );
+  }
 
   // ---- Scenes: cards for the parts of a chapter between scene breaks ----
   // One line for a scene: color, name, where it stands, point of view, words.
