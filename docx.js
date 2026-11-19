@@ -130,7 +130,7 @@
   const plainRun = (t) => '<w:r><w:t xml:space="preserve">' + esc(t) + '</w:t></w:r>';
   // Footnotes for the document being made: [^text] -> a token in the text, the text kept here.
   let fnNotes = [];
-  const fnTokens = (body) => body.replace(Fmt.FN_RE, (m, t) => { fnNotes.push(t.trim()); return '\u0001' + fnNotes.length + '\u0002'; });
+  const fnTokens = (body) => String(body || '').replace(Fmt.FN_RE, (m, t) => { fnNotes.push(t.trim()); return '\u0001' + fnNotes.length + '\u0002'; });
   function footnotesXml() {
     return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:footnotes ' + W + '>' +
       '<w:footnote w:type="separator" w:id="-1"><w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:separator/></w:r></w:p></w:footnote>' +
