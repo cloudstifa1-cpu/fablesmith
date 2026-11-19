@@ -26,6 +26,12 @@
   const UPPER = new Set(['scene', 'shot', 'character', 'transition']);
   const isCaps = (t) => /[A-Z]/.test(t) && t === t.toUpperCase();
 
+  // A scene number is written the Fountain way at the end of the heading: INT. KITCHEN - NIGHT #12A#
+  const NUM_RE = /\s*#([0-9A-Za-z][0-9A-Za-z.-]{0,9})#\s*$/;
+  function sceneEl(text, at) {
+    const m = text.match(NUM_RE);
+    return m ? { t: 'scene', text: text.slice(0, m.index).trim(), at, num: m[1].toUpperCase() } : { t: 'scene', text, at };
+  }
   // ---- Fountain text → elements [{ t, text, at }] (at = where the element starts in the text) ----
   function parse(src) {
     const text = String(src || '').replace(/\r\n?/g, '\n');
@@ -45,8 +51,8 @@
       const para = lines.slice(start, i);
       const first = para[0].trim();
       const at = offs[start] + (para[0].length - para[0].trimStart().length);
-      if (/^\.[^.]/.test(first)) { out.push({ t: 'scene', text: first.slice(1).trim(), at }); para.slice(1).forEach((l, k) => out.push({ t: 'action', text: l.trim(), at: offs[start + k + 1] })); continue; }
-      if (SCENE_RE.test(first) && para.length === 1) { out.push({ t: 'scene', text: first, at }); continue; }
+      if (/^\.[^.]/.test(first)) { out.push(sceneEl(first.slice(1).trim(), at)); para.slice(1).forEach((l, k) => out.push({ t: 'action', text: l.trim(), at: offs[start + k + 1] })); continue; }
+      if (SCENE_RE.test(first) && para.length === 1) { out.push(sceneEl(first, at)); continue; }
       if (para.length === 1 && isCaps(first) && SHOT_RE.test(first) && !/TO:$/.test(first)) { out.push({ t: 'shot', text: first, at }); continue; }
       if (/^>.*<$/.test(first)) { out.push({ t: 'centered', text: first.slice(1, -1).trim(), at }); continue; }
       if (/^>/.test(first) || (para.length === 1 && isCaps(first) && /TO:$/.test(first))) { out.push({ t: 'transition', text: first.replace(/^>\s*/, ''), at }); continue; }
@@ -74,7 +80,7 @@
       if (UPPER.has(e.t)) t = t.toUpperCase();
       let line;
       switch (e.t) {
-        case 'scene': line = SCENE_RE.test(t) ? t : '.' + t; break;
+        case 'scene': line = (SCENE_RE.test(t) ? t : '.' + t) + (e.num ? ' #' + String(e.num).toUpperCase() + '#' : ''); break;
         case 'shot': line = t; break; // a capitals line on its own reads as a shot
         case 'character': line = isCaps(t) ? t : '@' + t; break;
         case 'paren': line = /^\(.*\)$/.test(t) ? t : '(' + t.replace(/^\(|\)$/g, '') + ')'; break;
@@ -130,7 +136,7 @@
       let t = e.text || '';
       if (UPPER.has(e.t)) t = t.toUpperCase();
       if (e.t === 'paren' && !/^\(.*\)$/.test(t)) t = '(' + t + ')';
-      body += p(FDX_TYPE[e.t], t, e.t === 'centered' ? ' Alignment="Center"' : '');
+      body += p(FDX_TYPE[e.t], t, e.t === 'centered' ? ' Alignment="Center"' : e.t === 'scene' && e.num ? ' Number="' + xesc(e.num) + '"' : '');
     }
     const tp = p('Action', title.toUpperCase(), ' Alignment="Center"') + p('Action', '', ' Alignment="Center"') + p('Action', 'Written by', ' Alignment="Center"') + p('Action', author || '', ' Alignment="Center"') +
       (contact ? contact.split('\n').map((l) => p('Action', l)).join('') : '');
@@ -146,7 +152,9 @@
       const type = MAP[(p.getAttribute('Type') || '').toLowerCase()] || 'action';
       const text = [...p.querySelectorAll('Text')].map((t) => t.textContent).join('').trim();
       if (!text) continue;
-      els.push({ t: p.getAttribute('Alignment') === 'Center' && type === 'action' ? 'centered' : type, text });
+      const el = { t: p.getAttribute('Alignment') === 'Center' && type === 'action' ? 'centered' : type, text };
+      if (type === 'scene' && p.getAttribute('Number')) el.num = p.getAttribute('Number').trim().toUpperCase().slice(0, 10);
+      els.push(el);
     }
     let title = '';
     const tp = doc.querySelector('TitlePage Content Paragraph Text');

@@ -273,7 +273,7 @@
   }
   function replace(hash) { history.replaceState({ d: depth() }, '', hash); route(); }
   function parse() {
-    const m = location.hash.match(/^#\/(book|write|entry|pages|ebook|history|timeline|board|query|submissions|report)\/([^/?]+)/);
+    const m = location.hash.match(/^#\/(book|write|entry|pages|ebook|history|timeline|board|query|submissions|report|production)\/([^/?]+)/);
     if (m) return { name: m[1], id: decodeURIComponent(m[2]) };
     if (location.hash.startsWith('#/search')) return { name: 'search' };
     if (location.hash.startsWith('#/vault')) return { name: 'vault' };
@@ -317,6 +317,7 @@
       else if (r.name === 'timeline') await showTimeline(r.id, token);
       else if (r.name === 'board') await showBoard(r.id, token);
       else if (r.name === 'report') await showReport(r.id, token);
+      else if (r.name === 'production') await showProduction(r.id, token);
       else if (r.name === 'history') await showHistory(r.id, token);
       else if (r.name === 'pages') await showPages(r.id, token);
       else if (r.name === 'ebook') await showPages(r.id, token, true);
@@ -906,6 +907,9 @@
       { label: 'Story timeline', icon: 'timeline', value: 'timeline' },
       { label: 'Page goal and finish date', icon: 'target', value: 'goal' },
       { label: 'Add a part', sub: 'For an act, an episode or a sequence', icon: 'plus', value: 'part' },
+      { label: 'Production: breakdown, schedule, reports', sub: 'Scene breakdown sheets, a stripboard of shoot days, lists to download', icon: 'film', value: 'production' },
+      { label: 'Scene numbers', sub: b.production && b.production.locked ? 'Locked: new scenes get numbers like 12A' : 'Number the scenes, lock the numbers', icon: 'list', value: 'numbers' },
+      { label: 'Revisions', sub: b.production && b.production.rev ? Production.COLORS[b.production.rev.n][0] + ' revision: changes are marked with *' : 'Mark changes with * and coloured pages', icon: 'edit', value: 'revisions' },
       { label: 'Export as PDF', sub: 'Standard screenplay format', icon: 'pages', value: 'pdf' },
       { label: 'Export for Final Draft (.fdx)', sub: 'Opens in Final Draft, WriterDuet, Fade In, Highland', icon: 'download', value: 'fdx' },
       { label: 'Export as Fountain (.fountain)', sub: 'Plain-text screenplay, opens almost anywhere', icon: 'download', value: 'fountain' },
@@ -918,6 +922,9 @@
     else if (v === 'timeline') nav('#/timeline/' + encodeURIComponent(b.id));
     else if (v === 'goal') { if (await setBookGoal(b.id)) route(); }
     else if (v === 'part') { const parts = await DB.listChapters(b.id); const c = await DB.createChapter(b.id, 'Part ' + (parts.length + 1)); nav(writeHash(c.id)); }
+    else if (v === 'production') nav('#/production/' + encodeURIComponent(b.id));
+    else if (v === 'numbers') { if (await sceneNumbers(b.id)) route(); }
+    else if (v === 'revisions') { if (await revisions(b.id)) route(); }
     else if (v === 'pdf') await exportPdf(b.id);
     else if (v === 'fdx' || v === 'fountain') await exportScript(b.id, v);
     else if (v === 'delete') {
@@ -2604,11 +2611,12 @@
     const sceneList = h('div', { class: 'chap-list' });
 
     // ---- Blocks ----
-    const block = (t, text) => { const d = h('div', { class: 'sp-el sp-' + t, 'data-t': t }); if (text) d.textContent = text; else d.append(h('br')); return d; };
+    const block = (t, text, num) => { const d = h('div', { class: 'sp-el sp-' + t, 'data-t': t }); if (num && t === 'scene') d.dataset.num = num; if (text) d.textContent = text; else d.append(h('br')); return d; };
     const blocks = () => [...ed.children];
     const textOf = (d) => d.textContent.replace(/\u00a0/g, ' ');
-    const elems = () => blocks().map((d) => ({ t: d.dataset.t, text: textOf(d) }));
-    function render(els) { ed.replaceChildren(...(els.length ? els : [{ t: 'scene', text: '' }]).map((e) => block(e.t, e.text))); }
+    // Scene numbers ride on the heading's row (data-num); a number copied onto a second row is dropped.
+    const elems = () => { const seen = new Set(); return blocks().map((d) => { const e = { t: d.dataset.t, text: textOf(d) }; const n = d.dataset.num; if (n && e.t === 'scene' && !seen.has(n)) { e.num = n; seen.add(n); } return e; }); };
+    function render(els) { ed.replaceChildren(...(els.length ? els : [{ t: 'scene', text: '' }]).map((e) => block(e.t, e.text, e.num))); }
     function caret() {
       const sel = getSelection();
       if (!sel.rangeCount) return null;
@@ -3524,6 +3532,8 @@
     const pages = [];
     let content = null, pending = null;
     const d = Fmt.details(book);
+    const prod = book.production || {}, rev = prod.rev && prod.base ? prod.rev : null, revMarks = new Set();
+    const revColor = rev ? Production.COLORS[rev.n] : null;
     function newPage(isTitle) {
       const wrap = h('div', { class: 'pv-wrap', style: 'width:' + pageW * scale + 'px;height:' + pageH * scale + 'px' });
       const page = h('div', { class: 'pv-page spp', style: 'width:' + pageW + 'px;height:' + pageH + 'px;padding:' + top + 'px ' + right + 'px ' + bottom + 'px ' + left + 'px;transform:scale(' + scale + ')' });
@@ -3532,6 +3542,8 @@
       // Page numbers top right, from page 2 of the script (the title page has none).
       const num = pages.filter((x) => !x.title).length + 1;
       if (!isTitle && num > 1) page.append(h('div', { class: 'spp-num' }, num + '.'));
+      // A revision: pages with changes say which revision they are, and can be coloured like revision paper.
+      if (!isTitle && rev) { page.append(h('div', { class: 'spp-revlabel' }, revColor[0].toUpperCase() + ' REVISION \u2013 ' + new Date(rev.date).toLocaleDateString())); if (prod.tint !== false) page.style.setProperty('--revc', revColor[1]); }
       wrap.append(page);
       const item = flip ? h('div', { class: 'pv-slide' }, wrap) : wrap;
       holder.append(item);
@@ -3540,7 +3552,9 @@
       pending = isTitle ? null : rec;
     }
     const fits = () => content.scrollHeight <= contentH + 1;
-    const node = (t, text, chId, at, extra) => h('div', { class: 'spp-el spp-' + t + (extra ? ' ' + extra : ''), 'data-ch': chId || '', 'data-at': at || 0 }, Script.UPPER.has(t) ? text.toUpperCase() : text);
+    const node = (t, text, chId, at, extra) => h('div', { class: 'spp-el spp-' + t + (extra ? ' ' + extra : '') + (revMarks.has(chId + ':' + at) ? ' spp-rev' : ''), 'data-ch': chId || '', 'data-at': at || 0 }, Script.UPPER.has(t) ? text.toUpperCase() : text);
+    // Scene numbers in both margins, as on a shooting script.
+    const sceneNode = (e, chId) => { const n = node('scene', e.text, chId, e.at); if (e.num) n.append(h('span', { class: 'spp-sn l' }, e.num), h('span', { class: 'spp-sn r' }, e.num)); return n; };
     function place(n, chId, at) { content.append(n); if (pending) { pending.ch = chId; pending.at = at || 0; pending = null; } }
     // Try a group of elements on this page; true if it fit.
     function tryGroup(nodes) {
@@ -3574,6 +3588,7 @@
       });
       for (const c of chapters) {
         const els = Script.parse(c.body);
+        if (rev) Production.changed(els, Script.parse(prod.base[c.id] || '')).forEach((i) => revMarks.add(c.id + ':' + els[i].at));
         for (let i = 0; i < els.length; i++) {
           const e = els[i];
           if (e.t === 'character') {
@@ -3590,7 +3605,7 @@
               const ok = content.childNodes.length ? tryGroup(nodes) : true;
               nodes.forEach((n) => n.remove());
               if (!ok) newPage();
-              place(node('scene', e.text, c.id, e.at), c.id, e.at);
+              place(sceneNode(e, c.id), c.id, e.at);
             });
           } else {
             q.push(() => {
@@ -4862,6 +4877,191 @@
   }
   async function aiReady() { if (FableAI.connected()) return true; await aiSettings(); return FableAI.connected(); }
   const clip = (t, n) => (t.length > n ? t.slice(0, n) + '\n[…]' : t);
+
+  // ---- Screenplay production (production.js has the logic) ----
+  async function sceneNumbers(bookId) {
+    const book = await DB.getBook(bookId), P = book.production || {};
+    const parts = await DB.bookChapters(bookId), all = Production.scenes(parts), numbered = all.filter((x) => x.num).length;
+    const act = await openDialog((done) => [h('h2', null, 'Scene numbers'),
+      h('p', null, all.length + ' scenes, ' + numbered + ' numbered. ' + (P.locked ? 'Numbers are locked: scenes keep their numbers, and new ones get in-between numbers like 12A, the way a production does.' : 'Numbers are written into the script and shown in both margins of the pages.')),
+      h('p', { class: 'sub' }, 'Lock the numbers once people start planning the shoot, so scene 12 stays scene 12.'),
+      h('div', { class: 'btns' },
+        numbered ? h('button', { class: 'btn secondary', onclick: () => done('remove') }, 'Take the numbers off') : null,
+        h('button', { class: 'btn secondary', onclick: () => done('lock') }, P.locked ? 'Unlock' : 'Lock the numbers'),
+        h('button', { class: 'btn', onclick: () => done('number') }, P.locked ? 'Number the new scenes' : numbered ? 'Renumber 1, 2, 3…' : 'Number the scenes'))]);
+    if (!act) return false;
+    if (act === 'lock') {
+      if (!P.locked && numbered < all.length) await applyNumbers(parts, false);
+      await DB.updateBook(bookId, { production: Object.assign({}, P, { locked: !P.locked }) });
+      toast(P.locked ? 'Scene numbers unlocked.' : 'Scene numbers locked.');
+      return true;
+    }
+    if (act === 'remove' && !(await confirmBox({ title: 'Take the scene numbers off?', message: 'The breakdown and schedule use them, so those will not match until you number the scenes again.', ok: 'Take them off' }))) return false;
+    const n = await applyNumbers(parts, act === 'number' && P.locked, act === 'remove');
+    if (act === 'remove') await DB.updateBook(bookId, { production: Object.assign({}, P, { locked: false }) });
+    toast(act === 'remove' ? 'Scene numbers taken off.' : n ? plural(n, 'scene') + ' numbered.' : 'Every scene already has its number.');
+    return true;
+  }
+  async function applyNumbers(parts, locked, remove) {
+    const r = Production.numberScenes(parts, locked, remove);
+    for (const id in r.bodies) { const c = parts.find((p) => p.id === id); await DB.addSnapshot(c, 'scene numbers'); await DB.updateChapter(id, { body: r.bodies[id] }); }
+    return r.added;
+  }
+  async function revisions(bookId) {
+    const book = await DB.getBook(bookId), P = book.production || {}, rev = P.rev;
+    const next = rev ? Math.min(rev.n + 1, Production.COLORS.length - 1) : 1;
+    const swatch = (n) => h('span', { class: 'rev-swatch', style: 'background:' + Production.COLORS[n][1] });
+    let tint = P.tint !== false;
+    const act = await openDialog((done) => [h('h2', null, 'Revisions'),
+      rev ? h('p', null, swatch(rev.n), ' ', Production.COLORS[rev.n][0] + ' revision since ' + new Date(rev.date).toLocaleDateString() + '. Lines changed since then have a * in the right margin, and their pages say "' + Production.COLORS[rev.n][0].toUpperCase() + ' REVISION".')
+        : h('p', null, 'Start a revision when the script goes out to others. From then on, every new or changed line gets a * in the margin, and changed pages are marked with the revision colour (White, then Blue, Pink, Yellow, Green, Goldenrod…), the way studios do it.'),
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: tint, onchange: (e) => { tint = e.target.checked; } }), ' Colour the changed pages in Page view and PDF'),
+      h('div', { class: 'btns' },
+        rev ? h('button', { class: 'btn secondary', onclick: () => done('stop') }, 'Stop marking changes') : null,
+        h('button', { class: 'btn secondary', onclick: () => done('save') }, 'Close'),
+        h('button', { class: 'btn', onclick: () => done('start') }, swatch(next), ' Start the ' + Production.COLORS[next][0] + ' revision'))]);
+    if (!act) return false;
+    const np = Object.assign({}, P, { tint });
+    if (act === 'start') {
+      const base = {};
+      for (const c of await DB.bookChapters(bookId)) base[c.id] = c.body || '';
+      np.rev = { n: next, date: Date.now() }; np.base = base;
+      toast(Production.COLORS[next][0] + ' revision started: changes from now on are marked.');
+    } else if (act === 'stop') { np.rev = null; np.base = null; toast('Changes are no longer marked.'); }
+    await DB.updateBook(bookId, { production: np });
+    return true;
+  }
+  let prodTab = 'breakdown';
+  async function showProduction(bookId, token) {
+    const book = await DB.getBook(bookId);
+    if (stale(token)) return;
+    if (!book) { setBar({ title: 'Not found', back: () => goBack('#/scripts') }); view.replaceChildren(h('div', { class: 'notice' }, 'This screenplay no longer exists.')); return; }
+    setBar({ title: 'Production', back: () => goBack(bookHash(book.id)) });
+    const parts = await DB.bookChapters(book.id);
+    if (stale(token)) return;
+    const P = Object.assign({ tags: {}, days: [], perDay: 5 }, book.production || {});
+    const list = Production.scenes(parts), byNum = new Map(list.filter((x) => x.num).map((x) => [x.num, x]));
+    const save = () => DB.updateBook(book.id, { production: Object.assign({}, book.production || {}, { tags: P.tags, days: P.days, perDay: P.perDay }), quiet: true });
+    const E = Production.eighthsText;
+    const open = (sc) => { jumpTo = { id: sc.chId, at: sc.at }; nav(writeHash(sc.chId)); };
+    view.className = 'report-main prod-main';
+    const tabs = h('div', { class: 'prod-tabs', role: 'tablist' });
+    const body = h('div', { class: 'prod-body' });
+    const tab = (id, label) => h('button', { class: 'prod-tab' + (prodTab === id ? ' on' : ''), role: 'tab', 'aria-selected': String(prodTab === id), onclick: () => { prodTab = id; draw(); } }, label);
+    const strip = (sc) => h('span', { class: 'prod-strip', style: 'background:' + Production.stripColor(sc) });
+    function draw() {
+      tabs.replaceChildren(tab('breakdown', 'Breakdown'), tab('schedule', 'Shooting schedule'), tab('reports', 'Reports'));
+      if (!list.length) { body.replaceChildren(h('p', { class: 'notice' }, 'This screenplay has no scene headings yet (INT. or EXT. lines).')); return; }
+      if (!byNum.size) {
+        body.replaceChildren(h('div', { class: 'notice' }, h('p', null, 'Production planning works from scene numbers, so scene 12 means the same scene to everyone.'),
+          h('button', { class: 'btn', onclick: async () => { await applyNumbers(parts, false); route(); } }, 'Number the scenes')));
+        return;
+      }
+      const missing = list.filter((x) => !x.num).length;
+      const warn = missing ? h('p', { class: 'prod-warn' }, plural(missing, 'scene') + ' without a number (added since numbering). ', h('button', { class: 'btn secondary small', onclick: async () => { await applyNumbers(parts, !!P.locked); route(); } }, 'Number them')) : null;
+      if (prodTab === 'breakdown') body.replaceChildren(warn || '', breakdown());
+      else if (prodTab === 'schedule') body.replaceChildren(warn || '', schedule());
+      else body.replaceChildren(reports());
+    }
+    function breakdown() {
+      const tagged = (num) => (P.tags[num] = P.tags[num] || {});
+      const total = list.reduce((n, x) => n + x.eighths, 0);
+      return h('div', null, h('p', { class: 'rp-help' }, list.length + ' scenes, about ' + E(total) + ' pages. Write each thing once per scene, separated by commas. Words in CAPITALS in the action are offered below each scene.'),
+        ...list.filter((x) => x.num).map((sc) => {
+          const t = tagged(sc.num), inputs = {};
+          let timer = 0;
+          const field = ([k, label]) => h('label', { class: 'prod-field' }, h('span', null, label),
+            (inputs[k] = h(k === 'notes' ? 'textarea' : 'input', { class: 'field', value: t[k] || '', 'aria-label': label + ' for scene ' + sc.num, oninput: (e) => { t[k] = e.target.value; clearTimeout(timer); timer = setTimeout(save, 500); } })));
+          const used = new Set(Object.values(t).join(',').split(',').map((x) => x.trim().toUpperCase()).filter(Boolean));
+          const sugg = sc.caps.filter((w) => !used.has(w));
+          return h('details', { class: 'prod-scene' },
+            h('summary', null, strip(sc), h('b', { class: 'prod-num' }, sc.num), h('span', { class: 'prod-head' }, sc.heading), h('span', { class: 'prod-len' }, E(sc.eighths) + ' pg'),
+              h('span', { class: 'prod-cast' }, sc.cast.length ? 'Cast: ' + sc.cast.join(', ') : 'No speaking cast')),
+            h('div', { class: 'prod-grid' }, ...Production.CATS.map(field)),
+            sugg.length ? h('div', { class: 'prod-sugg' }, h('span', null, 'Add as a prop: '), ...sugg.map((w) => h('button', { class: 'chip', onclick: (e) => {
+              const v = inputs.props.value.trim(); inputs.props.value = (v ? v + ', ' : '') + w.toLowerCase(); t.props = inputs.props.value; e.target.remove(); save();
+            } }, w.toLowerCase()))) : null,
+            h('button', { class: 'btn secondary small', onclick: () => open(sc) }, 'Open this scene'));
+        }));
+    }
+    function schedule() {
+      const placed = new Set(P.days.flatMap((d) => d.scenes));
+      P.days.forEach((d) => { d.scenes = d.scenes.filter((n) => byNum.has(n)); });
+      const free = list.filter((x) => x.num && !placed.has(x.num)).map((x) => x.num);
+      const move = (num, to) => { P.days.forEach((d) => { d.scenes = d.scenes.filter((n) => n !== num); }); if (to >= 0 && P.days[to]) P.days[to].scenes.push(num); save(); draw(); };
+      const shift = (d, i, dir) => { const j = i + dir; if (j < 0 || j >= d.scenes.length) return; [d.scenes[i], d.scenes[j]] = [d.scenes[j], d.scenes[i]]; save(); draw(); };
+      const row = (num, d, i, dayIdx) => {
+        const sc = byNum.get(num);
+        const sel = h('select', { class: 'field small', 'aria-label': 'Move scene ' + num, onchange: (e) => move(num, +e.target.value) },
+          h('option', { value: '-1' }, 'Not scheduled'), ...P.days.map((x, k) => h('option', { value: String(k), selected: k === dayIdx }, 'Day ' + (k + 1))));
+        return h('div', { class: 'prod-row', draggable: 'true', style: 'background:' + Production.stripColor(sc), 'data-num': num, ondragstart: (e) => e.dataTransfer.setData('text/plain', num) },
+          h('b', { class: 'prod-num' }, num), h('span', { class: 'prod-ie' }, sc.ie), h('span', { class: 'prod-head' }, sc.place), h('span', { class: 'prod-time' }, sc.time),
+          h('span', { class: 'prod-len' }, E(sc.eighths)), h('span', { class: 'prod-cast' }, sc.cast.join(', ')),
+          d ? h('span', { class: 'prod-move' }, h('button', { class: 'icon-btn small', 'aria-label': 'Earlier', onclick: () => shift(d, i, -1) }, '↑'), h('button', { class: 'icon-btn small', 'aria-label': 'Later', onclick: () => shift(d, i, 1) }, '↓')) : null, sel);
+      };
+      const drop = (to) => ({ ondragover: (e) => e.preventDefault(), ondrop: (e) => { e.preventDefault(); const n = e.dataTransfer.getData('text/plain'); if (byNum.has(n)) move(n, to); } });
+      return h('div', null,
+        h('div', { class: 'prod-tools' },
+          h('label', null, 'Pages a day ', h('input', { class: 'field small', type: 'number', min: '0.5', max: '20', step: '0.5', value: String(P.perDay), style: 'width:5em', onchange: (e) => { P.perDay = Math.max(0.5, +e.target.value || 5); save(); } })),
+          h('button', { class: 'btn', onclick: async () => {
+            if (P.days.length && !(await confirmBox({ title: 'Arrange the schedule again?', message: 'Scenes are grouped by place, then inside or outside, then day or night. Your current days are replaced.', ok: 'Arrange' }))) return;
+            P.days = Production.autoSchedule(list, P.perDay); save(); draw();
+          } }, 'Arrange by location'),
+          h('button', { class: 'btn secondary', onclick: () => { P.days.push({ scenes: [], note: '' }); save(); draw(); } }, 'Add a shoot day')),
+        h('p', { class: 'rp-help' }, 'Strip colours: white inside by day, yellow outside by day, blue inside at night, green outside at night. Drag a strip onto a day, or use its list.'),
+        ...P.days.map((d, k) => {
+          const pages = d.scenes.reduce((n, x) => n + byNum.get(x).eighths, 0), cast = [...new Set(d.scenes.flatMap((x) => byNum.get(x).cast))];
+          return h('section', Object.assign({ class: 'prod-day' }, drop(k)),
+            h('div', { class: 'prod-dayhead' }, h('b', null, 'Day ' + (k + 1)), h('span', null, E(pages) + ' pages · ' + plural(d.scenes.length, 'scene')), h('span', { class: 'prod-cast' }, cast.length ? 'Cast: ' + cast.join(', ') : ''),
+              h('input', { class: 'field small', placeholder: 'Note: date, location, call time', value: d.note || '', 'aria-label': 'Note for day ' + (k + 1), onchange: (e) => { d.note = e.target.value; save(); } }),
+              h('button', { class: 'icon-btn small', 'aria-label': 'Remove day ' + (k + 1), title: 'Remove this day (its scenes go back to Not scheduled)', onclick: () => { P.days.splice(k, 1); save(); draw(); } }, '✕')),
+            ...d.scenes.map((n, i) => row(n, d, i, k)));
+        }),
+        h('section', Object.assign({ class: 'prod-day prod-free' }, drop(-1)), h('div', { class: 'prod-dayhead' }, h('b', null, 'Not scheduled'), h('span', null, plural(free.length, 'scene'))), ...free.map((n) => row(n, null, 0, -1))));
+    }
+    function reports() {
+      const name = safeName(book.title);
+      const cats = Production.CATS;
+      const sceneRows = () => [['Scene', 'Int/Ext', 'Place', 'Time', 'Pages', 'Cast'], ...list.filter((x) => x.num).map((x) => [x.num, x.ie, x.place, x.time, E(x.eighths), x.cast.join(', ')])];
+      const breakRows = () => [['Scene', 'Heading', 'Pages', 'Cast', ...cats.map((c) => c[1])], ...list.filter((x) => x.num).map((x) => [x.num, x.heading, E(x.eighths), x.cast.join(', '), ...cats.map((c) => ((P.tags[x.num] || {})[c[0]] || ''))])];
+      const schedRows = () => { const r = [['Day', 'Note', 'Scene', 'Int/Ext', 'Place', 'Time', 'Pages', 'Cast']]; P.days.forEach((d, k) => d.scenes.forEach((n) => { const x = byNum.get(n); if (x) r.push([k + 1, d.note || '', n, x.ie, x.place, x.time, E(x.eighths), x.cast.join(', ')]); })); return r; };
+      const castRows = () => {
+        const cast = [...new Set(list.flatMap((x) => x.cast))];
+        return [['Cast', ...P.days.map((d, k) => 'Day ' + (k + 1)), 'Days'], ...cast.map((c) => { const on = P.days.map((d) => d.scenes.some((n) => (byNum.get(n) || { cast: [] }).cast.includes(c)) ? 'W' : ''); return [c, ...on, on.filter(Boolean).length]; })];
+      };
+      const thingRows = () => {
+        const m = new Map();
+        list.forEach((x) => cats.forEach(([k, label]) => { if (k === 'notes') return; String((P.tags[x.num] || {})[k] || '').split(',').map((v) => v.trim()).filter(Boolean).forEach((v) => { const key = label + '|' + v.toLowerCase(); const e = m.get(key) || { label, v, scenes: [] }; e.scenes.push(x.num); m.set(key, e); }); }));
+        return [['Kind', 'Item', 'Scenes'], ...[...m.values()].sort((a, b) => a.label.localeCompare(b.label) || a.v.localeCompare(b.v)).map((e) => [e.label, e.v, e.scenes.join(' ')])];
+      };
+      const dl = (label, sub, file, rows) => h('button', { class: 'prod-report', onclick: () => download(name + ' - ' + file + '.csv', Production.csv(rows()), 'text/csv') }, h('b', null, label), h('span', null, sub));
+      return h('div', null, h('p', { class: 'rp-help' }, 'Each list downloads as a spreadsheet file (.csv) that opens in Excel, Google Sheets or Numbers.'),
+        h('div', { class: 'prod-reports' },
+          dl('Scene list', 'Every scene with its place, time of day, length and cast', 'scene list', sceneRows),
+          dl('Breakdown sheets', 'Every scene with everything tagged in it', 'breakdown', breakRows),
+          dl('Shooting schedule', 'Shoot days in order, with notes', 'shooting schedule', schedRows),
+          dl('Cast by day', 'Which actors work which days (W = working)', 'cast by day', castRows),
+          dl('Props and other things', 'Each prop, costume, vehicle… and the scenes that need it', 'things to get', thingRows)),
+        h('button', { class: 'btn', onclick: () => printSchedule() }, 'Print or save the shooting schedule as PDF'));
+    }
+    function printSchedule() {
+      const old = document.getElementById('print-root'); if (old) old.remove();
+      const oldStyle = document.getElementById('print-page'); if (oldStyle) oldStyle.remove();
+      document.head.append(h('style', { id: 'print-page' }, '@page { size: 11in 8.5in; margin: 0.5in; }'));
+      const root = h('div', { id: 'print-root', class: 'prod-print' }, h('h1', null, book.title + ' – Shooting schedule'),
+        ...P.days.map((d, k) => h('table', null, h('caption', null, 'Day ' + (k + 1) + (d.note ? ' – ' + d.note : '') + ' – ' + E(d.scenes.reduce((n, x) => n + (byNum.get(x) || { eighths: 0 }).eighths, 0)) + ' pages'),
+          h('tr', null, ...['Scene', 'Int/Ext', 'Place', 'Time', 'Pages', 'Cast'].map((x) => h('th', null, x))),
+          ...d.scenes.filter((n) => byNum.has(n)).map((n) => { const x = byNum.get(n); return h('tr', { style: 'background:' + Production.stripColor(x) }, ...[n, x.ie, x.place, x.time, E(x.eighths), x.cast.join(', ')].map((v) => h('td', null, v))); }))));
+      document.body.append(root);
+      const after = () => { root.remove(); const st = document.getElementById('print-page'); if (st) st.remove(); window.removeEventListener('afterprint', after); };
+      window.addEventListener('afterprint', after);
+      if (self.AndroidApp && AndroidApp.printPdf) AndroidApp.printPdf(safeName(book.title) + ' schedule', 11, 8.5);
+      else if (self.WriterDesktop && WriterDesktop.printPdf) WriterDesktop.printPdf(safeName(book.title) + ' schedule');
+      else window.print();
+    }
+    view.replaceChildren(h('div', { class: 'rp-head' }, h('h1', null, book.title), h('p', { class: 'rp-help' }, 'Breakdown, shooting schedule and production lists, worked out from the scene headings and the script.')), tabs, body);
+    draw();
+  }
 
   // ---- Sharing: a reading link on the website (window.FABLE_SHARE is set only where a server can keep it) ----
   async function shareCall(method, path, body) {
