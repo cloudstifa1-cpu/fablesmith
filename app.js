@@ -470,6 +470,7 @@
       { label: 'Revision report', sub: 'Pacing, sentence lengths, most-used words, repeated phrases, clichés, chapter by chapter', icon: 'check', value: 'report' },
       { label: 'Cover size', sub: 'Spine width and full cover size for a paperback, plus a template', icon: 'image', value: 'cover' },
       { label: 'Audiobook', sub: 'Each chapter as a sound file in the phone app\'s voice, or a narration script', icon: 'play', value: 'audio' },
+      ...(window.FABLE_SHARE ? [{ label: 'Share a reading link', sub: 'A private link anyone can open to read the book. Update it or stop sharing any time', icon: 'send', value: 'share' }] : []),
       { label: 'Add a part', sub: 'A "Part One" title page at the end; move it where it goes', icon: 'book', value: 'part' },
       { label: 'Story timeline', sub: 'What happens when, in order', icon: 'timeline', value: 'timeline' },
       { label: 'Preview as ebook', sub: 'See it the way an e-reader shows it', icon: 'book', value: 'ebookview' },
@@ -507,6 +508,8 @@
       coverCalculator(b.id);
     } else if (v === 'audio') {
       audiobook(b.id);
+    } else if (v === 'share') {
+      shareBook(b.id);
     } else if (v === 'part') {
       const all = await DB.listChapters(b.id);
       const t = await askText({ title: 'New part', value: 'Part ' + (all.filter((x) => x.part).length + 1), placeholder: 'e.g. Part One: The Fall' });
@@ -4855,6 +4858,64 @@
   }
   async function aiReady() { if (FableAI.connected()) return true; await aiSettings(); return FableAI.connected(); }
   const clip = (t, n) => (t.length > n ? t.slice(0, n) + '\n[…]' : t);
+
+  // ---- Sharing: a reading link on the website (window.FABLE_SHARE is set only where a server can keep it) ----
+  async function shareCall(method, path, body) {
+    const S = window.FABLE_SHARE;
+    try {
+      const r = await fetch(S.api + path, { method, credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+      const j = await r.json().catch(() => ({}));
+      return Object.assign({ ok: r.ok, status: r.status }, j);
+    } catch (e) { return { ok: false, error: 'No internet connection. Try again when you are online.' }; }
+  }
+  async function shareBook(bookId) {
+    const S = window.FABLE_SHARE, book = await DB.getBook(bookId);
+    const list = await shareCall('GET', '');
+    if (list.status === 401) { toast('Sign in to the website first to share a book.'); if (S.signin) location.href = S.signin; return; }
+    if (!list.ok) { toast(list.error || 'Sharing is not available right now.'); return; }
+    let mine = (list.items || []).find((x) => x.book === book.id) || null;
+    const pack = async () => {
+      const chapters = await DB.bookChapters(book.id), d = Fmt.details(book);
+      return { book: book.id, title: book.title || 'Untitled', author: d.author || (await DB.getSetting('authorName')) || '',
+        chapters: chapters.map((c) => c.part ? { part: true, title: c.title || '' } : { title: c.title || '', text: c.body || '' }) };
+    };
+    await openDialog((done) => {
+      const box = h('div');
+      const linkOf = (x) => new URL(S.reader + '#' + x.id, location.href).href;
+      const paint = () => {
+        if (!mine) {
+          box.replaceChildren(h('p', null, 'Make a private link to "' + (book.title || 'Untitled') + '". Anyone with the link can read the book. It is not listed anywhere or shown to search engines.'),
+            h('p', { class: 'sub' }, 'Words only: pictures and notes from your vault are not included. Later changes are not shared until you tap Update.'),
+            h('div', { class: 'btns' }, h('button', { class: 'btn secondary', onclick: () => done(null) }, 'Cancel'), h('button', { class: 'btn', onclick: make }, 'Make the link')));
+        } else {
+          const url = linkOf(mine);
+          box.replaceChildren(h('p', null, 'Anyone with this link can read the book:'),
+            h('input', { class: 'field share-link', readonly: '', value: url, onfocus: (e) => e.target.select() }),
+            h('p', { class: 'sub' }, 'Shared ' + new Date(mine.updated).toLocaleString() + ' · read ' + (mine.views || 0) + (mine.views === 1 ? ' time' : ' times')),
+            h('div', { class: 'btns' },
+              h('button', { class: 'btn secondary', onclick: stop }, 'Stop sharing'),
+              h('button', { class: 'btn secondary', onclick: make }, 'Update with my latest changes'),
+              h('button', { class: 'btn secondary', onclick: () => window.open(url, '_blank') }, 'Open'),
+              h('button', { class: 'btn', onclick: () => copyText(url) }, 'Copy link')));
+        }
+      };
+      const make = async () => {
+        toast('Sharing…');
+        const r = await shareCall('POST', '', await pack());
+        hideToast();
+        if (!r.ok) { toast(r.error || 'Could not share the book.'); return; }
+        mine = r.share; paint(); toast('Your reading link is ready.');
+      };
+      const stop = async () => {
+        if (!confirm('Stop sharing? The link will stop working for everyone.')) return;
+        const r = await shareCall('DELETE', '/' + encodeURIComponent(mine.id));
+        if (!r.ok) { toast(r.error || 'Could not stop sharing.'); return; }
+        mine = null; paint(); toast('Sharing stopped.');
+      };
+      paint();
+      return [h('h2', null, 'Share a reading link'), box];
+    });
+  }
 
   // ---- Revision report: the whole book's numbers for revising (see report.js) ----
   async function showReport(bookId, token) {

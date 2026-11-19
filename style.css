@@ -1026,3 +1026,6 @@ h4.pv-note { margin-top: 1.4em; border-top: 1px solid currentColor; padding-top:
 .rp-quote { display: block; font-style: italic; margin-top: 4px; }
 .rp-cloud { display: flex; flex-wrap: wrap; gap: 6px; }
 .rp-word { border: 1px solid var(--line, rgba(128,128,128,.35)); border-radius: 999px; padding: 4px 10px; } .rp-word small { color: var(--link); font-weight: 700; }
+
+/* Sharing */
+.share-link{width:100%;font-family:inherit;margin:.4em 0}
