@@ -20,6 +20,7 @@
   }
 
   // d: book design for this chapter { theme, label, ornament, dropCap, smallCaps, part }.
+  let picRef = () => null; // set by epub() for the book being made
   function chapterXhtml(title, body, lang, d) {
     d = d || { theme: 'classic', label: '', ornament: '* * *' };
     const wrap = (inner) => '<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="' + lang + '" lang="' + lang + '">\n' +
@@ -30,7 +31,11 @@
       if (b.kind === 'h1') html += '<h2>' + inline(b.text) + '</h2>\n';
       else if (b.kind === 'h2') html += '<h3>' + inline(b.text) + '</h3>\n';
       else if (b.kind === 'quote') html += '<blockquote><p>' + inline(b.text) + '</p></blockquote>\n';
-      else if (b.kind === 'break') html += '<p class="break">' + xesc(d.ornament.replace(/ {3}/g, ' ')) + '</p>\n';
+      else if (b.kind === 'pic') {
+        const href = picRef(b.name);
+        html += href ? '<figure class="pic"><img src="' + href + '" alt="' + xesc(b.caption || b.name) + '"/>' + (b.caption ? '<figcaption>' + inline(b.caption) + '</figcaption>' : '') + '</figure>\n'
+          : '<p class="break">[Picture: ' + xesc(b.name) + ']</p>\n';
+      } else if (b.kind === 'break') html += '<p class="break">' + xesc(d.ornament.replace(/ {3}/g, ' ')) + '</p>\n';
       else if (b.kind === 'item') html += '<p class="li lv' + b.level + '"><span class="mk">' + xesc(b.mark) + '</span> ' + inline(b.text) + '</p>\n';
       else {
         let inner = inline(b.text);
@@ -65,6 +70,7 @@
     '.t-modern h1 { text-align: left; text-transform: uppercase; letter-spacing: .06em; font-size: 1.1em; } .t-modern h1 .chlabel { font-size: 2.6em; letter-spacing: 0; text-transform: none; }\n' +
     '.t-minimal h1 { font-weight: normal; font-size: 1.15em; margin-top: 5em; }\n' +
     '.part { text-align: center; } .part h1 { margin-top: 40%; font-size: 1.8em; page-break-before: auto; }\n' +
+    '.pic { margin: 1em 0; text-align: center; page-break-inside: avoid; } .pic img { max-width: 100%; max-height: 80vh; } .pic figcaption { font-style: italic; font-size: .9em; margin-top: .4em; text-indent: 0; }\n' +
     '.drop { float: left; font-size: 3.2em; line-height: .9; margin: .05em .08em 0 0; } .sc { font-variant: small-caps; letter-spacing: .04em; }\n';
 
   const page = (title, cls, inner, type) => '<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="en" lang="en"><head><meta charset="utf-8"/><title>' + xesc(title) + '</title><link rel="stylesheet" type="text/css" href="style.css"/></head><body' + (type ? ' epub:type="' + type + '"' : '') + '><div class="' + cls + '">' + inner + '</div></body></html>\n';
@@ -76,7 +82,8 @@
     return { type: m[1], bytes: out };
   }
 
-  function epub(book, chapters, author) {
+  // pics: Map(lower-case name -> { src (data URL), w, h }) for [PICTURE: …] lines.
+  function epub(book, chapters, author, pics) {
     const d = Fmt.details(book);
     author = d.author || author;
     chapters = chapters.concat(Fmt.backMatter(book));
@@ -103,6 +110,19 @@
     for (const f of front) extra.push('<item id="' + f + '" href="' + f + '.xhtml" media-type="application/xhtml+xml"/>');
     const names = chapters.map((c, i) => c.title || 'Chapter ' + (i + 1));
     const fs = Fmt.settings(book), nums = Fmt.chapterNumbers(chapters);
+    // Pictures: one file per picture used, shared by every chapter that shows it.
+    const picFiles = new Map();
+    picRef = (name) => {
+      const k = String(name).toLowerCase();
+      if (picFiles.has(k)) return picFiles.get(k);
+      const p = pics && pics.get(k), b = p && dataUrlBytes(p.src);
+      if (!b) return null;
+      const href = 'images/pic' + (picFiles.size + 1) + (b.type === 'image/png' ? '.png' : '.jpg');
+      files.push(['OEBPS/' + href, b.bytes]);
+      extra.push('<item id="pic' + (picFiles.size + 1) + '" href="' + href + '" media-type="' + b.type + '"/>');
+      picFiles.set(k, href);
+      return href;
+    };
     chapters.forEach((c, i) => files.push(['OEBPS/ch' + (i + 1) + '.xhtml', chapterXhtml(names[i], c.body, lang, {
       theme: fs.theme || 'classic', label: c.back ? '' : Fmt.chapterLabel(fs, nums.get(c.id)), ornament: Fmt.ornament(fs).trim() || '\u00a0',
       dropCap: fs.dropCap, smallCaps: fs.smallCaps, part: !!c.part })]));

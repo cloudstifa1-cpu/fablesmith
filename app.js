@@ -56,6 +56,7 @@
     upc: '<svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg>',
     downc: '<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>',
     close: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+    image: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 17l-5-5-9 8"/></svg>',
     spark: '<svg viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg>',
     speaker: '<svg viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10H4z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></svg>',
     play: '<svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7V5z"/></svg>',
@@ -463,6 +464,7 @@
       { label: 'Book details and front matter', sub: 'Author, copyright, dedication, about the author, cover', icon: 'edit', value: 'details' },
       { label: 'Word goal and finish date', icon: 'target', value: 'goal' },
       { label: 'Outline board', sub: 'A card per chapter and scene: summary, status, drag to reorder', icon: 'board', value: 'board' },
+      { label: 'Cover size', sub: 'Spine width and full cover size for a paperback, plus a template', icon: 'image', value: 'cover' },
       { label: 'Add a part', sub: 'A "Part One" title page at the end; move it where it goes', icon: 'book', value: 'part' },
       { label: 'Story timeline', sub: 'What happens when, in order', icon: 'timeline', value: 'timeline' },
       { label: 'Preview as ebook', sub: 'See it the way an e-reader shows it', icon: 'book', value: 'ebookview' },
@@ -494,6 +496,8 @@
       if (await bookDetails(b.id) && parse().name !== 'library') route();
     } else if (v === 'board') {
       nav('#/board/' + encodeURIComponent(b.id));
+    } else if (v === 'cover') {
+      coverCalculator(b.id);
     } else if (v === 'part') {
       const all = await DB.listChapters(b.id);
       const t = await askText({ title: 'New part', value: 'Part ' + (all.filter((x) => x.part).length + 1), placeholder: 'e.g. Part One: The Fall' });
@@ -536,6 +540,7 @@
     document.body.append(root);
     document.head.append(h('style', { id: 'print-page' }, '@page { size: ' + P.w + 'in ' + P.h + 'in; margin: 0; }'));
     toast('Making your PDF…');
+    if (kindOf(book) !== 'screenplay') await loadPictures(book, await DB.bookChapters(book.id));
     const L = kindOf(book) === 'screenplay' ? scriptPaginator(book, root, { scale: 1 }) : paginator(book, root, { scale: 1 });
     root.style.setProperty('--pv-font', L.font);
     await L.fontsReady();
@@ -577,7 +582,7 @@
       await DB.setSetting('authorName', author);
       if (author) await DB.updateBook(bookId, { details: { author }, quiet: true });
     }
-    download(safeName(book.title) + '.epub', Books.epub(book, chapters, author), 'application/epub+zip');
+    download(safeName(book.title) + '.epub', Books.epub(book, chapters, author, await loadPictures(book, chapters)), 'application/epub+zip');
   }
 
   // Characters and places brought in from a Scrivener project become vault entries (unless they exist).
@@ -744,9 +749,9 @@
       }
       if (kind === 'review') {
         const author = Fmt.details(book).author || (await DB.getSetting('authorName')) || 'Author';
-        download(safeName(book.title) + ' - for review.docx', Docx.build(book, chapters, { review: { author, notes } }), DOCX);
+        download(safeName(book.title) + ' - for review.docx', Docx.build(book, chapters, { review: { author, notes }, pics: await loadPictures(book, chapters) }), DOCX);
         toast('Made a copy for review. When it comes back with changes, open it in Fablesmith and choose "Bring in the changes and comments".');
-      } else download(safeName(book.title) + '.docx', Docx.build(book, chapters), DOCX);
+      } else download(safeName(book.title) + '.docx', Docx.build(book, chapters, { pics: await loadPictures(book, chapters) }), DOCX);
     } else {
       let out = book.title + '\n';
       if (isArticle(book)) { const d = Fmt.details(book); out += (d.subtitle ? d.subtitle + '\n' : '') + (d.author ? 'By ' + d.author + '\n' : '') + '\n' + chapters.map((c) => Fmt.accept(c.body)).join('\n\n') + '\n'; }
@@ -1460,18 +1465,58 @@
         { label: 'Subheading', icon: 'format', value: 'h2' },
         { label: 'Block quote', icon: 'format', value: 'quote' },
         { label: 'Scene break  * * *', icon: 'format', value: 'break' },
+        { label: 'Picture…', sub: 'A map, drawing or photo on its own line, with a caption', icon: 'image', value: 'picture' },
         { sep: true },
         { label: 'Bold', sub: 'Select words first', icon: 'format', value: 'bold' },
         { label: 'Italic', sub: 'Select words first', icon: 'format', value: 'italic' },
         { label: 'Remove formatting', icon: 'trash', value: 'clear' },
       ]);
       if (!v) return;
+      if (v === 'picture') { insertPicture(s0); return; }
       let kind = v;
       if (v === 'bullets') {
         kind = await actionSheet('Bullet style', ['◦', '▪', '–', '➤', '✓', '☐', '☑'].map((b) => ({ label: b + '  item', icon: 'format', value: 'b:' + b })));
         if (!kind) return;
       }
       applyFormat(kind, s0, e0);
+    }
+
+    // Picture: pick a vault entry's picture or a new file (it becomes a vault entry), add a caption.
+    async function insertPicture(at) {
+      const withPics = forBook(await DB.listNoteMeta(), book).filter((m) => m.img).sort((a, b) => a.title.localeCompare(b.title));
+      let file = null;
+      const res = await openDialog((done) => {
+        const pick = h('select', { class: 'field', 'aria-label': 'Picture' }, h('option', { value: '' }, withPics.length ? 'Choose a vault picture…' : 'No vault pictures yet'),
+          ...withPics.map((m) => h('option', { value: m.id }, m.title)));
+        const up = h('input', { type: 'file', accept: 'image/*', class: 'field', 'aria-label': 'New picture file', onchange: () => { file = up.files[0] || null; if (file) { pick.value = ''; name.value = name.value || file.name.replace(/\.[^.]+$/, ''); } } });
+        const name = h('input', { class: 'field', placeholder: 'Name for a new picture, e.g. Map of Terra', 'aria-label': 'Picture name' });
+        const cap = h('input', { class: 'field', placeholder: 'Caption (optional)', 'aria-label': 'Caption' });
+        return [h('h2', null, 'Put a picture in the book'),
+          h('p', { class: 'sub' }, 'It goes on its own line as [PICTURE: name | caption] and shows in Page view, PDF, ebook and Word.'),
+          h('label', { class: 'lbl' }, 'From the vault'), pick,
+          h('label', { class: 'lbl' }, 'Or a new picture'), up, name,
+          h('label', { class: 'lbl' }, 'Caption'), cap,
+          h('div', { class: 'btns' }, h('button', { class: 'btn secondary', onclick: () => done(null) }, 'Cancel'),
+            h('button', { class: 'btn', onclick: () => done({ id: pick.value, name: name.value.trim(), cap: cap.value.trim() }) }, 'Insert'))];
+      });
+      if (!res) return;
+      let title;
+      if (file) {
+        let img;
+        try { img = await resizeImage(file, 1800); } catch (e) { toast(e.message); return; }
+        title = res.name || 'Picture ' + (withPics.length + 1);
+        const n = await DB.createNote({ title, type: 'thing', body: 'A picture for the book.', world: worldOf(book) });
+        await DB.updateNote(n.id, { image: img });
+        await reloadLinks();
+      } else if (res.id) title = withPics.find((m) => m.id === res.id).title;
+      else { toast('Choose a vault picture or a picture file.'); return; }
+      const v = ta.value, ls = v.lastIndexOf('\n', at - 1) + 1;
+      const line = '[PICTURE: ' + title.replace(/[\]|]/g, ' ') + (res.cap ? ' | ' + res.cap.replace(/\]/g, ')') : '') + ']';
+      const ins = (ls === at ? '' : '\n') + line + '\n';
+      ta.focus();
+      ta.setRangeText(ins, at, at, 'end');
+      ta.dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: ins, bubbles: true }));
+      toast('Picture added. See it in Page view.');
     }
 
     function applyFormat(kind, s0, e0) {
@@ -3214,6 +3259,15 @@
     }
 
     function el(b, from, to, cont, chId) {
+      if (b.kind === 'pic') {
+        const p = picCache.get(String(b.name).toLowerCase());
+        const maxW = pageW - 2 * mar - gutter, maxH = contentH * 0.62;
+        const k = p ? Math.min(maxW / p.w, maxH / p.h) : 0;
+        return h('figure', { class: 'pv-pic', 'data-ch': chId, 'data-at': b.at, 'data-len': 1 },
+          p ? h('img', { src: p.src, alt: b.caption || b.name, style: 'width:' + Math.round(p.w * k) + 'px;height:' + Math.round(p.h * k) + 'px' })
+            : h('div', { class: 'pv-pic-missing', style: 'height:' + Math.round(contentH * 0.2) + 'px' }, 'Picture not found: "' + b.name + '". Give a vault entry that name and a picture.'),
+          b.caption ? h('figcaption', null, b.caption) : null);
+      }
       const tag = b.kind === 'h1' ? 'h3' : b.kind === 'h2' ? 'h4' : b.kind === 'quote' ? 'blockquote' : 'p';
       const at = rawAt(b, from);
       const n = h(tag, { class: 'pv-' + b.kind + (cont ? ' cont' : '') + (b.first ? ' first' : ''), 'data-ch': chId, 'data-at': at, 'data-len': Math.max(0, rawAt(b, to) - at) || b.text.length });
@@ -3333,7 +3387,7 @@
         });
         let first = true, opening = !article;
         for (const b of Fmt.parse(c.body)) {
-          const blk = Object.assign({}, b, { runs: b.kind === 'break' ? [{ t: Fmt.ornament(s) }] : Fmt.runs(b.text), first: first && b.kind === 'p', opening: opening && b.kind === 'p' });
+          const blk = Object.assign({}, b, { runs: b.kind === 'break' ? [{ t: Fmt.ornament(s) }] : b.kind === 'pic' ? [{ t: ' ' }] : Fmt.runs(b.text), first: first && b.kind === 'p', opening: opening && b.kind === 'p' });
           opening = false;
           first = b.kind !== 'p' && b.kind !== 'item' && b.kind !== 'quote';
           q.push(() => add(blk, c.id));
@@ -3542,6 +3596,7 @@
     const footer = h('div', { class: 'pv-bar' }, flip ? prevBtn : null, counter, flip ? nextBtn : null);
     view.className = 'pages-main';
     view.replaceChildren(holder, footer);
+    if (kindOf(book) !== 'screenplay') await loadPictures(book, await DB.bookChapters(book.id));
 
     const L = kindOf(book) === 'screenplay' ? scriptPaginator(book, track, { scale, flip }) : paginator(book, track, { scale, flip, settings: s, page: P, ebook: !!ebook });
     view.style.setProperty('--pv-font', L.font);
@@ -4471,6 +4526,97 @@
   // ---- Outline board (#/board/:bookId): a card per chapter, drag to reorder ----
   const STATUS = { '': ['Not started', '#8a94a6'], idea: ['Idea', '#8a94a6'], draft: ['First draft', '#e08a1e'], revised: ['Revised', '#3a7bd5'], done: ['Done', '#10a38a'] };
   const CARD_COLORS = ['', '#e5484d', '#f59e0b', '#10a38a', '#3a7bd5', '#9b59d0', '#d94f8a'];
+  // ---- Pictures in the book: a line [PICTURE: name | caption] shows a vault entry's picture ----
+  const picCache = new Map(); // lower-case name or alias -> { id, at, src, w, h }
+  async function loadPictures(book, chapters) {
+    const want = new Set();
+    for (const c of chapters || []) for (const b of Fmt.parse(c.body || '')) if (b.kind === 'pic') want.add(b.name.toLowerCase());
+    if (!want.size) return picCache;
+    for (const m of forBook(await DB.listNoteMeta(), book)) {
+      if (!m.img) continue;
+      const names = [m.title].concat(m.aliases || []).map((x) => String(x).toLowerCase()).filter((x) => want.has(x));
+      if (!names.length || names.every((k) => picCache.has(k) && picCache.get(k).id === m.id && picCache.get(k).at === m.updated)) continue;
+      const n = await DB.getNote(m.id);
+      if (!n || !n.image) continue;
+      const size = await new Promise((res) => { const i = new Image(); i.onload = () => res([i.naturalWidth || 800, i.naturalHeight || 600]); i.onerror = () => res([800, 600]); i.src = n.image; });
+      for (const k of names) picCache.set(k, { id: m.id, at: m.updated, src: n.image, w: size[0], h: size[1] });
+    }
+    return picCache;
+  }
+
+  // ---- Cover size calculator (Amazon KDP paperback numbers) ----
+  // Spine = pages × paper thickness; full cover = bleed + back + spine + front + bleed (0.125" bleed).
+  const PAPERS = { white: ['Black ink, white paper', 0.002252], cream: ['Black ink, cream paper', 0.0025], std: ['Standard color, white paper', 0.002252], premium: ['Premium color, white paper', 0.002347] };
+  async function coverCalculator(bookId) {
+    const book = await DB.getBook(bookId);
+    const s = Fmt.settings(book), P = Fmt.PAGES[s.page] || Fmt.PAGES.letter;
+    toast('Counting the pages…');
+    const chapters = await DB.bookChapters(book.id);
+    await loadPictures(book, chapters);
+    const root = h('div', { style: 'position:absolute;left:-99999px;top:0;width:2000px' });
+    document.body.append(root);
+    let pages = 0;
+    try {
+      const L = paginator(book, root, { scale: 1 });
+      root.style.setProperty('--pv-font', L.font);
+      await L.fontsReady();
+      await L.run(L.steps(chapters));
+      pages = L.pages.length;
+    } finally { root.remove(); hideToast(); }
+    pages += pages % 2; // printers need an even page count
+    const f3 = (x) => (Math.round(x * 1000) / 1000).toFixed(3);
+    await openDialog((done) => {
+      const n = h('input', { class: 'field', type: 'number', min: '24', max: '900', value: String(pages), 'aria-label': 'Page count' });
+      const paper = h('select', { class: 'field', 'aria-label': 'Paper' }, ...Object.entries(PAPERS).map(([k, [l]]) => h('option', { value: k }, l)));
+      paper.value = 'cream';
+      const out = h('div', { class: 'cover-out' });
+      let last = null;
+      const calc = () => {
+        const pc = Math.max(1, parseInt(n.value, 10) || 0), t = PAPERS[paper.value][1];
+        const spine = pc * t, W = 0.125 + P.w + spine + P.w + 0.125, H = P.h + 0.25;
+        last = { pc, spine, W, H };
+        const row = (k, v) => h('div', { class: 'cover-row' }, h('span', null, k), h('b', null, v));
+        out.replaceChildren(
+          row('Book size (trim)', P.w + '" × ' + P.h + '"'),
+          row('Spine width', f3(spine) + '"  (' + (spine * 25.4).toFixed(1) + ' mm)'),
+          row('Full cover, with bleed', f3(W) + '" × ' + f3(H) + '"'),
+          row('At 300 DPI', Math.ceil(W * 300) + ' × ' + Math.ceil(H * 300) + ' pixels'),
+          h('p', { class: 'sub' }, pc > 79 ? 'Room for spine text (Amazon prints spine text only on books over 79 pages). Keep it 0.0625" in from each spine edge.'
+            : 'No spine text: Amazon prints spine text only on books over 79 pages.'),
+          pc < 24 ? h('p', { class: 'sub' }, 'Amazon paperbacks need at least 24 pages.') : null);
+      };
+      n.oninput = calc; paper.onchange = calc; calc();
+      const tpl = () => {
+        const { spine, W, H } = last, D = 300;
+        const c = document.createElement('canvas');
+        c.width = Math.ceil(W * D); c.height = Math.ceil(H * D);
+        const g = c.getContext('2d'), X = (inch) => Math.round(inch * D);
+        g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+        g.fillStyle = 'rgba(220,60,60,.18)'; // bleed: trimmed off
+        g.fillRect(0, 0, c.width, X(0.125)); g.fillRect(0, c.height - X(0.125), c.width, X(0.125));
+        g.fillRect(0, 0, X(0.125), c.height); g.fillRect(c.width - X(0.125), 0, X(0.125), c.height);
+        g.fillStyle = 'rgba(60,120,220,.12)'; g.fillRect(X(0.125 + P.w), 0, X(spine), c.height); // spine
+        g.strokeStyle = '#000'; g.lineWidth = 3;
+        g.strokeRect(X(0.125), X(0.125), X(2 * P.w + spine), X(P.h)); // trim line
+        g.beginPath(); g.moveTo(X(0.125 + P.w), 0); g.lineTo(X(0.125 + P.w), c.height); g.moveTo(X(0.125 + P.w + spine), 0); g.lineTo(X(0.125 + P.w + spine), c.height); g.stroke();
+        g.setLineDash([24, 18]); g.strokeStyle = '#2a7a2a'; // safe area: keep words inside
+        g.strokeRect(X(0.25), X(0.25), X(P.w - 0.25), X(P.h - 0.25));
+        g.strokeRect(X(0.125 + P.w + spine + 0.125), X(0.25), X(P.w - 0.25), X(P.h - 0.25));
+        g.setLineDash([]); g.fillStyle = '#333'; g.textAlign = 'center'; g.font = X(0.35) + 'px sans-serif';
+        g.fillText('BACK', X(0.125 + P.w / 2), X(H / 2)); g.fillText('FRONT', X(0.125 + P.w * 1.5 + spine), X(H / 2));
+        g.font = X(0.16) + 'px sans-serif';
+        g.fillText(book.title + ' · ' + f3(W) + '" × ' + f3(H) + '" · spine ' + f3(spine) + '"', c.width / 2, X(0.45));
+        g.fillText('Red = bleed (trimmed off) · Black = trim · Green dashes = keep words inside · Blue = spine', c.width / 2, c.height - X(0.35));
+        g.save(); g.translate(X(0.125 + P.w + spine / 2), X(H / 2)); g.rotate(Math.PI / 2); g.fillText('SPINE', 0, X(0.06)); g.restore();
+        c.toBlob((blob) => blob.arrayBuffer().then((buf) => download(safeName(book.title) + ' - cover template.png', new Uint8Array(buf), 'image/png')), 'image/png');
+      };
+      return [h('h2', null, 'Cover size'), h('p', { class: 'sub' }, 'For an Amazon paperback, at your Page setup size. Check the final numbers in Amazon\'s own cover calculator before printing.'),
+        h('div', { class: 'two' }, h('div', null, h('label', { class: 'lbl' }, 'Pages'), n), h('div', null, h('label', { class: 'lbl' }, 'Paper'), paper)),
+        out,
+        h('div', { class: 'btns' }, h('button', { class: 'btn secondary', onclick: tpl }, 'Download a cover template'), h('button', { class: 'btn', onclick: () => done(null) }, 'Done'))];
+    });
+  }
+
   // ---- AI help (the writer's own AI account; see ai.js) ----
   const AI_SYSTEM = 'You help a fiction writer with their own book. The book and its world belong to the writer: follow their facts, names and style, ' +
     'and never invent facts that contradict the notes you are given. Their story may contain violence or dark themes; treat it as fiction. ' +

@@ -48,7 +48,7 @@
   const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
   const tw = (inches) => Math.round(inches * 1440); // Word measures in twentieths of a point
-  const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+  const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"';
 
   // While making a review copy: suggested changes stay as Word tracked changes, and notes become
   // Word comments. Comment start/end points ride inside the text as private characters.
@@ -114,6 +114,7 @@
       case 'h1': return para('Heading2', runsXml(b.text));
       case 'h2': return para('Heading3', runsXml(b.text));
       case 'quote': return para('Quote', runsXml(b.text));
+      case 'pic': return pictureXml(b);
       case 'break': return para('SceneBreak', '<w:r><w:t xml:space="preserve">' + esc(ornamentText) + '</w:t></w:r>');
       case 'item': {
         const left = 360 + b.level * 360 + 360;
@@ -126,6 +127,26 @@
 
   const plainRun = (t) => '<w:r><w:t xml:space="preserve">' + esc(t) + '</w:t></w:r>';
   let ornamentText = '*   *   *'; // the scene break mark from the book design (set per document)
+  // Pictures: opts.pics is a Map(lower-case name -> { src (data URL), w, h }); media collects the files.
+  let pics = null, media = [], pageWidthIn = 5;
+  function pictureXml(b) {
+    const p = pics && pics.get(String(b.name).toLowerCase());
+    const m = p && /^data:(image\/(png|jpe?g));base64,(.*)$/.exec(p.src);
+    if (!m) return para('Caption', plainRun('[Picture: ' + b.name + ']'));
+    const n = media.length + 1, ext = m[2] === 'png' ? 'png' : 'jpeg';
+    const bin = atob(m[3]), bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    media.push({ name: 'image' + n + '.' + ext, bytes, rid: 'rIdImg' + n });
+    const k = Math.min(pageWidthIn * 914400 / p.w, 4.5 * 914400 / p.h); // fit the text width, at most 4.5 inches tall
+    const cx = Math.round(p.w * k), cy = Math.round(p.h * k);
+    const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+    return '<w:p><w:pPr><w:pStyle w:val="Picture"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="' + cx + '" cy="' + cy + '"/>' +
+      '<wp:docPr id="' + n + '" name="Picture ' + n + '" descr="' + esc(b.caption || b.name) + '"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="' + A + '" noChangeAspect="1"/></wp:cNvGraphicFramePr>' +
+      '<a:graphic xmlns:a="' + A + '"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
+      '<pic:nvPicPr><pic:cNvPr id="' + n + '" name="image' + n + '"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdImg' + n + '"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>' +
+      '<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="' + cx + '" cy="' + cy + '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>' +
+      (b.caption ? para('Caption', runsXml(b.caption)) : '');
+  }
   // Book design: the chapter's first paragraph with a drop cap and/or small capitals.
   function openingXml(b, s) {
     const o = (s.dropCap || s.smallCaps) && !/^[*_{]/.test(b.text) ? Fmt.opening(b.text) : null;
@@ -211,6 +232,8 @@
       heading1(s, sz) +
       '<w:style w:type="paragraph" w:styleId="ChapterLabel"><w:name w:val="Chapter Label"/><w:basedOn w:val="Normal"/><w:next w:val="Heading1"/><w:pPr><w:keepNext/><w:jc w:val="' + (s.theme === 'modern' ? 'left' : 'center') + '"/><w:ind w:firstLine="0"/><w:spacing w:before="1440" w:after="240"/></w:pPr><w:rPr>' + (s.theme === 'modern' ? '<w:sz w:val="' + Math.round(sz * 3) + '"/>' : '<w:caps/><w:spacing w:val="40"/><w:sz w:val="' + Math.round(sz * 0.85) + '"/>') + '</w:rPr></w:style>' +
       '<w:style w:type="paragraph" w:styleId="ChapterOrnament"><w:name w:val="Chapter Ornament"/><w:basedOn w:val="Normal"/><w:next w:val="Heading1"/><w:pPr><w:keepNext/><w:jc w:val="center"/><w:ind w:firstLine="0"/><w:spacing w:before="1200" w:after="120"/></w:pPr><w:rPr><w:sz w:val="' + Math.round(sz * 1.5) + '"/></w:rPr></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="Picture"><w:name w:val="Picture"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="240" w:after="120" w:line="240" w:lineRule="auto"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="Caption"><w:name w:val="caption"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="240"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr><w:rPr><w:i/><w:sz w:val="' + Math.round(sz * 0.85) + '"/></w:rPr></w:style>' +
       '<w:style w:type="paragraph" w:styleId="PartTitle"><w:name w:val="Part Title"/><w:basedOn w:val="Normal"/><w:pPr><w:jc w:val="center"/><w:ind w:firstLine="0"/><w:spacing w:before="4320"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr>' + (s.theme === 'elegant' ? '<w:i/>' : s.theme === 'minimal' ? '' : '<w:b/>') + (s.theme === 'modern' ? '<w:caps/>' : '') + '<w:sz w:val="' + Math.round(sz * 1.8) + '"/></w:rPr></w:style>' +
       '<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:next w:val="NoIndent"/><w:pPr><w:keepNext/><w:ind w:firstLine="0"/><w:spacing w:before="240" w:after="120"/><w:outlineLvl w:val="1"/></w:pPr><w:rPr><w:b/><w:sz w:val="' + Math.round(sz * 1.15) + '"/></w:rPr></w:style>' +
       '<w:style w:type="paragraph" w:styleId="Heading3"><w:name w:val="heading 3"/><w:basedOn w:val="Normal"/><w:next w:val="NoIndent"/><w:pPr><w:keepNext/><w:ind w:firstLine="0"/><w:spacing w:before="240" w:after="120"/><w:outlineLvl w:val="2"/></w:pPr><w:rPr><w:b/><w:i/></w:rPr></w:style>' +
@@ -246,12 +269,13 @@
   function pack(doc, styles, settings, hf, comments) {
     doc = orderPPr(doc); styles = orderPPr(styles);
     const rels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      media.map((f) => '<Relationship Id="' + f.rid + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/' + f.name + '"/>').join('') +
       (comments ? '<Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/>' : '') +
       '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
       '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/' + hf.kind + '" Target="' + hf.kind + '1.xml"/>' +
       '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/></Relationships>';
     return zip([
-      ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/><Override PartName="/word/' + hf.kind + '1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.' + hf.kind + '+xml"/>' +
+      ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="jpeg" ContentType="image/jpeg"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/><Override PartName="/word/' + hf.kind + '1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.' + hf.kind + '+xml"/>' +
         (comments ? '<Override PartName="/word/comments.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"/>' : '') + '</Types>'],
       ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'],
       ['word/_rels/document.xml.rels', rels],
@@ -259,7 +283,7 @@
       ['word/styles.xml', styles],
       ['word/settings.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' + settings + '</w:settings>'],
       ['word/' + hf.kind + '1.xml', hf.xml],
-    ].concat(comments ? [['word/comments.xml', comments]] : []));
+    ].concat(comments ? [['word/comments.xml', comments]] : []).concat(media.map((f) => ['word/media/' + f.name, f.bytes])));
   }
 
   // A plain letter or a synopsis: one block of text, Times 12, 1-inch margins, with a heading line.
@@ -281,11 +305,14 @@
     const s = Fmt.settings(book);
     const r = opts && opts.review;
     review = r ? { author: r.author || 'Author', notes: r.notes || new Map(), rev: 1, comments: [], date: new Date().toISOString().replace(/\.\d+Z$/, 'Z') } : null;
+    pics = (opts && opts.pics) || null; media = [];
+    const P = Fmt.PAGES[s.page] || Fmt.PAGES.letter;
+    pageWidthIn = Math.max(2, P.w - 2 * s.margin - (s.print ? 0.5 : 0));
     try {
       const doc = documentXml(book, chapters, s);
       const comments = review && review.comments.length ? commentsXml() : null;
       return pack(doc, stylesXml(s), (s.print ? '<w:mirrorMargins/>' : '') + (review ? '<w:trackRevisions/>' : ''), { kind: 'footer', xml: FOOTER }, comments);
-    } finally { review = null; }
+    } finally { review = null; pics = null; media = []; }
   }
 
   // ---- Standard manuscript format (what literary agents and publishers ask for) ----
@@ -322,6 +349,7 @@
       let afterBreak = true;
       for (const b of Fmt.parse(c.body)) {
         if (b.kind === 'break') { body += para('MsCenter', plainRun('#')); afterBreak = true; continue; }
+        if (b.kind === 'pic') { body += para('MsCenter', plainRun('[Picture: ' + b.name + (b.caption ? ' — ' + b.caption : '') + ']')); continue; }
         const text = b.kind === 'item' ? b.mark + ' ' + b.text : b.text.replace(/\[DESCRIBE[^\]]*\]/g, '').trim();
         if (!text) continue;
         body += para(afterBreak || b.kind === 'h1' || b.kind === 'h2' ? 'MsFirst' : 'MsBody', runsXml(text));

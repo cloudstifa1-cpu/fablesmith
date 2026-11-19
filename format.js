@@ -29,6 +29,8 @@
   // ...or every suggested change turned down.
   const reject = (t) => String(t || '').replace(CHANGE_RE, (m, a, d) => (d != null ? d : ''));
 
+  // A picture on its own line: [PICTURE: name of a vault entry with a picture | optional caption]
+  const PIC_RE = /^\s*\[PICTURE:\s*([^\]|]+?)\s*(?:\|\s*([^\]]*?))?\s*\]\s*$/i;
   function parse(body, opts) {
     if (!(opts && opts.track) && hasChanges(body)) body = accept(body);
     const out = [];
@@ -39,6 +41,7 @@
       if (!line.trim()) continue;
       let m;
       if (BREAK_RE.test(line)) { out.push({ kind: 'break', text: '', at }); continue; }
+      if ((m = PIC_RE.exec(line))) { out.push({ kind: 'pic', name: m[1].trim(), caption: (m[2] || '').trim(), text: (m[2] || '').trim(), at }); continue; }
       if ((m = HEAD_RE.exec(line))) { out.push({ kind: m[1].length === 1 ? 'h1' : 'h2', text: m[2].trim(), at: at + m[1].length + 1 }); continue; }
       if ((m = QUOTE_RE.exec(line))) { out.push({ kind: 'quote', text: m[1].trim(), at: at + line.indexOf(m[1]) }); continue; }
       if ((m = BULLET_RE.exec(line))) {
@@ -203,5 +206,5 @@
     return Math.max(1, Math.floor(contentPt / (s.size * 1.15 * s.spacing)));
   }
 
-  self.Fmt = { THEMES, ORNAMENTS, ORNAMENT_LABELS, LABELS, chapterLabel, ornament, chapterNumbers, opening, numberWord, roman, BULLETS, parse, runs, hasChanges, accept, reject, CHANGE_RE, PAGES, FONTS, SPACING, DEFAULTS, settings, linesPerPage, gutterFor, estimatePages, details, copyrightLines, backMatter };
+  self.Fmt = { PIC_RE, THEMES, ORNAMENTS, ORNAMENT_LABELS, LABELS, chapterLabel, ornament, chapterNumbers, opening, numberWord, roman, BULLETS, parse, runs, hasChanges, accept, reject, CHANGE_RE, PAGES, FONTS, SPACING, DEFAULTS, settings, linesPerPage, gutterFor, estimatePages, details, copyrightLines, backMatter };
 })();
