@@ -470,6 +470,7 @@
       { label: 'Revision report', sub: 'Pacing, sentence lengths, most-used words, repeated phrases, clichés, chapter by chapter', icon: 'check', value: 'report' },
       { label: 'Cover size', sub: 'Spine width and full cover size for a paperback, plus a template', icon: 'image', value: 'cover' },
       { label: 'Audiobook', sub: 'Each chapter as a sound file in the phone app\'s voice, or a narration script', icon: 'play', value: 'audio' },
+      ...(window.FABLE_BOOK_LINKS || []).map((x, i) => ({ label: x.label, sub: x.sub, icon: x.icon || 'send', value: 'link:' + i })),
       ...(window.FABLE_SHARE ? [{ label: 'Share a reading link', sub: 'A private link anyone can open to read the book. Update it or stop sharing any time', icon: 'send', value: 'share' }] : []),
       { label: 'Add a part', sub: 'A "Part One" title page at the end; move it where it goes', icon: 'book', value: 'part' },
       { label: 'Story timeline', sub: 'What happens when, in order', icon: 'timeline', value: 'timeline' },
@@ -508,6 +509,9 @@
       coverCalculator(b.id);
     } else if (v === 'audio') {
       audiobook(b.id);
+    } else if (String(v).startsWith('link:')) {
+      const L = (window.FABLE_BOOK_LINKS || [])[+String(v).slice(5)];
+      if (L) await L.run(b.id);
     } else if (v === 'share') {
       shareBook(b.id);
     } else if (v === 'part') {
@@ -5766,6 +5770,8 @@
   let wasWide = isWide();
   window.addEventListener('resize', debounce(() => { if (isWide() !== wasWide) { wasWide = isWide(); route(); } }, 250));
   showLock();
+  // For the website's links to its other studios (site.js): the app's own dialogs and messages.
+  window.FableUI = { h, openDialog, toast, hideToast, route };
   route();
   if (self.FableAI) FableAI.finishOpenRouter().then((ok) => { if (ok) toast('AI help is connected through OpenRouter.'); }).catch((e) => toast(e.message));
   setTimeout(() => checkUpdate(false), 8000);
