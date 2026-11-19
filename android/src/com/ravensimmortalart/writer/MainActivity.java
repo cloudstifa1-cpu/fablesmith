@@ -37,7 +37,6 @@ public class MainActivity extends Activity {
     // Read aloud: the phone's own text-to-speech voice.
     private android.speech.tts.TextToSpeech tts;
     private boolean ttsReady = false;
-    private final java.util.ArrayList<Object[]> ttsWaiting = new java.util.ArrayList<>();
 
     private WebView web;
     private Dictation dictation; // talk to type
@@ -167,33 +166,157 @@ public class MainActivity extends Activity {
         return out.toByteArray();
     }
 
-    private void speakNow(final int id, final String text, final float rate) {
-        if (tts == null) {
-            ttsWaiting.add(new Object[]{id, text, rate});
-            tts = new android.speech.tts.TextToSpeech(this, new android.speech.tts.TextToSpeech.OnInitListener() {
-                @Override public void onInit(int status) {
-                    if (status != android.speech.tts.TextToSpeech.SUCCESS) {
-                        for (Object[] w : ttsWaiting) callJs((Integer) w[0], false, "This phone has no reading voice set up. Look in Settings › Text-to-speech.");
-                        ttsWaiting.clear(); tts = null; return;
-                    }
-                    ttsReady = true;
-                    tts.setOnUtteranceProgressListener(new android.speech.tts.UtteranceProgressListener() {
-                        @Override public void onStart(String u) { }
-                        @Override public void onDone(String u) { try { callJs(Integer.parseInt(u), true, ""); } catch (Exception ignored) { } }
-                        @Override public void onError(String u) { try { callJs(Integer.parseInt(u), false, "The voice stopped."); } catch (Exception ignored) { } }
-                        @Override public void onStop(String u, boolean interrupted) { try { callJs(Integer.parseInt(u), true, "stopped"); } catch (Exception ignored) { } }
-                    });
-                    java.util.ArrayList<Object[]> w = new java.util.ArrayList<>(ttsWaiting);
-                    ttsWaiting.clear();
-                    for (Object[] x : w) speakNow((Integer) x[0], (String) x[1], (Float) x[2]);
+    // Starts the phone's voice once; jobs waiting for it run when it's ready (or fail with a plain message).
+    private final java.util.ArrayList<Runnable[]> ttsJobs = new java.util.ArrayList<>();
+    private void whenTts(Runnable ok, Runnable fail) {
+        if (tts != null && ttsReady) { ok.run(); return; }
+        ttsJobs.add(new Runnable[]{ok, fail});
+        if (tts != null) return;
+        tts = new android.speech.tts.TextToSpeech(this, new android.speech.tts.TextToSpeech.OnInitListener() {
+            @Override public void onInit(int status) {
+                java.util.ArrayList<Runnable[]> jobs = new java.util.ArrayList<>(ttsJobs);
+                ttsJobs.clear();
+                if (status != android.speech.tts.TextToSpeech.SUCCESS) {
+                    tts = null;
+                    for (Runnable[] j : jobs) j[1].run();
+                    return;
                 }
-            });
-            return;
+                ttsReady = true;
+                tts.setOnUtteranceProgressListener(new android.speech.tts.UtteranceProgressListener() {
+                    @Override public void onStart(String u) { }
+                    @Override public void onDone(String u) { if (u.startsWith("f:")) audioPartDone(u, true); else try { callJs(Integer.parseInt(u), true, ""); } catch (Exception ignored) { } }
+                    @Override public void onError(String u) { if (u.startsWith("f:")) audioPartDone(u, false); else try { callJs(Integer.parseInt(u), false, "The voice stopped."); } catch (Exception ignored) { } }
+                    @Override public void onStop(String u, boolean interrupted) { if (!u.startsWith("f:")) try { callJs(Integer.parseInt(u), true, "stopped"); } catch (Exception ignored) { } }
+                });
+                for (Runnable[] j : jobs) j[0].run();
+            }
+        });
+    }
+    private static final String NO_VOICE = "This phone has no reading voice set up. Look in Settings › Text-to-speech.";
+
+    private void speakNow(final int id, final String text, final float rate) {
+        if (audioId != 0) { callJs(id, false, "The voice is busy making the audiobook."); return; }
+        whenTts(new Runnable() { public void run() {
+            tts.setSpeechRate(rate <= 0 ? 1f : rate);
+            tts.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, new Bundle(), String.valueOf(id));
+        }}, new Runnable() { public void run() { callJs(id, false, NO_VOICE); } });
+    }
+
+    // ---- Audiobook: each chapter recorded with the phone's voice into one .wav file in Downloads ----
+    private static final String AUDIO_DIR = "Fablesmith audiobook";
+    private int audioId = 0, audioIdx = 0, audioRun = 0;
+    private String[] audioParts;
+    private final java.util.ArrayList<java.io.File> audioFiles = new java.util.ArrayList<>();
+    private String audioFolder, audioName;
+    private float audioRate = 1f;
+
+    private void audioStart(int id, String folder, String name, String partsJson, float rate) {
+        if (audioId != 0) { callJs(id, false, "An audiobook is already being made."); return; }
+        try {
+            org.json.JSONArray a = new org.json.JSONArray(partsJson);
+            audioParts = new String[a.length()];
+            for (int i = 0; i < a.length(); i++) audioParts[i] = a.getString(i);
+        } catch (Exception e) { callJs(id, false, "Couldn't read the chapter."); return; }
+        if (audioParts.length == 0) { callJs(id, false, "This chapter has nothing to read."); return; }
+        audioId = id; audioIdx = 0; audioRun++; audioFolder = folder; audioName = name; audioRate = rate <= 0 ? 1f : rate;
+        audioFiles.clear();
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        whenTts(new Runnable() { public void run() { audioNext(); } }, new Runnable() { public void run() { audioFinish(false, NO_VOICE); } });
+    }
+    private void audioNext() {
+        if (audioId == 0) return;
+        if (audioIdx >= audioParts.length) { audioJoin(); return; }
+        java.io.File f = new java.io.File(getCacheDir(), "audio-" + audioRun + "-" + audioIdx + ".wav");
+        audioFiles.add(f);
+        tts.setSpeechRate(audioRate);
+        int r = tts.synthesizeToFile(audioParts[audioIdx], new Bundle(), f, "f:" + audioRun + ":" + audioIdx);
+        if (r != android.speech.tts.TextToSpeech.SUCCESS) audioFinish(false, "The phone's voice couldn't record this chapter.");
+    }
+    private void audioPartDone(final String u, final boolean ok) {
+        runOnUiThread(new Runnable() { public void run() {
+            if (audioId == 0 || !u.startsWith("f:" + audioRun + ":")) return; // an old, stopped recording
+            if (!ok) { audioFinish(false, "The phone's voice stopped while recording."); return; }
+            audioIdx++;
+            audioNext();
+        }});
+    }
+    private void audioJoin() {
+        final java.util.ArrayList<java.io.File> files = new java.util.ArrayList<>(audioFiles);
+        final String folder = audioFolder, name = audioName;
+        final int run = audioRun;
+        background(new Runnable() { public void run() {
+            try {
+                byte[] wav = joinWav(files);
+                final String place = writeAudio(folder, name, wav);
+                runOnUiThread(new Runnable() { public void run() { if (run == audioRun) audioFinish(true, place); } });
+            } catch (final Exception e) {
+                runOnUiThread(new Runnable() { public void run() { if (run == audioRun) audioFinish(false, "Couldn't save the sound file: " + e.getMessage()); } });
+            }
+        }});
+    }
+    private void audioFinish(boolean ok, String msg) {
+        int id = audioId;
+        audioId = 0;
+        for (java.io.File f : audioFiles) f.delete();
+        audioFiles.clear();
+        getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (id != 0) callJs(id, ok, msg);
+    }
+
+    // Puts the recorded pieces (all the same voice and format) into one .wav file.
+    private static byte[] joinWav(java.util.List<java.io.File> files) throws Exception {
+        byte[] fmt = null;
+        java.io.ByteArrayOutputStream data = new java.io.ByteArrayOutputStream();
+        for (java.io.File f : files) {
+            byte[] b;
+            try (java.io.FileInputStream in = new java.io.FileInputStream(f)) { b = readAll(in); }
+            if (b.length < 12 || b[0] != 'R' || b[1] != 'I' || b[2] != 'F' || b[3] != 'F') throw new Exception("the voice didn't make a .wav file");
+            int p = 12;
+            while (p + 8 <= b.length) {
+                String tag = new String(b, p, 4, StandardCharsets.US_ASCII);
+                int len = (b[p + 4] & 255) | (b[p + 5] & 255) << 8 | (b[p + 6] & 255) << 16 | (b[p + 7] & 255) << 24;
+                if (len < 0 || p + 8 + len > b.length) len = b.length - p - 8; // some voices leave the length unset
+                if (tag.equals("fmt ") && fmt == null) fmt = java.util.Arrays.copyOfRange(b, p + 8, p + 8 + len);
+                if (tag.equals("data")) data.write(b, p + 8, len);
+                p += 8 + len + (len & 1);
+            }
         }
-        if (!ttsReady) { ttsWaiting.add(new Object[]{id, text, rate}); return; }
-        tts.setSpeechRate(rate <= 0 ? 1f : rate);
-        Bundle b = new Bundle();
-        tts.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, b, String.valueOf(id));
+        if (fmt == null) throw new Exception("the voice didn't make a .wav file");
+        byte[] d = data.toByteArray();
+        java.nio.ByteBuffer out = java.nio.ByteBuffer.allocate(12 + 8 + fmt.length + 8 + d.length).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        out.put("RIFF".getBytes(StandardCharsets.US_ASCII)).putInt(4 + 8 + fmt.length + 8 + d.length).put("WAVE".getBytes(StandardCharsets.US_ASCII));
+        out.put("fmt ".getBytes(StandardCharsets.US_ASCII)).putInt(fmt.length).put(fmt);
+        out.put("data".getBytes(StandardCharsets.US_ASCII)).putInt(d.length).put(d);
+        return out.array();
+    }
+
+    private String writeAudio(String folder, String name, byte[] data) throws Exception {
+        String sub = folder.replaceAll("[\\\\/:*?\"<>|]+", " ").trim();
+        if (sub.isEmpty()) sub = "Book";
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            android.content.ContentResolver cr = getContentResolver();
+            Uri col = android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI;
+            String rel = android.os.Environment.DIRECTORY_DOWNLOADS + "/" + AUDIO_DIR + "/" + sub + "/";
+            Uri target = null;
+            try (android.database.Cursor c = cr.query(col, new String[]{android.provider.MediaStore.MediaColumns._ID},
+                    android.provider.MediaStore.MediaColumns.RELATIVE_PATH + "=? AND " + android.provider.MediaStore.MediaColumns.DISPLAY_NAME + "=?", new String[]{rel, name}, null)) {
+                if (c != null && c.moveToFirst()) target = android.content.ContentUris.withAppendedId(col, c.getLong(0));
+            }
+            if (target == null) {
+                android.content.ContentValues v = new android.content.ContentValues();
+                v.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name);
+                v.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "audio/wav");
+                v.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, rel);
+                target = cr.insert(col, v);
+            }
+            if (target == null) throw new Exception("no room in Downloads");
+            try (OutputStream out = cr.openOutputStream(target, "wt")) { out.write(data); }
+            return "Downloads › " + AUDIO_DIR + " › " + sub;
+        }
+        java.io.File dir = new java.io.File(getExternalFilesDir(null), AUDIO_DIR + "/" + sub);
+        dir.mkdirs();
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(new java.io.File(dir, name))) { out.write(data); }
+        return dir.getAbsolutePath();
     }
 
     @Override
@@ -272,9 +395,25 @@ public class MainActivity extends Activity {
             runOnUiThread(new Runnable() { @Override public void run() { speakNow(id, text, rate); } });
         }
 
+        /** Record one chapter (its text in pieces, as a JSON list) to a .wav file; answers with where it went. */
+        @JavascriptInterface
+        public void audioChapter(final int id, final String folder, final String name, final String partsJson, final float rate) {
+            runOnUiThread(new Runnable() { @Override public void run() { audioStart(id, folder, name, partsJson, rate); } });
+        }
+
+        @JavascriptInterface
+        public void audioStop() {
+            runOnUiThread(new Runnable() { @Override public void run() {
+                if (audioId == 0) return;
+                audioRun++;
+                if (tts != null) tts.stop();
+                audioFinish(false, "stopped");
+            }});
+        }
+
         @JavascriptInterface
         public void stopSpeaking() {
-            runOnUiThread(new Runnable() { @Override public void run() { ttsWaiting.clear(); if (tts != null) tts.stop(); } });
+            runOnUiThread(new Runnable() { @Override public void run() { if (tts != null && audioId == 0) tts.stop(); } });
         }
 
         @JavascriptInterface

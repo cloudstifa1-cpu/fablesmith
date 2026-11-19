@@ -467,6 +467,7 @@
       { label: 'Word goal and finish date', icon: 'target', value: 'goal' },
       { label: 'Outline board', sub: 'A card per chapter and scene: summary, status, drag to reorder', icon: 'board', value: 'board' },
       { label: 'Cover size', sub: 'Spine width and full cover size for a paperback, plus a template', icon: 'image', value: 'cover' },
+      { label: 'Audiobook', sub: 'Each chapter as a sound file in the phone app\'s voice, or a narration script', icon: 'play', value: 'audio' },
       { label: 'Add a part', sub: 'A "Part One" title page at the end; move it where it goes', icon: 'book', value: 'part' },
       { label: 'Story timeline', sub: 'What happens when, in order', icon: 'timeline', value: 'timeline' },
       { label: 'Preview as ebook', sub: 'See it the way an e-reader shows it', icon: 'book', value: 'ebookview' },
@@ -500,6 +501,8 @@
       nav('#/board/' + encodeURIComponent(b.id));
     } else if (v === 'cover') {
       coverCalculator(b.id);
+    } else if (v === 'audio') {
+      audiobook(b.id);
     } else if (v === 'part') {
       const all = await DB.listChapters(b.id);
       const t = await askText({ title: 'New part', value: 'Part ' + (all.filter((x) => x.part).length + 1), placeholder: 'e.g. Part One: The Fall' });
@@ -4701,6 +4704,108 @@
         out,
         h('div', { class: 'btns' }, h('button', { class: 'btn secondary', onclick: tpl }, 'Download a cover template'), h('button', { class: 'btn', onclick: () => done(null) }, 'Done'))];
     });
+  }
+
+  // ---- Audiobook draft: what a narrator reads, one file per chapter ----
+  // Text a voice can read: no picture lines, footnote marks or formatting; scene breaks become a pause.
+  const narrationText = (t) => speakable(String(t || '').split('\n').filter((l) => !Fmt.PIC_RE.test(l)).join('\n')
+    .replace(Fmt.FN_RE, '').replace(/^\s*(\*\s*){3,}\s*$|^\s*#\s*$/gm, '\n')).replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+  // Pieces short enough for the phone's voice (it takes about 4,000 letters at a time), split between sentences.
+  function narrationPieces(text, max = 3000) {
+    const out = []; let cur = '';
+    const add = (s) => { if (cur && cur.length + s.length + 1 > max) { out.push(cur.trim()); cur = ''; } cur += (cur ? ' ' : '') + s; };
+    for (const para of text.split(/\n\s*\n/)) {
+      for (const sen of para.match(/[^.!?…]+[.!?…]+["”’')\]]*|[^.!?…]+$/g) || []) {
+        let x = sen.trim();
+        while (x.length > max) { const cut = x.lastIndexOf(' ', max) > 0 ? x.lastIndexOf(' ', max) : max; add(x.slice(0, cut)); x = x.slice(cut).trim(); }
+        if (x) add(x);
+      }
+      if (cur) cur += '\n\n';
+    }
+    if (cur.trim()) out.push(cur.trim());
+    return out;
+  }
+  // The whole book as tracks: opening credits, parts, chapters, closing credits.
+  function audiobookTracks(book, chapters, narrator) {
+    const s = Fmt.settings(book), d = Fmt.details(book), nums = Fmt.chapterNumbers(chapters);
+    const by = d.author ? ' Written by ' + d.author + '.' : '';
+    const tracks = [{ title: 'Opening credits', text: book.title + (d.subtitle ? ': ' + d.subtitle : '') + '.' + by + (narrator ? ' Narrated by ' + narrator + '.' : '') }];
+    for (const c of chapters) {
+      const n = nums.get(c.id);
+      const head = c.part ? (c.title || 'Part') : [n ? 'Chapter ' + Fmt.numberWord(n) : '', c.title && !/^chapter\s+\S+$/i.test(c.title) ? c.title : ''].filter(Boolean).join('. ');
+      const body = c.part ? '' : narrationText(c.body);
+      if (!body && !c.part) continue;
+      tracks.push({ title: c.part ? (c.title || 'Part') : n ? (c.title && !/^chapter\b/i.test(c.title) ? 'Chapter ' + n + ' - ' + c.title : c.title || 'Chapter ' + n) : c.title || 'Chapter', text: (head ? head + '.\n\n' : '') + body });
+    }
+    tracks.push({ title: 'Closing credits', text: 'The end. You have been listening to ' + book.title + '.' + by + (narrator ? ' Narrated by ' + narrator + '.' : '') });
+    const pad = String(tracks.length - 1).length < 2 ? 2 : String(tracks.length - 1).length;
+    tracks.forEach((t, i) => { t.file = String(i).padStart(pad, '0') + ' ' + safeName(t.title).replace(/-+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60) + '.wav'; t.words = (t.text.match(/\S+/g) || []).length; });
+    return tracks;
+  }
+  const hoursMins = (min) => { min = Math.max(1, Math.round(min)); return min < 60 ? min + ' min' : Math.floor(min / 60) + ' h ' + (min % 60) + ' min'; };
+  async function audiobook(bookId) {
+    const book = await DB.getBook(bookId);
+    const chapters = await DB.bookChapters(book.id);
+    const canRecord = !!(self.AndroidApp && AndroidApp.audioChapter && Sync && Sync.call);
+    const saved = (await DB.getSetting('audiobook')) || {};
+    await openDialog((done) => {
+      const narrator = h('input', { class: 'field', value: saved.narrator || '', placeholder: 'Leave empty to skip', 'aria-label': 'Narrated by' });
+      const speed = h('select', { class: 'field', 'aria-label': 'Speed' }, ...[0.8, 0.9, 1, 1.1, 1.2].map((r) => h('option', { value: String(r) }, r === 1 ? 'Normal' : r < 1 ? 'Slower (' + r + ')' : 'Faster (' + r + ')')));
+      speed.value = String(saved.rate || 1);
+      const info = h('div', { class: 'cover-out' }), status = h('p', { class: 'audio-status', role: 'status' });
+      let stopping = false, busy = false;
+      const tracks = () => audiobookTracks(book, chapters, narrator.value.trim());
+      const keep = () => DB.setSetting('audiobook', { narrator: narrator.value.trim(), rate: parseFloat(speed.value) || 1 });
+      const show = () => {
+        const t = tracks(), words = t.reduce((n, x) => n + x.words, 0), rate = parseFloat(speed.value) || 1;
+        const row = (k, v) => h('div', { class: 'cover-row' }, h('span', null, k), h('b', null, v));
+        info.replaceChildren(row('Sound files', String(t.length) + ' (credits + ' + (t.length - 2) + ')'), row('Words read', words.toLocaleString()),
+          row('Listening time, about', hoursMins(words / (155 * rate))));
+      };
+      narrator.oninput = show; speed.onchange = show; show();
+      const script = async () => {
+        await keep();
+        const t = tracks();
+        const txt = book.title + ' — narration script\n' + '='.repeat(40) + '\n\n' + t.map((x) => '[' + x.file.replace(/\.wav$/, '') + ']  (' + x.words.toLocaleString() + ' words, about ' + hoursMins(x.words / 155) + ')\n\n' + x.text).join('\n\n\n') + '\n';
+        download(safeName(book.title) + ' - narration script.txt', txt, 'text/plain');
+      };
+      const sample = async () => {
+        const t = tracks(); const x = t[1] || t[0];
+        try { await Speech.say(narrationPieces(x.text, 600)[0] || x.text, parseFloat(speed.value) || 1); } catch (e) { toast(e.message); }
+      };
+      const stopBtn = h('button', { class: 'btn secondary', style: 'display:none', onclick: () => { stopping = true; AndroidApp.audioStop(); status.textContent = 'Stopping…'; } }, 'Stop');
+      const makeBtn = h('button', { class: 'btn', onclick: async () => {
+        if (busy) return;
+        await keep();
+        const t = tracks(), rate = parseFloat(speed.value) || 1;
+        busy = true; stopping = false; makeBtn.disabled = true; stopBtn.style.display = '';
+        let place = '', made = 0;
+        try {
+          for (let i = 0; i < t.length && !stopping; i++) {
+            status.textContent = 'Recording ' + (i + 1) + ' of ' + t.length + ': ' + t[i].title + '… Keep FableSmith open.';
+            place = await Sync.call('audioChapter', book.title, t[i].file, JSON.stringify(narrationPieces(t[i].text)), rate);
+            made++;
+          }
+          status.textContent = stopping ? 'Stopped after ' + made + ' of ' + t.length + ' files. They are in ' + (place || 'Downloads') + '.'
+            : 'Done: ' + made + ' sound files in ' + place + '.';
+        } catch (e) {
+          status.textContent = e.message === 'stopped' ? 'Stopped after ' + made + ' of ' + t.length + ' files.' + (place ? ' They are in ' + place + '.' : '') : 'Stopped: ' + e.message;
+        } finally { busy = false; makeBtn.disabled = false; stopBtn.style.display = 'none'; }
+      } }, 'Make the sound files');
+      return [h('h2', null, 'Audiobook'),
+        h('p', null, canRecord ? 'Records every chapter with this phone\'s own reading voice, one .wav file each, saved in Downloads › Fablesmith audiobook. Free, and nothing leaves your phone.'
+          : 'Recording the voice to sound files works in the FableSmith phone app (Book menu → Audiobook). Here you can download the narration script: every chapter cleaned up and ready to read aloud, with credits and times.'),
+        h('p', null, 'This is a draft to listen to and check your book. Audible (ACX) only takes books read by a person; give your narrator the script.'),
+        h('div', { class: 'two' }, h('div', null, h('label', { class: 'lbl' }, 'Narrated by'), narrator), h('div', null, h('label', { class: 'lbl' }, 'Speed'), speed)),
+        info, status,
+        h('div', { class: 'btns' },
+          Speech.available() ? h('button', { class: 'btn secondary', onclick: sample }, 'Listen to a sample') : null,
+          h('button', { class: 'btn secondary', onclick: script }, 'Download the narration script'),
+          canRecord ? makeBtn : null, canRecord ? stopBtn : null,
+          h('button', { class: 'btn', onclick: () => { if (busy) { stopping = true; AndroidApp.audioStop(); } Speech.stop(); done(null); } }, 'Done'))];
+    });
+    if (canRecord) try { AndroidApp.audioStop(); } catch (e) { /* nothing running */ }
+    Speech.stop();
   }
 
   // ---- AI help (the writer's own AI account; see ai.js) ----
