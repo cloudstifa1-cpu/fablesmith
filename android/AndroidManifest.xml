@@ -6,6 +6,14 @@
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
+    <!-- Talk to type: the microphone, and seeing the phone's speech recognizer (Android 11+). -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
+
     <application
         android:label="Fablesmith"
         android:icon="@mipmap/ic_launcher"

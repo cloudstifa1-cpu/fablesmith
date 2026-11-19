@@ -56,6 +56,7 @@
     upc: '<svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg>',
     downc: '<svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>',
     close: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+    mic: '<svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"/></svg>',
     image: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 17l-5-5-9 8"/></svg>',
     spark: '<svg viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg>',
     speaker: '<svg viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10H4z"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></svg>',
@@ -295,6 +296,7 @@
     actionsEl.replaceChildren(...actions.filter(Boolean));
   }
   async function route() {
+    if (self.FableVoice) FableVoice.stop(); // talk to type never keeps listening on another page
     if (leave) { const fn = leave; leave = null; await fn(); }
     const token = ++routeToken;
     const r = parse();
@@ -1007,9 +1009,10 @@
     DB.setSetting('lastChapter', id);
 
     const stateEl = h('span', { class: 'save-state' });
+    const micBtn = self.FableVoice && FableVoice.supported() ? iconBtn('mic', 'Talk to type', () => toggleVoice()) : null;
     setBar({
       title: book.title, back: () => goBack(isArticle(book) ? '#/articles' : bookHash(book.id)),
-      actions: [stateEl,
+      actions: [stateEl, ...(micBtn ? [micBtn] : []),
         iconBtn('pages', 'Page view', () => { pagesFrom = id; nav('#/pages/' + encodeURIComponent(book.id)); }),
         iconBtn('search', 'Find and replace', () => openFind()),
         iconBtn('spark', 'AI help', () => aiMenu()),
@@ -1865,6 +1868,69 @@
           h('div', { class: 'btns' }, h('button', { class: 'btn secondary', onclick: () => done(null) }, 'Close'))];
       });
     }
+    // ---- Talk to type: dictation with spoken punctuation, commands and vault names spelled right ----
+    let voiceBar = null, lastSaid = null; // lastSaid: the last words put in, for "scratch that"
+    async function toggleVoice() {
+      if (FableVoice.listening()) { FableVoice.stop(); return; }
+      const fix = FableVoice.nameFixer(forBook(await DB.listNoteMeta(), book));
+      const lang = (await DB.getSetting('voiceLang')) || '';
+      const live = h('span', { class: 'vb-live' });
+      if (voiceBar) voiceBar.remove();
+      voiceBar = h('div', { class: 'voice-bar', role: 'status' }, h('span', { class: 'vb-dot' }), h('b', null, 'Listening'), live,
+        h('span', { class: 'vb-help' }, 'Say "period", "comma", "question mark", "new paragraph", "quote … end quote", "new scene", "new chapter", "scratch that", "read it back" or "stop listening".'),
+        h('button', { class: 'btn', onclick: () => FableVoice.stop() }, 'Stop'));
+      document.body.append(voiceBar);
+      micBtn.classList.add('on');
+      micBtn.setAttribute('aria-pressed', 'true');
+      FableVoice.start(lang, {
+        partial: (t) => { live.textContent = t ? ' … ' + t : ''; },
+        final: (t) => { live.textContent = ''; said(t, fix); },
+        state: (st) => { if (st === 'off') { if (voiceBar) voiceBar.remove(); voiceBar = null; micBtn.classList.remove('on'); micBtn.setAttribute('aria-pressed', 'false'); } },
+        error: (m) => toast(m),
+      });
+    }
+    function said(t, fix) {
+      const cmd = FableVoice.command(t);
+      if (cmd === 'stop') { FableVoice.stop(); return; }
+      if (cmd === 'scene') { newSceneHere(); return; }
+      if (cmd === 'read') { readBack(); return; }
+      if (cmd === 'chapter') { FableVoice.stop(); voiceChapter(); return; }
+      if (cmd === 'undo') {
+        if (lastSaid && ta.value.slice(lastSaid.s, lastSaid.e) === lastSaid.text) {
+          ta.setRangeText('', lastSaid.s, lastSaid.e, 'end');
+          ta.dispatchEvent(new InputEvent('input', { inputType: 'deleteContentBackward', bubbles: true }));
+          lastSaid = null;
+        } else toast('Nothing to take back.');
+        return;
+      }
+      const s0 = ta.selectionStart, e0 = ta.selectionEnd;
+      const text = FableVoice.shape(t, ta.value.slice(Math.max(0, s0 - 300), s0), fix);
+      if (!text) return;
+      ta.setRangeText(text, s0, e0, 'end');
+      ta.dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: text, bubbles: true }));
+      lastSaid = { s: s0, e: s0 + text.length, text };
+    }
+    // "Read it back": the last two sentences before the cursor, without hearing itself.
+    async function readBack() {
+      const before = ta.value.slice(Math.max(0, ta.selectionStart - 600), ta.selectionStart);
+      const sentences = speakable(before).split(/(?<=[.!?…])\s+/).filter((x) => x.trim());
+      const text = sentences.slice(-2).join(' ');
+      if (!text || !Speech.available()) { toast('Nothing to read yet.'); return; }
+      FableVoice.stop();
+      try { await Speech.say(text); } catch (e) { toast(e.message); }
+      toggleVoice();
+    }
+    // "New chapter": a new chapter right after this one, then the writer taps the microphone again.
+    async function voiceChapter() {
+      await saver.flush();
+      const c = await DB.createChapter(book.id);
+      const ids = (await DB.listChapters(book.id)).map((x) => x.id).filter((x) => x !== c.id);
+      ids.splice(ids.indexOf(id) + 1, 0, c.id);
+      await DB.reorderChapters(book.id, ids);
+      replace(writeHash(c.id));
+      toast('New chapter. Tap the microphone to keep talking.');
+    }
+
     async function aiMenu() {
       const ph = reminderAt(ta.selectionStart);
       const items = [];
@@ -2501,7 +2567,7 @@
     stop() { if (self.AndroidApp && AndroidApp.stopSpeaking) AndroidApp.stopSpeaking(); else if ('speechSynthesis' in self) speechSynthesis.cancel(); },
   };
   // What to say for a stretch of chapter text: no formatting marks or reminders.
-  const speakable = (t) => t.replace(/\[DESCRIBE[^\]]*\]/g, ' ').replace(/\*\*|(^|\s)_|_(?=\s|[.,;:!?]|$)/g, '$1').replace(/^\s*(#{1,2}|>|[•◦▪–➤✓☐☑\-*]|\d{1,3}[.)]|[a-zA-Z][.)])\s+/gm, '').replace(/\*\s*\*\s*\*/g, ' ').trim();
+  const speakable = (t) => t.replace(/^\s*(\*\s*\*\s*\*|-{3,}|#)\s*$/gm, ' ').replace(Fmt.FN_RE, '').replace(/\[DESCRIBE[^\]]*\]/g, ' ').replace(/\*\*|(^|\s)_|_(?=\s|[.,;:!?]|$)/g, '$1').replace(/^\s*(#{1,2}|>|[•◦▪–➤✓☐☑\-*]|\d{1,3}[.)]|[a-zA-Z][.)])\s+/gm, '').replace(/\*\s*\*\s*\*/g, ' ').trim();
 
   // ---- Screenplay editor: one line per element, laid out like a script while you type ----
   const SP_KEYS = { scene: 'Scene', shot: 'Shot', action: 'Action', character: 'Character', paren: '(Paren)', dialogue: 'Dialogue', transition: 'Transition' };

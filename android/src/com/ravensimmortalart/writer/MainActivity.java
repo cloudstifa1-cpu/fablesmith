@@ -40,6 +40,7 @@ public class MainActivity extends Activity {
     private final java.util.ArrayList<Object[]> ttsWaiting = new java.util.ArrayList<>();
 
     private WebView web;
+    private Dictation dictation; // talk to type
     private ValueCallback<Uri[]> pickCallback;
     private byte[] pendingSave;
     private String pendingFile; // a document handed to Fablesmith by another app, as JSON
@@ -72,6 +73,7 @@ public class MainActivity extends Activity {
             }
         } catch (Exception ignored) { }
         web.addJavascriptInterface(new Bridge(), "AndroidApp");
+        dictation = new Dictation(this, web);
 
         web.setWebViewClient(new WebViewClient() {
             @Override
@@ -251,6 +253,17 @@ public class MainActivity extends Activity {
                 try { callJs(id, true, writeBackup(name, text.getBytes(StandardCharsets.UTF_8))); }
                 catch (Exception e) { callJs(id, false, "Backup failed: " + e.getMessage()); }
             }});
+        }
+
+        /** Talk to type: start or stop listening (see Dictation). */
+        @JavascriptInterface
+        public void startDictation(final String lang) {
+            runOnUiThread(new Runnable() { @Override public void run() { dictation.start(lang); } });
+        }
+
+        @JavascriptInterface
+        public void stopDictation() {
+            runOnUiThread(new Runnable() { @Override public void run() { dictation.stop(); } });
         }
 
         /** Speak one piece of text; answers when it's finished (or stopped). */
@@ -512,8 +525,15 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        if (requestCode == Dictation.PERMISSION_REQUEST && dictation != null)
+            dictation.onPermission(results.length > 0 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED);
+    }
+
+    @Override
     protected void onPause() {
         super.onPause();
+        if (dictation != null) dictation.stop(); // never keep listening in the background
         // Make the app save right away when it's put in the background.
         web.evaluateJavascript("document.dispatchEvent(new Event('visibilitychange'));window.dispatchEvent(new Event('pagehide'));", null);
     }

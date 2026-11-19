@@ -985,3 +985,13 @@ dialog.sheet > .review-box .btns { margin: 8px 0 0; }
 ::highlight(fs-fn) { background-color: rgba(90, 140, 230, .18); text-decoration: underline dotted 1.5px; }
 .pv-note { font-size: .82em; text-indent: 0 !important; }
 h4.pv-note { margin-top: 1.4em; border-top: 1px solid currentColor; padding-top: .4em; text-align: left; }
+
+/* Talk to type */
+.voice-bar { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 40; width: min(760px, calc(100vw - 24px));
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 10px 14px; border-radius: 14px;
+  background: var(--card, #222); color: var(--fg); border: 2px solid #d9534f; box-shadow: 0 8px 28px rgba(0,0,0,.35); }
+.voice-bar .vb-dot { width: 12px; height: 12px; border-radius: 50%; background: #e04040; animation: vb-pulse 1.2s ease-in-out infinite; }
+@keyframes vb-pulse { 50% { opacity: .35; transform: scale(.8); } }
+.voice-bar .vb-live { flex: 1; min-width: 6em; font-style: italic; color: var(--fg); }
+.voice-bar .vb-help { flex-basis: 100%; font-size: .85em; color: var(--fg); opacity: .9; order: 5; }
+.icon-btn.on { background: #d9534f; color: #fff; border-radius: 50%; }
