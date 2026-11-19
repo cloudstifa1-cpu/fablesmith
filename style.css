@@ -979,3 +979,9 @@ dialog.sheet > .review-box .btns { margin: 8px 0 0; }
 .pv-pic-missing { display: flex; align-items: center; justify-content: center; border: 2px dashed #b58a2c; color: #7a5a10; font-size: .85em; padding: 8px; text-align: center; }
 .cover-out { margin: 10px 0; display: flex; flex-direction: column; gap: 6px; }
 .cover-row { display: flex; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--line, rgba(128,128,128,.3)); padding: 4px 0; color: var(--fg); }
+
+/* Footnotes */
+.backdrop mark.fn, .backdrop .fn { background: rgba(90, 140, 230, .16); color: inherit; border-radius: 3px; }
+::highlight(fs-fn) { background-color: rgba(90, 140, 230, .18); text-decoration: underline dotted 1.5px; }
+.pv-note { font-size: .82em; text-indent: 0 !important; }
+h4.pv-note { margin-top: 1.4em; border-top: 1px solid currentColor; padding-top: .4em; text-align: left; }

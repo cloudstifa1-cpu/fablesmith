@@ -26,6 +26,9 @@
     const wrap = (inner) => '<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="' + lang + '" lang="' + lang + '">\n' +
       '<head><meta charset="utf-8"/><title>' + xesc(title) + '</title><link rel="stylesheet" type="text/css" href="style.css"/></head>\n<body>' + inner + '</body></html>\n';
     if (d.part) return wrap('<section epub:type="part" class="part t-' + d.theme + '"><h1>' + xesc(title) + '</h1></section>');
+    // Footnotes: [^text] becomes a numbered link to a note at the end of the chapter (pop-up notes in most readers).
+    const fx = [];
+    body = String(body || '').replace(Fmt.FN_RE, (m, t) => { fx.push(t.trim()); return '\uE000' + fx.length + '\uE001'; });
     let html = '', first = true, opening = true;
     for (const b of Fmt.parse(body)) {
       if (b.kind === 'h1') html += '<h2>' + inline(b.text) + '</h2>\n';
@@ -50,6 +53,8 @@
       first = b.kind !== 'p' && b.kind !== 'item' && b.kind !== 'quote';
       opening = false;
     }
+    html = html.replace(/\uE000(\d+)\uE001/g, (m, n) => '<a epub:type="noteref" class="noteref" href="#fn-' + n + '" id="fnref-' + n + '"><sup>' + n + '</sup></a>');
+    if (fx.length) html += '<section class="notes" epub:type="footnotes"><h2>Notes</h2>\n' + fx.map((t, i) => '<aside epub:type="footnote" id="fn-' + (i + 1) + '"><p><a href="#fnref-' + (i + 1) + '">' + (i + 1) + '.</a> ' + inline(t) + '</p></aside>').join('\n') + '</section>\n';
     return wrap('<section epub:type="chapter" class="t-' + d.theme + '"><h1>' + (d.label ? '<span class="chlabel">' + xesc(d.label) + '</span>' : '') + xesc(title) + '</h1>\n' + html + '</section>');
   }
 
@@ -71,6 +76,7 @@
     '.t-minimal h1 { font-weight: normal; font-size: 1.15em; margin-top: 5em; }\n' +
     '.part { text-align: center; } .part h1 { margin-top: 40%; font-size: 1.8em; page-break-before: auto; }\n' +
     '.pic { margin: 1em 0; text-align: center; page-break-inside: avoid; } .pic img { max-width: 100%; max-height: 80vh; } .pic figcaption { font-style: italic; font-size: .9em; margin-top: .4em; text-indent: 0; }\n' +
+    '.noteref { text-decoration: none; } .notes { margin-top: 2em; border-top: 1px solid; font-size: .85em; } .notes h2 { font-size: 1em; text-align: left; } .notes p { text-indent: 0; }\n' +
     '.drop { float: left; font-size: 3.2em; line-height: .9; margin: .05em .08em 0 0; } .sc { font-variant: small-caps; letter-spacing: .04em; }\n';
 
   const page = (title, cls, inner, type) => '<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="en" lang="en"><head><meta charset="utf-8"/><title>' + xesc(title) + '</title><link rel="stylesheet" type="text/css" href="style.css"/></head><body' + (type ? ' epub:type="' + type + '"' : '') + '><div class="' + cls + '">' + inner + '</div></body></html>\n';

@@ -29,6 +29,16 @@
   // ...or every suggested change turned down.
   const reject = (t) => String(t || '').replace(CHANGE_RE, (m, a, d) => (d != null ? d : ''));
 
+  // Footnotes: [^the note's text] right after the word it belongs to.
+  const FN_RE = /\[\^([^\]]+)\]/g;
+  const SUP = (n) => String(n).split('').map((d) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[d]).join('');
+  // Replace each footnote with mark(n) and collect the notes: { body, notes: [text] }.
+  function footnotes(body, mark) {
+    const notes = [];
+    const out = String(body || '').replace(FN_RE, (m, t) => { notes.push(t.trim()); return (mark || SUP)(notes.length); });
+    return { body: out, notes };
+  }
+
   // A picture on its own line: [PICTURE: name of a vault entry with a picture | optional caption]
   const PIC_RE = /^\s*\[PICTURE:\s*([^\]|]+?)\s*(?:\|\s*([^\]]*?))?\s*\]\s*$/i;
   function parse(body, opts) {
@@ -206,5 +216,5 @@
     return Math.max(1, Math.floor(contentPt / (s.size * 1.15 * s.spacing)));
   }
 
-  self.Fmt = { PIC_RE, THEMES, ORNAMENTS, ORNAMENT_LABELS, LABELS, chapterLabel, ornament, chapterNumbers, opening, numberWord, roman, BULLETS, parse, runs, hasChanges, accept, reject, CHANGE_RE, PAGES, FONTS, SPACING, DEFAULTS, settings, linesPerPage, gutterFor, estimatePages, details, copyrightLines, backMatter };
+  self.Fmt = { FN_RE, footnotes, SUP, PIC_RE, THEMES, ORNAMENTS, ORNAMENT_LABELS, LABELS, chapterLabel, ornament, chapterNumbers, opening, numberWord, roman, BULLETS, parse, runs, hasChanges, accept, reject, CHANGE_RE, PAGES, FONTS, SPACING, DEFAULTS, settings, linesPerPage, gutterFor, estimatePages, details, copyrightLines, backMatter };
 })();

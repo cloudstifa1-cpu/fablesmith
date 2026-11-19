@@ -1230,6 +1230,8 @@
       Links.PH_RE.lastIndex = 0;
       let m;
       while ((m = Links.PH_RE.exec(t))) marks.push({ s: m.index, e: m.index + m[0].length, cls: 'ph', ph: m.index });
+      const fnRe = new RegExp(Fmt.FN_RE.source, 'g');
+      while ((m = fnRe.exec(t))) marks.push({ s: m.index, e: m.index + m[0].length, cls: 'fn' });
       for (const f of formatMarks(t)) marks.push(f);
       if (checks) for (const x of Revise.find(t, checks.kinds)) marks.push({ s: x.s, e: x.e, cls: 'rv rv-' + x.kind });
       // Described passages: a different underline, around (not over) links and markings inside them.
@@ -1465,6 +1467,7 @@
         { label: 'Subheading', icon: 'format', value: 'h2' },
         { label: 'Block quote', icon: 'format', value: 'quote' },
         { label: 'Scene break  * * *', icon: 'format', value: 'break' },
+        { label: 'Footnote…', sub: 'A note at the bottom of the page in Word, and at the chapter\'s end in PDF and ebooks', icon: 'format', value: 'footnote' },
         { label: 'Picture…', sub: 'A map, drawing or photo on its own line, with a caption', icon: 'image', value: 'picture' },
         { sep: true },
         { label: 'Bold', sub: 'Select words first', icon: 'format', value: 'bold' },
@@ -1473,6 +1476,18 @@
       ]);
       if (!v) return;
       if (v === 'picture') { insertPicture(s0); return; }
+      if (v === 'footnote') {
+        const t = await askText({ title: 'Footnote', placeholder: 'The note', ok: 'Add footnote' });
+        if (!t || !t.trim()) return;
+        // After the word the cursor is in (or the selection), with no space before it.
+        const v0 = ta.value; let at = Math.max(s0, e0);
+        while (at < v0.length && /[\w'’]/.test(v0[at])) at++;
+        const ins = '[^' + t.trim().replace(/\]/g, ')') + ']';
+        ta.focus();
+        ta.setRangeText(ins, at, at, 'end');
+        ta.dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: ins, bubbles: true }));
+        return;
+      }
       let kind = v;
       if (v === 'bullets') {
         kind = await actionSheet('Bullet style', ['◦', '▪', '–', '➤', '✓', '☐', '☑'].map((b) => ({ label: b + '  item', icon: 'format', value: 'b:' + b })));
@@ -3270,7 +3285,7 @@
       }
       const tag = b.kind === 'h1' ? 'h3' : b.kind === 'h2' ? 'h4' : b.kind === 'quote' ? 'blockquote' : 'p';
       const at = rawAt(b, from);
-      const n = h(tag, { class: 'pv-' + b.kind + (cont ? ' cont' : '') + (b.first ? ' first' : ''), 'data-ch': chId, 'data-at': at, 'data-len': Math.max(0, rawAt(b, to) - at) || b.text.length });
+      const n = h(tag, { class: 'pv-' + b.kind + (cont ? ' cont' : '') + (b.first ? ' first' : '') + (b.note ? ' pv-note' : ''), 'data-ch': chId, 'data-at': at, 'data-len': Math.max(0, rawAt(b, to) - at) || b.text.length });
       if (b.kind === 'item') { n.style.paddingLeft = (b.level + 1) * 0.375 + 'in'; if (!cont) n.append(h('span', { class: 'pv-mark' }, b.mark)); }
       let p = 0;
       for (const r of b.runs) {
@@ -3386,11 +3401,16 @@
           }
         });
         let first = true, opening = !article;
-        for (const b of Fmt.parse(c.body)) {
+        const fx = Fmt.footnotes(c.body); // footnotes: small raised numbers, the notes at the chapter's end
+        for (const b of Fmt.parse(fx.body)) {
           const blk = Object.assign({}, b, { runs: b.kind === 'break' ? [{ t: Fmt.ornament(s) }] : b.kind === 'pic' ? [{ t: ' ' }] : Fmt.runs(b.text), first: first && b.kind === 'p', opening: opening && b.kind === 'p' });
           opening = false;
           first = b.kind !== 'p' && b.kind !== 'item' && b.kind !== 'quote';
           q.push(() => add(blk, c.id));
+        }
+        if (fx.notes.length) {
+          q.push(() => add({ kind: 'h2', text: 'Notes', at: 0, runs: [{ t: 'Notes' }], note: true }, c.id));
+          fx.notes.forEach((t, i) => { const runs = [{ t: Fmt.SUP(i + 1) + ' ' }].concat(Fmt.runs(t)); q.push(() => add({ kind: 'p', text: t, at: 0, runs, first: true, note: true }, c.id)); });
         }
       });
       return q;

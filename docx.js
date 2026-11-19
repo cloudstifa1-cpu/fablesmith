@@ -60,6 +60,8 @@
       const fmt = r.b || r.i ? '<w:rPr>' + (r.b ? '<w:b/>' : '') + (r.i ? '<w:i/>' : '') + '</w:rPr>' : '';
       const one = (t) => {
         if (!t) return '';
+        // Footnote marks (made by fnTokens) become real Word footnotes.
+        if (!r.del && /\u0001\d+\u0002/.test(t)) return t.split(/(\u0001\d+\u0002)/).map((part) => { const m = /^\u0001(\d+)\u0002$/.exec(part); return m ? '<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteReference w:id="' + m[1] + '"/></w:r>' : one(part); }).join('');
         if (r.del) return '<w:del w:id="' + (review.rev++) + '" w:author="' + esc(review.author) + '" w:date="' + review.date + '"><w:r>' + fmt + '<w:delText xml:space="preserve">' + esc(t) + '</w:delText></w:r></w:del>';
         const run = '<w:r>' + fmt + '<w:t xml:space="preserve">' + esc(t) + '</w:t></w:r>';
         return r.ins ? '<w:ins w:id="' + (review.rev++) + '" w:author="' + esc(review.author) + '" w:date="' + review.date + '">' + run + '</w:ins>' : run;
@@ -126,6 +128,16 @@
   }
 
   const plainRun = (t) => '<w:r><w:t xml:space="preserve">' + esc(t) + '</w:t></w:r>';
+  // Footnotes for the document being made: [^text] -> a token in the text, the text kept here.
+  let fnNotes = [];
+  const fnTokens = (body) => body.replace(Fmt.FN_RE, (m, t) => { fnNotes.push(t.trim()); return '\u0001' + fnNotes.length + '\u0002'; });
+  function footnotesXml() {
+    return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:footnotes ' + W + '>' +
+      '<w:footnote w:type="separator" w:id="-1"><w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:separator/></w:r></w:p></w:footnote>' +
+      '<w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>' +
+      fnNotes.map((t, i) => '<w:footnote w:id="' + (i + 1) + '"><w:p><w:pPr><w:pStyle w:val="FootnoteText"/></w:pPr><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteRef/></w:r>' +
+        plainRun(' ') + runsXml(t) + '</w:p></w:footnote>').join('') + '</w:footnotes>';
+  }
   let ornamentText = '*   *   *'; // the scene break mark from the book design (set per document)
   // Pictures: opts.pics is a Map(lower-case name -> { src (data URL), w, h }); media collects the files.
   let pics = null, media = [], pageWidthIn = 5;
@@ -186,7 +198,7 @@
       if (!article && s.theme === 'fantasy') body += para('ChapterOrnament', plainRun('❦'), label ? '' : newPage);
       if (!article) body += para('Heading1', runsXml(c.title || 'Chapter ' + (i + 1)), label || s.theme === 'fantasy' ? '' : newPage);
       let afterBreak = true, opening = !article;
-      for (const b of Fmt.parse(markNotes(c.body, review && review.notes && review.notes.get(c.id)), { track: !!review })) {
+      for (const b of Fmt.parse(fnTokens(markNotes(c.body, review && review.notes && review.notes.get(c.id))), { track: !!review })) {
         // First paragraph after a heading or scene break is not indented (book convention).
         const fancy = opening && b.kind === 'p' && !review ? openingXml(b, s) : null;
         body += fancy || (b.kind === 'p' && afterBreak ? para('NoIndent', runsXml(b.text)) : blockXml(b));
@@ -234,6 +246,7 @@
       '<w:style w:type="paragraph" w:styleId="ChapterOrnament"><w:name w:val="Chapter Ornament"/><w:basedOn w:val="Normal"/><w:next w:val="Heading1"/><w:pPr><w:keepNext/><w:jc w:val="center"/><w:ind w:firstLine="0"/><w:spacing w:before="1200" w:after="120"/></w:pPr><w:rPr><w:sz w:val="' + Math.round(sz * 1.5) + '"/></w:rPr></w:style>' +
       '<w:style w:type="paragraph" w:styleId="Picture"><w:name w:val="Picture"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="240" w:after="120" w:line="240" w:lineRule="auto"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr></w:style>' +
       '<w:style w:type="paragraph" w:styleId="Caption"><w:name w:val="caption"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="240"/><w:ind w:firstLine="0"/><w:jc w:val="center"/></w:pPr><w:rPr><w:i/><w:sz w:val="' + Math.round(sz * 0.85) + '"/></w:rPr></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="FootnoteText"><w:name w:val="footnote text"/><w:basedOn w:val="Normal"/><w:pPr><w:spacing w:after="60" w:line="240" w:lineRule="auto"/><w:ind w:firstLine="0"/></w:pPr><w:rPr><w:sz w:val="' + Math.round(sz * 0.8) + '"/></w:rPr></w:style>' +
       '<w:style w:type="paragraph" w:styleId="PartTitle"><w:name w:val="Part Title"/><w:basedOn w:val="Normal"/><w:pPr><w:jc w:val="center"/><w:ind w:firstLine="0"/><w:spacing w:before="4320"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr>' + (s.theme === 'elegant' ? '<w:i/>' : s.theme === 'minimal' ? '' : '<w:b/>') + (s.theme === 'modern' ? '<w:caps/>' : '') + '<w:sz w:val="' + Math.round(sz * 1.8) + '"/></w:rPr></w:style>' +
       '<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:next w:val="NoIndent"/><w:pPr><w:keepNext/><w:ind w:firstLine="0"/><w:spacing w:before="240" w:after="120"/><w:outlineLvl w:val="1"/></w:pPr><w:rPr><w:b/><w:sz w:val="' + Math.round(sz * 1.15) + '"/></w:rPr></w:style>' +
       '<w:style w:type="paragraph" w:styleId="Heading3"><w:name w:val="heading 3"/><w:basedOn w:val="Normal"/><w:next w:val="NoIndent"/><w:pPr><w:keepNext/><w:ind w:firstLine="0"/><w:spacing w:before="240" w:after="120"/><w:outlineLvl w:val="2"/></w:pPr><w:rPr><w:b/><w:i/></w:rPr></w:style>' +
@@ -269,6 +282,7 @@
   function pack(doc, styles, settings, hf, comments) {
     doc = orderPPr(doc); styles = orderPPr(styles);
     const rels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      (fnNotes.length ? '<Relationship Id="rId5" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/>' : '') +
       media.map((f) => '<Relationship Id="' + f.rid + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/' + f.name + '"/>').join('') +
       (comments ? '<Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/>' : '') +
       '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
@@ -276,19 +290,22 @@
       '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/></Relationships>';
     return zip([
       ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="jpeg" ContentType="image/jpeg"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/><Override PartName="/word/' + hf.kind + '1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.' + hf.kind + '+xml"/>' +
+        (fnNotes.length ? '<Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/>' : '') +
         (comments ? '<Override PartName="/word/comments.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"/>' : '') + '</Types>'],
       ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'],
       ['word/_rels/document.xml.rels', rels],
       ['word/document.xml', doc],
       ['word/styles.xml', styles],
-      ['word/settings.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' + settings + '</w:settings>'],
+      ['word/settings.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' + settings +
+        (fnNotes.length ? '<w:footnotePr><w:footnote w:id="-1"/><w:footnote w:id="0"/></w:footnotePr>' : '') + '</w:settings>'],
       ['word/' + hf.kind + '1.xml', hf.xml],
-    ].concat(comments ? [['word/comments.xml', comments]] : []).concat(media.map((f) => ['word/media/' + f.name, f.bytes])));
+    ].concat(comments ? [['word/comments.xml', comments]] : []).concat(fnNotes.length ? [['word/footnotes.xml', orderPPr(footnotesXml())]] : []).concat(media.map((f) => ['word/media/' + f.name, f.bytes])));
   }
 
   // A plain letter or a synopsis: one block of text, Times 12, 1-inch margins, with a heading line.
   function letter(text, opts) {
     opts = opts || {};
+    fnNotes = [];
     const s = Object.assign({}, Fmt.DEFAULTS, { font: 'times', size: 12, spacing: opts.double ? 2 : 1, indent: false, margin: 1, page: 'letter', pageNumbers: false, border: false, print: false });
     let body = '';
     if (opts.header) body += para('NoIndent', plainRun(opts.header), '<w:jc w:val="right"/><w:spacing w:after="240"/>');
@@ -305,7 +322,7 @@
     const s = Fmt.settings(book);
     const r = opts && opts.review;
     review = r ? { author: r.author || 'Author', notes: r.notes || new Map(), rev: 1, comments: [], date: new Date().toISOString().replace(/\.\d+Z$/, 'Z') } : null;
-    pics = (opts && opts.pics) || null; media = [];
+    pics = (opts && opts.pics) || null; media = []; fnNotes = [];
     const P = Fmt.PAGES[s.page] || Fmt.PAGES.letter;
     pageWidthIn = Math.max(2, P.w - 2 * s.margin - (s.print ? 0.5 : 0));
     try {
@@ -320,6 +337,7 @@
   // page but the first, a title page with contact details and word count, chapters starting a
   // third of the way down a new page, and "#" for scene breaks.
   function manuscript(book, chapters, opts) {
+    fnNotes = [];
     const d = Fmt.details(book);
     const author = (opts && opts.author) || d.author || '';
     const surname = author.trim().split(/\s+/).pop() || 'Author';
@@ -347,7 +365,7 @@
       if (article) { if (i > 0 && c.title) body += para('MsCenter', runsXml(c.title), '<w:keepNext/>'); }
       else body += para('MsChapter', runsXml(c.title || 'Chapter ' + (i + 1)), '<w:pageBreakBefore/>');
       let afterBreak = true;
-      for (const b of Fmt.parse(c.body)) {
+      for (const b of Fmt.parse(fnTokens(c.body))) {
         if (b.kind === 'break') { body += para('MsCenter', plainRun('#')); afterBreak = true; continue; }
         if (b.kind === 'pic') { body += para('MsCenter', plainRun('[Picture: ' + b.name + (b.caption ? ' — ' + b.caption : '') + ']')); continue; }
         const text = b.kind === 'item' ? b.mark + ' ' + b.text : b.text.replace(/\[DESCRIBE[^\]]*\]/g, '').trim();
