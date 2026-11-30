@@ -1,0 +1,51 @@
+name: Build APK
+
+# Runs on every push to main, or by hand from the Actions tab ("Run workflow").
+# Tests first; if they pass, builds the APK and puts it on the "latest" release.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-apk
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Basic checks (code parses, links, JSON)
+        run: python3 .github/basic_checks.py
+
+      - name: Install Android build tools
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0" "platforms;android-34" > /dev/null
+
+      - name: Build APK
+        run: |
+          export ANDROID_SDK="$ANDROID_HOME"
+          bash android/build.sh
+
+      - name: Put APK on the "latest" release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest android/build/Writer.apk \
+            --title "Latest build" \
+            --notes "Built from commit ${GITHUB_SHA::7}. Download the APK below and install."
