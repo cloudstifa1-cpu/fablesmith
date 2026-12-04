@@ -416,9 +416,70 @@ test('Picture books: pictures show on the writing page, sizes, a whole page to i
   assert.deepEqual(files.ep, [true, true, true]);
   // the Insert picture box has a Size choice and writes the size into the line
   const sizes = await page.evaluate(() => Object.values(Fmt.PIC_SIZES).map((x) => x.label));
-  assert.deepEqual(sizes, ['Small', 'Medium', 'Large', 'Whole page']);
+  assert.deepEqual(sizes, ['Small', 'Medium', 'Large', 'Whole page', 'Whole page, to the edges']);
   const pages = await page.evaluate(() => Object.keys(Fmt.PAGES));
   for (const k of ['sq85', 'sq8', 'pb810', 'pb108', 'pb118']) assert.ok(pages.includes(k), k);
+  assert.deepEqual(problems, []);
+  await ctx.close();
+});
+
+test('Picture books: pictures to the edges, words over the picture, print bleed', { timeout: 90000 }, async () => {
+  const { ctx, page } = await openSite(b, site.base, { viewport: { width: 1440, height: 900 } });
+  const problems = watch(page, site.base);
+  await openFable(page);
+  const body = 'The owl woke up.\n[PICTURE: Owl | Hoo is there? | whole page, to the edges | words over the picture, at the top]\nShe flew away.\n[PICTURE: Owl | Goodnight. | words over the picture, at the bottom]';
+  const ids = await page.evaluate(async (body) => {
+    const c = document.createElement('canvas'); c.width = 1000; c.height = 500; const g = c.getContext('2d'); g.fillStyle = '#235'; g.fillRect(0, 0, 1000, 500);
+    const bk = await DB.createBook('The Owl'); const B = bk.id || bk; const chs = await DB.listChapters(B);
+    const n = await DB.createNote({ title: 'Owl', type: 'thing' }); await DB.updateNote(n.id, { image: c.toDataURL('image/png') });
+    await DB.updateChapter(chs[0].id, { title: 'One', body });
+    await DB.updateBook(B, { format: { page: 'sq85', view: 'scroll' } });
+    return { B, c: chs[0].id };
+  }, body);
+  const p = await page.evaluate(() => [Fmt.parse('[PICTURE: Owl | Hoo | whole page, to the edges | words over the picture, at the top]')[0], Fmt.picLine('Owl', 'Hi', 'edge', 'bottom'), Fmt.parse('[PICTURE: Owl | | to the edges]')[0]]);
+  assert.deepEqual([p[0].caption, p[0].size, p[0].over], ['Hoo', 'edge', 'top']);
+  assert.equal(p[1], '[PICTURE: Owl | Hi | whole page, to the edges | words over the picture, at the bottom]');
+  assert.equal(p[2].size, 'edge');
+  const look = async () => {
+    await page.goto(site.base + '#/pages/' + encodeURIComponent(ids.B)); await page.reload();
+    await page.waitForSelector('.pv-pic-edge img');
+    return page.evaluate(() => {
+      const fig = document.querySelector('.pv-pic-edge'), pg = fig.closest('.pv-page'), r = pg.getBoundingClientRect(), i = fig.querySelector('img').getBoundingClientRect();
+      const w = fig.querySelector('.pv-over').getBoundingClientRect(), all = [...document.querySelectorAll('.pv-page')], k = all.indexOf(pg);
+      const box = document.querySelector('.pv-picbox'), bi = box && box.querySelector('img').getBoundingClientRect(), bw = box && box.querySelector('.pv-over-bottom').getBoundingClientRect();
+      return { pw: r.width, ph: r.height, cover: Math.abs(i.left - r.left) < 1 && Math.abs(i.top - r.top) < 1 && Math.abs(i.width - r.width) < 1 && Math.abs(i.height - r.height) < 1,
+        top: w.top - r.top < r.height / 3, words: fig.querySelector('.pv-over').textContent, num: getComputedStyle(pg.querySelector('.pv-num') || document.body).display,
+        alone: !pg.textContent.includes('owl woke') && !pg.textContent.includes('flew away'), prev: all[k - 1].textContent.includes('owl woke'), next: all[k + 1].textContent.includes('flew away'),
+        overBottom: !!box && bw.bottom <= bi.bottom + 1 && bw.top > bi.top + bi.height / 2 };
+    });
+  };
+  const a = await look();
+  assert.ok(a.cover, 'the picture covers the whole sheet'); assert.ok(a.top); assert.equal(a.words, 'Hoo is there?');
+  assert.equal(a.num, 'none', 'no page number on an edge-to-edge picture');
+  assert.ok(a.alone && a.prev && a.next, 'a page to itself, the story either side');
+  assert.ok(a.overBottom, 'words over a smaller picture sit on its lower part');
+  assert.ok(Math.abs(a.pw - a.ph) < 2, 'square without bleed');
+  // print bleed: 0.125" wider and 0.25" taller, the words stay inside the trim
+  await page.evaluate((B) => DB.getBook(B).then((bk) => DB.updateBook(B, { format: Object.assign({}, bk.format, { bleed: true }) })), ids.B);
+  const c = await look();
+  assert.ok(Math.abs(c.pw - a.pw - 12) < 1.5 && Math.abs(c.ph - a.ph - 24) < 1.5, 'bleed adds 0.125" × 0.25" (' + (c.pw - a.pw) + ', ' + (c.ph - a.ph) + ')');
+  assert.ok(c.cover, 'and the picture fills the bleed too');
+  // Word: the edge picture is behind the words, pinned to the page and cut to fill it; the words come first on top
+  const doc = await page.evaluate(async (B) => {
+    const book = await DB.getBook(B), chs = await DB.bookChapters(B), m = (await DB.listNoteMeta()).find((x) => x.title === 'Owl'), n = await DB.getNote(m.id);
+    const pics = new Map([['owl', { src: n.image, w: 1000, h: 500 }]]);
+    const u8 = Docx.build(book, chs, { pics }); const dv = new DataView(u8.buffer, u8.byteOffset); let p = 0;
+    while (dv.getUint32(p, true) === 0x04034b50) { const method = dv.getUint16(p + 8, true), size = dv.getUint32(p + 18, true), nl = dv.getUint16(p + 26, true), xl = dv.getUint16(p + 28, true);
+      const fname = new TextDecoder().decode(u8.subarray(p + 30, p + 30 + nl)), data = u8.subarray(p + 30 + nl + xl, p + 30 + nl + xl + size);
+      if (fname === 'word/document.xml') return method === 0 ? new TextDecoder().decode(data) : new TextDecoder().decode(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+      p += 30 + nl + xl + size; } return '';
+  }, ids.B);
+  assert.ok(doc.includes('behindDoc="1"') && doc.includes('relativeFrom="page"'), 'anchored behind the text');
+  assert.ok(doc.includes('<wp:extent cx="7772400" cy="7772400"/>'), 'the full 8.5 × 8.5 in page');
+  assert.ok(/<a:srcRect l="25000" r="25000"\/>/.test(doc), 'a 2:1 picture is cut at the sides to fill a square page');
+  assert.ok(doc.indexOf('behindDoc') < doc.indexOf('Hoo is there?'), 'the words come on top');
+  // the Insert picture box offers the edge size and the words-over choice
+  assert.deepEqual(await page.evaluate(() => [Object.keys(Fmt.PIC_SIZES), Object.keys(Fmt.OVER)]), [['small', 'medium', 'large', 'page', 'edge'], ['top', 'bottom']]);
   assert.deepEqual(problems, []);
   await ctx.close();
 });

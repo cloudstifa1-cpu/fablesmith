@@ -860,7 +860,7 @@ dialog.sheet > .review-box .btns { margin: 8px 0 0; }
 .rich-ed .rb-pic .rb-picimg { display: block; margin: .35em auto .2em; max-width: 100%; max-height: 340px; border-radius: 6px; box-shadow: 0 1px 6px rgba(0,0,0,.25); user-select: none; }
 .rich-ed .rb-pic .rb-picimg[data-size="small"] { max-width: 40%; max-height: 180px; }
 .rich-ed .rb-pic .rb-picimg[data-size="medium"] { max-width: 70%; max-height: 260px; }
-.rich-ed .rb-pic .rb-picimg[data-size="page"] { max-height: 460px; }
+.rich-ed .rb-pic .rb-picimg[data-size="page"], .rich-ed .rb-pic .rb-picimg[data-size="edge"] { max-height: 460px; }
 .rich-ed .rb-brk { text-align: center; letter-spacing: .3em; color: var(--accent); }
 .rich-ed .rb-raw { }
 /* Colored ranges are drawn with highlights (they never change the text). */
@@ -981,6 +981,15 @@ dialog.sheet > .review-box .btns { margin: 8px 0 0; }
 .pv-pic { margin: .6em 0; text-align: center; break-inside: avoid; }
 .pv-pic img { display: block; margin: 0 auto; }
 .pv-pic-page { margin: 0; }
+.pv-edgepage { position: relative; }
+.pv-edgepage .pv-num, .pv-edgepage .pv-border { display: none; }
+.pv-pic-edge { position: absolute; inset: 0; margin: 0; z-index: 0; overflow: hidden; }
+.pv-pic-edge img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.pv-picbox { position: relative; display: inline-block; }
+.pv-over { position: absolute; z-index: 1; background: rgba(255,255,255,.86); color: #111; padding: .45em .7em; border-radius: 8px; font-size: 1.25em; line-height: 1.35; text-align: center; text-indent: 0; font-style: normal; }
+.pv-picbox .pv-over { left: 6%; right: 6%; }
+.pv-picbox .pv-over-top { top: 5%; }
+.pv-picbox .pv-over-bottom { bottom: 5%; }
 .pv-pic figcaption { font-style: italic; font-size: .88em; margin-top: .35em; text-indent: 0; }
 .pv-pic-missing { display: flex; align-items: center; justify-content: center; border: 2px dashed #b58a2c; color: #7a5a10; font-size: .85em; padding: 8px; text-align: center; }
 .cover-out { margin: 10px 0; display: flex; flex-direction: column; gap: 6px; }

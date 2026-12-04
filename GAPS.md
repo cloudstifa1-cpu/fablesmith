@@ -37,8 +37,10 @@ Cross items out as they are built. Pick next steps from here.
 
 ## Picture books (compared with Book Creator, Canva, BookBildr and Amazon KDP Kids' Book Creator, Dec 2026)
 Done 2026-12-04: pictures show on the writing page; sizes Small / Medium / Large / Whole page; a whole-page picture gets its own page; square, tall and wide picture-book page sizes.
-- [ ] Full-bleed pictures that run off the page edge (0.125" bleed for print) (KDP Kids' Book Creator, Canva).
-- [ ] Words on top of a picture, with a box or shadow so they read clearly (Book Creator, Canva).
+- [x] Full-bleed pictures that run off the page edge (0.125" bleed for print) — done 2026-12-04 (Whole page, to the edges + Page setup → Print bleed).
+- [x] Words on top of a picture, in a light box — done 2026-12-04 (Caption words: over the picture, top or bottom).
+- [ ] Words over the picture: choose the box color, no box, or a text shadow; move the words anywhere (Canva, Book Creator).
+- [ ] Words over a smaller (not edge-to-edge) picture in the Word file; Word shows them as a caption under it (Word can, with a floating text box).
 - [ ] Two-page spreads: one picture across both facing pages (KDP Kids' Book Creator, BookBildr).
 - [ ] Picture beside the words, with the words wrapping around it (Word, Book Creator).
 - [ ] Ready-made page layouts (picture top / words bottom, etc.) (Canva, BookBildr).

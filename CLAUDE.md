@@ -29,5 +29,7 @@ Run `python3 .github/basic_checks.py` before pushing.
 - 2026-12-03: real tests in this repo, sync test, tests run before every build.
 - 2026-12-04: Cover maker (`cover.js`, Book menu → Cover maker, route `#/cover/<book>`, saved as `book.coverDesign`): ebook 1600×2560 or the whole KDP paperback cover (back, spine, front, 0.125" bleed, 300 DPI, sized like Cover size; `countPages` in app.js is shared). Pictures: upload, vault, AI (website: `window.FABLE_IMAGINE` → free `/api/imagine`; else own OpenRouter key). AI writes the back-cover words and describes a picture (own key). Four layouts, nine fonts (six new in `fonts/`, SIL OFL), guide lines on the preview only. Downloads: ebook JPEG, paperback PDF (`pdfFromJpeg`, one page at the full size), front JPEG; "use as the ebook cover". Tests: `tests/cover.test.js`. Gaps in GAPS.md.
 
+- 2026-12-04: Picture books (`format.js` `PIC_SIZES`, `OVER`, `picParts`, `picLine`; `rich.js` `setPictures`; paginator `afterWhole`, `bl` bleed; `docx.js` `pictureXml` edge anchor): pictures show on the writing page; sizes Small/Medium/Large/Whole page/Whole page, to the edges; caption words under or over the picture (top/bottom); Page setup → Print bleed (+0.125" wide, +0.25" tall in Page view and PDF); square/tall/wide picture-book page sizes. Tests in `app.test.js` (two Picture books tests).
+
 ## Next
 - Pick from `GAPS.md` (code problems first: tests for the untested features, split `app.js`, move the signing key to GitHub secrets).

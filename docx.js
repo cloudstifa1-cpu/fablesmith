@@ -140,7 +140,7 @@
   }
   let ornamentText = '*   *   *'; // the scene break mark from the book design (set per document)
   // Pictures: opts.pics is a Map(lower-case name -> { src (data URL), w, h }); media collects the files.
-  let pics = null, media = [], pageWidthIn = 5, textHeightIn = 7;
+  let pics = null, media = [], pageWidthIn = 5, textHeightIn = 7, paperW = 8.5, paperH = 11;
   function pictureXml(b) {
     const p = pics && pics.get(String(b.name).toLowerCase());
     const m = p && /^data:(image\/(png|jpe?g));base64,(.*)$/.exec(p.src);
@@ -151,11 +151,30 @@
     media.push({ name: 'image' + n + '.' + ext, bytes, rid: 'rIdImg' + n });
     // fit the text width, at most 4.5 inches tall (Large, as before); other picture-book sizes scale that box,
     // and a whole-page picture fills the text area on a page of its own
+    const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+    if (b.size === 'edge') {
+      // The whole sheet: a picture behind the text, pinned to the page's corner and cropped to fill it;
+      // the caption's words sit on top (at the top, or pushed to the bottom), then a new page.
+      const W = Math.round(paperW * 914400), H = Math.round(paperH * 914400);
+      const ar = p.w / p.h, pr = paperW / paperH;
+      const cut = ar > pr ? ['l', 'r', Math.round((1 - pr / ar) / 2 * 100000)] : ['t', 'b', Math.round((1 - ar / pr) / 2 * 100000)];
+      const src = cut[2] > 0 ? '<a:srcRect ' + cut[0] + '="' + cut[2] + '" ' + cut[1] + '="' + cut[2] + '"/>' : '';
+      const over = b.over || 'bottom';
+      const before = over === 'bottom' ? Math.max(0, Math.round((textHeightIn - 1.2) * 1440)) : 0;
+      return '<w:p><w:pPr><w:pStyle w:val="Picture"/><w:pageBreakBefore/></w:pPr><w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="0" behindDoc="1" locked="1" layoutInCell="1" allowOverlap="1">' +
+        '<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionV>' +
+        '<wp:extent cx="' + W + '" cy="' + H + '"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/>' +
+        '<wp:docPr id="' + n + '" name="Picture ' + n + '" descr="' + esc(b.caption || b.name) + '"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="' + A + '" noChangeAspect="1"/></wp:cNvGraphicFramePr>' +
+        '<a:graphic xmlns:a="' + A + '"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
+        '<pic:nvPicPr><pic:cNvPr id="' + n + '" name="image' + n + '"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdImg' + n + '"/>' + src + '<a:stretch><a:fillRect/></a:stretch></pic:blipFill>' +
+        '<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="' + W + '" cy="' + H + '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r></w:p>' +
+        (b.caption ? '<w:p><w:pPr><w:pStyle w:val="Caption"/><w:shd w:val="clear" w:color="auto" w:fill="FFFFFF"/><w:spacing w:before="' + before + '"/><w:jc w:val="center"/></w:pPr>' + runsXml(b.caption) + '</w:p>' : '') +
+        '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
+    }
     const S = Fmt.PIC_SIZES[b.size] || Fmt.PIC_SIZES.large, whole = b.size === 'page';
     const boxH = whole ? Math.max(1, textHeightIn - (b.caption ? 0.5 : 0.1)) : 4.5 * S.h / 0.62;
     const k = Math.min(pageWidthIn * S.w * 914400 / p.w, boxH * 914400 / p.h);
     const cx = Math.round(p.w * k), cy = Math.round(p.h * k);
-    const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
     return '<w:p><w:pPr><w:pStyle w:val="Picture"/>' + (whole ? '<w:pageBreakBefore/>' : '') + '</w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="' + cx + '" cy="' + cy + '"/>' +
       '<wp:docPr id="' + n + '" name="Picture ' + n + '" descr="' + esc(b.caption || b.name) + '"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="' + A + '" noChangeAspect="1"/></wp:cNvGraphicFramePr>' +
       '<a:graphic xmlns:a="' + A + '"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
@@ -331,6 +350,7 @@
     const P = Fmt.PAGES[s.page] || Fmt.PAGES.letter;
     pageWidthIn = Math.max(2, P.w - 2 * s.margin - (s.print ? 0.5 : 0));
     textHeightIn = Math.max(2, P.h - 2 * s.margin - 0.6);   // room left for the page number
+    paperW = P.w; paperH = P.h;
     try {
       const doc = documentXml(book, chapters, s);
       const comments = review && review.comments.length ? commentsXml() : null;

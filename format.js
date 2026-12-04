@@ -49,25 +49,45 @@
     medium: { label: 'Medium', w: 0.7, h: 0.45 },
     large: { label: 'Large', w: 1, h: 0.62 },
     page: { label: 'Whole page', w: 1, h: 1 },
+    // to the very edge of the paper (no margins); with Page setup → Print bleed it runs 0.125" past the edge
+    edge: { label: 'Whole page, to the edges', w: 1, h: 1 },
   };
+  const OVER = { top: 'Words over the picture, at the top', bottom: 'Words over the picture, at the bottom' };
+  function overOf(word) {
+    const w = String(word || '').trim().toLowerCase();
+    let m = /^words (?:over the picture, )?(?:at the )?(top|bottom)$/.exec(w);
+    return m ? m[1] : '';
+  }
   function picSize(word) {
     const w = String(word || '').trim().toLowerCase();
     if (PIC_SIZES[w]) return w;
+    if (/^(whole page, )?to the edges?$|^(full )?bleed$|^edges?$/.test(w)) return 'edge';
     if (/^(whole|full)( page)?$|^page$/.test(w)) return 'page';
     return '';
   }
   // The part after the name: "caption", "caption | size", or "| size" (no caption).
+  // Trailing parts that are a size or a "words over" place are settings; the rest is the caption.
+  // over: '' (words under the picture, as a caption), 'top' or 'bottom' (the caption's words on the picture).
   function picParts(rest) {
-    let caption = String(rest || '').trim(), size = 'large';
-    const m = /^(.*?)\s*\|\s*([^|]*)$/.exec(caption);
-    if (m && picSize(m[2])) { caption = m[1].trim(); size = picSize(m[2]); }
-    else if (picSize(caption) && /^\|/.test(String(rest || '').trim())) { size = picSize(caption); caption = ''; }
-    return { caption, size };
+    let caption = String(rest || '').trim(), size = 'large', over = '', sizeSet = false;
+    for (let i = 0; i < 2; i++) {
+      const m = /^(.*?)\s*\|\s*([^|]*)$/.exec(caption);
+      if (m && !sizeSet && picSize(m[2])) { caption = m[1].trim(); size = picSize(m[2]); sizeSet = true; }
+      else if (m && !over && overOf(m[2])) { caption = m[1].trim(); over = overOf(m[2]); }
+      else break;
+    }
+    if (/^\|/.test(String(rest || '').trim())) {   // "| size" with no caption at all
+      if (!sizeSet && picSize(caption)) { size = picSize(caption); caption = ''; }
+      else if (!over && overOf(caption)) { over = overOf(caption); caption = ''; }
+    }
+    return { caption, size, over };
   }
-  function picLine(name, caption, size) {
+  function picLine(name, caption, size, over) {
     const n = String(name).replace(/[\]|]/g, ' ').trim(), c = String(caption || '').replace(/\]/g, ')').trim();
     const z = size && size !== 'large' && PIC_SIZES[size] ? PIC_SIZES[size].label.toLowerCase() : '';
-    return '[PICTURE: ' + n + (c ? ' | ' + c : z ? ' |' : '') + (z ? ' | ' + z : '') + ']';
+    const o = OVER[over] ? OVER[over].toLowerCase() : '';
+    const tail = (z ? ' | ' + z : '') + (o ? ' | ' + o : '');
+    return '[PICTURE: ' + n + (c ? ' | ' + c : tail ? ' |' : '') + tail + ']';
   }
   function parse(body, opts) {
     if (!(opts && opts.track) && hasChanges(body)) body = accept(body);
@@ -79,7 +99,7 @@
       if (!line.trim()) continue;
       let m;
       if (BREAK_RE.test(line)) { out.push({ kind: 'break', text: '', at }); continue; }
-      if ((m = PIC_RE.exec(line))) { const ps = picParts(m[2]); out.push({ kind: 'pic', name: m[1].trim(), caption: ps.caption, text: ps.caption, size: ps.size, at }); continue; }
+      if ((m = PIC_RE.exec(line))) { const ps = picParts(m[2]); out.push({ kind: 'pic', name: m[1].trim(), caption: ps.caption, text: ps.caption, size: ps.size, over: ps.over, at }); continue; }
       if ((m = HEAD_RE.exec(line))) { out.push({ kind: m[1].length === 1 ? 'h1' : 'h2', text: m[2].trim(), at: at + m[1].length + 1 }); continue; }
       if ((m = QUOTE_RE.exec(line))) { out.push({ kind: 'quote', text: m[1].trim(), at: at + line.indexOf(m[1]) }); continue; }
       if ((m = BULLET_RE.exec(line))) {
@@ -158,7 +178,7 @@
     arial: { label: 'Arial style', css: 'Arimo', word: 'Arial' },
   };
   const SPACING = { 1: 'Single', 1.5: '1.5 lines', 2: 'Double' };
-  const DEFAULTS = { page: 'letter', font: 'times', size: 12, spacing: 2, margin: 1, indent: true, border: false, pageNumbers: true, chapterNewPage: true, view: 'flip',
+  const DEFAULTS = { page: 'letter', font: 'times', size: 12, spacing: 2, margin: 1, indent: true, border: false, bleed: false, pageNumbers: true, chapterNewPage: true, view: 'flip',
     print: false, chapterRight: false,
     // Book design: the look of chapter openings and scene breaks (Page view, PDF, ebook and Word).
     theme: 'classic', chapterLabel: 'none', dropCap: false, smallCaps: false, ornament: 'stars' };
@@ -250,5 +270,5 @@
     return Math.max(1, Math.floor(contentPt / (s.size * 1.15 * s.spacing)));
   }
 
-  self.Fmt = { FN_RE, footnotes, SUP, PIC_RE, PIC_SIZES, picSize, picParts, picLine, THEMES, ORNAMENTS, ORNAMENT_LABELS, LABELS, chapterLabel, ornament, chapterNumbers, opening, numberWord, roman, BULLETS, parse, runs, hasChanges, accept, reject, CHANGE_RE, PAGES, FONTS, SPACING, DEFAULTS, settings, linesPerPage, gutterFor, estimatePages, details, copyrightLines, backMatter };
+  self.Fmt = { FN_RE, footnotes, SUP, PIC_RE, PIC_SIZES, OVER, picSize, picParts, picLine, THEMES, ORNAMENTS, ORNAMENT_LABELS, LABELS, chapterLabel, ornament, chapterNumbers, opening, numberWord, roman, BULLETS, parse, runs, hasChanges, accept, reject, CHANGE_RE, PAGES, FONTS, SPACING, DEFAULTS, settings, linesPerPage, gutterFor, estimatePages, details, copyrightLines, backMatter };
 })();

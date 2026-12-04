@@ -559,7 +559,8 @@
     const P = Fmt.PAGES[s.page] || Fmt.PAGES.letter;
     const root = h('div', { id: 'print-root' });
     document.body.append(root);
-    document.head.append(h('style', { id: 'print-page' }, '@page { size: ' + P.w + 'in ' + P.h + 'in; margin: 0; }'));
+    const bleed = s.bleed && kindOf(book) !== 'screenplay' ? 0.125 : 0;   // KDP: +0.125" wide, +0.25" tall
+    document.head.append(h('style', { id: 'print-page' }, '@page { size: ' + (P.w + bleed) + 'in ' + (P.h + 2 * bleed) + 'in; margin: 0; }'));
     toast('Making your PDF…');
     if (kindOf(book) !== 'screenplay') await loadPictures(book, await DB.bookChapters(book.id));
     const L = kindOf(book) === 'screenplay' ? scriptPaginator(book, root, { scale: 1 }) : paginator(book, root, { scale: 1 });
@@ -572,7 +573,7 @@
     document.title = book.title; // becomes the PDF's title
     setTimeout(() => { document.title = oldTitle; }, 60000);
     if (self.AndroidApp && AndroidApp.printPdf) {
-      AndroidApp.printPdf(name, P.w, P.h);   // Android's print screen: choose "Save as PDF"
+      AndroidApp.printPdf(name, P.w + bleed, P.h + 2 * bleed);   // Android's print screen: choose "Save as PDF"
     } else if (self.WriterDesktop && WriterDesktop.printPdf) {
       const ok = await WriterDesktop.printPdf(name);
       if (ok) toast('PDF saved.');
@@ -1537,6 +1538,8 @@
         const up = h('input', { type: 'file', accept: 'image/*', class: 'field', 'aria-label': 'New picture file', onchange: () => { file = up.files[0] || null; if (file) { pick.value = ''; name.value = name.value || file.name.replace(/\.[^.]+$/, ''); } } });
         const name = h('input', { class: 'field', placeholder: 'Name for a new picture, e.g. Map of Terra', 'aria-label': 'Picture name' });
         const cap = h('input', { class: 'field', placeholder: 'Caption (optional)', 'aria-label': 'Caption' });
+        const over = h('select', { class: 'field', 'aria-label': 'Where the caption goes' }, h('option', { value: '' }, 'Under the picture'),
+          ...Object.keys(Fmt.OVER).map((k) => h('option', { value: k }, Fmt.OVER[k])));
         const size = h('select', { class: 'field', 'aria-label': 'Picture size' },
           ...Object.keys(Fmt.PIC_SIZES).map((k) => h('option', { value: k, selected: k === 'large' ? '' : null }, Fmt.PIC_SIZES[k].label + (k === 'page' ? ' (a page to itself, for picture books)' : ''))));
         return [h('h2', null, 'Put a picture in the book'),
@@ -1545,8 +1548,9 @@
           h('label', { class: 'lbl' }, 'Or a new picture'), up, name,
           h('label', { class: 'lbl' }, 'Caption'), cap,
           h('label', { class: 'lbl' }, 'Size'), size,
+          h('label', { class: 'lbl' }, 'Caption words'), over,
           h('div', { class: 'btns' }, h('button', { class: 'btn secondary', onclick: () => done(null) }, 'Cancel'),
-            h('button', { class: 'btn', onclick: () => done({ id: pick.value, name: name.value.trim(), cap: cap.value.trim(), size: size.value }) }, 'Insert'))];
+            h('button', { class: 'btn', onclick: () => done({ id: pick.value, name: name.value.trim(), cap: cap.value.trim(), size: size.value, over: over.value }) }, 'Insert'))];
       });
       if (!res) return;
       let title;
@@ -1560,7 +1564,7 @@
       } else if (res.id) title = withPics.find((m) => m.id === res.id).title;
       else { toast('Choose a vault picture or a picture file.'); return; }
       const v = ta.value, ls = v.lastIndexOf('\n', at - 1) + 1;
-      const line = Fmt.picLine(title, res.cap, res.size);
+      const line = Fmt.picLine(title, res.cap, res.size, res.over);
       const ins = (ls === at ? '' : '\n') + line + '\n';
       ta.focus();
       ta.setRangeText(ins, at, at, 'end');
@@ -3273,7 +3277,7 @@
         e.preventDefault();
         const f = new FormData(form);
         done({ page: f.get('page'), font: f.get('font'), size: +f.get('size'), spacing: +f.get('spacing'), margin: +f.get('margin'),
-          indent: f.has('indent'), border: f.has('border'), pageNumbers: f.has('pageNumbers'), chapterNewPage: f.has('chapterNewPage'),
+          indent: f.has('indent'), border: f.has('border'), bleed: f.has('bleed'), pageNumbers: f.has('pageNumbers'), chapterNewPage: f.has('chapterNewPage'),
           print: f.has('print'), chapterRight: f.has('chapterRight'),
           theme: f.get('theme'), chapterLabel: f.get('chapterLabel'), ornament: f.get('ornament'), dropCap: f.has('dropCap'), smallCaps: f.has('smallCaps') });
       } },
@@ -3290,6 +3294,7 @@
       check('chapterNewPage', 'Start each chapter on a new page', s.chapterNewPage),
       check('print', 'Printed book (Amazon KDP and others): wider inside margin for the binding, sized to the page count', s.print),
       check('chapterRight', 'Printed book: start chapters on a right-hand page', s.chapterRight),
+      check('bleed', 'Print bleed (picture books): pictures set "to the edges" run 0.125" past the paper edge, as Amazon KDP asks', s.bleed),
       h('h3', { class: 'setup-sub' }, 'Book design'),
       h('label', null, 'Chapter openings'), sel('theme', Fmt.THEMES, s.theme),
       h('div', { class: 'two' },
@@ -3323,8 +3328,11 @@
     opts = opts || {};
     const s = opts.settings || Fmt.settings(book);
     const P = opts.page || Fmt.PAGES[s.page] || Fmt.PAGES.letter;
-    const DPI = 96, pageW = P.w * DPI, pageH = P.h * DPI, mar = s.margin * DPI;
-    const contentH = pageH - 2 * mar, fontPx = s.size * DPI / 72, lineH = fontPx * 1.15 * s.spacing;
+    // Print bleed (Page setup, for picture books): pages are 0.125" bigger at the top, bottom and outside
+    // edge, as Amazon KDP asks; the words stay where they were, and edge-to-edge pictures fill the extra.
+    const bl = s.bleed && !opts.ebook ? 0.125 * 96 : 0;
+    const DPI = 96, pageW = P.w * DPI + bl, pageH = P.h * DPI + 2 * bl, mar = s.margin * DPI;
+    const contentH = pageH - 2 * mar - 2 * bl, fontPx = s.size * DPI / 72, lineH = fontPx * 1.15 * s.spacing;
     const scale = opts.scale || 1, flip = !!opts.flip;
     // Printed books: a wider inside margin, on the left of right-hand pages and the right of left-hand pages.
     const print = !!s.print && !opts.ebook;
@@ -3334,13 +3342,13 @@
 
     function newPage(isTitle) {
       const n = pages.length + 1, recto = n % 2 === 1;
-      const pad = mar + 'px ' + (mar + (print && !recto ? gutter : 0)) + 'px ' + mar + 'px ' + (mar + (print && recto ? gutter : 0)) + 'px';
+      const pad = (mar + bl) + 'px ' + (mar + (print && !recto ? gutter : 0) + (recto ? bl : 0)) + 'px ' + (mar + bl) + 'px ' + (mar + (print && recto ? gutter : 0) + (recto ? 0 : bl)) + 'px';
       const wrap = h('div', { class: 'pv-wrap', style: 'width:' + pageW * scale + 'px;height:' + pageH * scale + 'px' });
       const page = h('div', { class: 'pv-page', style: 'width:' + pageW + 'px;height:' + pageH + 'px;padding:' + pad + ';transform:scale(' + scale + ');font-size:' + fontPx + 'px;line-height:' + lineH + 'px' });
       content = h('div', { class: 'pv-content' + (s.indent ? ' indent' : ' blocks'), style: 'height:' + contentH + 'px' });
       page.append(content);
       if (s.border) page.append(h('div', { class: 'pv-border', style: 'inset:' + (mar - 24) + 'px' }));
-      if (s.pageNumbers && !isTitle) page.append(h('div', { class: 'pv-num', style: 'bottom:' + mar / 2 + 'px' }, String(pages.length + 1)));
+      if (s.pageNumbers && !isTitle) page.append(h('div', { class: 'pv-num', style: 'bottom:' + (mar / 2 + bl) + 'px' }, String(pages.length + 1)));
       wrap.append(page);
       const item = flip ? h('div', { class: 'pv-slide' }, wrap) : wrap;
       holder.append(item);
@@ -3376,8 +3384,18 @@
       if (b.kind === 'pic') {
         const p = picCache.get(String(b.name).toLowerCase());
         const S = Fmt.PIC_SIZES[b.size] || Fmt.PIC_SIZES.large;   // picture-book sizes; Large = as before
-        const maxW = (pageW - 2 * mar - gutter) * S.w, maxH = contentH * S.h * (b.size === 'page' && b.caption ? 0.9 : 1);
+        // Words over the picture: the caption's words in a light box on the picture (picture books)
+        const over = b.caption && (b.over || (b.size === 'edge' ? 'bottom' : '')) || '';
+        const words = over ? h('div', { class: 'pv-over pv-over-' + over }, b.caption) : null;
+        if (b.size === 'edge') {   // the whole sheet, margins and bleed too; the picture is cropped to fill it
+          if (words) words.style.cssText = 'left:' + (mar + bl) + 'px;right:' + (mar + bl) + 'px;' + (over === 'top' ? 'top:' : 'bottom:') + (mar + bl) + 'px';
+          return h('figure', { class: 'pv-pic pv-pic-edge', 'data-ch': chId, 'data-at': b.at, 'data-len': 1 },
+            p ? h('img', { src: p.src, alt: b.caption || b.name }) : h('div', { class: 'pv-pic-missing', style: 'height:100%' }, 'Picture not found: "' + b.name + '". Give a vault entry that name and a picture.'), words);
+        }
+        const maxW = (pageW - 2 * mar - gutter - bl) * S.w, maxH = contentH * S.h * (b.size === 'page' && b.caption && !over ? 0.9 : 1);
         const k = p ? Math.min(maxW / p.w, maxH / p.h) : 0;
+        if (p && words) return h('figure', { class: 'pv-pic pv-pic-' + (b.size || 'large'), 'data-ch': chId, 'data-at': b.at, 'data-len': 1 },
+          h('span', { class: 'pv-picbox' }, h('img', { src: p.src, alt: b.caption || b.name, style: 'width:' + Math.round(p.w * k) + 'px;height:' + Math.round(p.h * k) + 'px' }), words));
         return h('figure', { class: 'pv-pic pv-pic-' + (b.size || 'large'), 'data-ch': chId, 'data-at': b.at, 'data-len': 1 },
           p ? h('img', { src: p.src, alt: b.caption || b.name, style: 'width:' + Math.round(p.w * k) + 'px;height:' + Math.round(p.h * k) + 'px' })
             : h('div', { class: 'pv-pic-missing', style: 'height:' + Math.round(contentH * 0.2) + 'px' }, 'Picture not found: "' + b.name + '". Give a vault entry that name and a picture.'),
@@ -3414,13 +3432,15 @@
       t.replaceWith(frag);
     }
     // Add a block, moving to a new page or splitting it between pages when it doesn't fit.
-    let afterWhole = false;   // a whole-page picture: what comes next starts a new page
+    let afterWhole = null;   // the page a whole-page picture is on: what comes next starts a new page
     function add(b, chId) {
-      if (afterWhole) { afterWhole = false; if (content.childNodes.length) newPage(); }
-      if (b.kind === 'pic' && b.size === 'page') {
+      if (afterWhole) { if (afterWhole === content) newPage(); afterWhole = null; }
+      if (b.kind === 'pic' && (b.size === 'page' || b.size === 'edge')) {
         if (content.childNodes.length) newPage();
-        place(el(b, 0, 1, false, chId), b, 0, chId);
-        afterWhole = true; return;
+        const n = el(b, 0, 1, false, chId);
+        place(n, b, 0, chId);
+        if (b.size === 'edge') { const pg = content.parentNode; pg.classList.add('pv-edgepage'); pg.prepend(n); }   // on the sheet itself, under the page number
+        afterWhole = content; return;
       }
       const len = b.runs.reduce((n, r) => n + r.t.length, 0);
       let from = 0, cont = false;
