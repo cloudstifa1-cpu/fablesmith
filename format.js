@@ -51,6 +51,8 @@
     page: { label: 'Whole page', w: 1, h: 1 },
     // to the very edge of the paper (no margins); with Page setup → Print bleed it runs 0.125" past the edge
     edge: { label: 'Whole page, to the edges', w: 1, h: 1 },
+    // one picture across two facing pages (left page + right page), to the edges, like an open book
+    spread: { label: 'Two facing pages, to the edges', w: 1, h: 1 },
   };
   const OVER = { top: 'Words over the picture, at the top', bottom: 'Words over the picture, at the bottom' };
   function overOf(word) {
@@ -61,6 +63,7 @@
   function picSize(word) {
     const w = String(word || '').trim().toLowerCase();
     if (PIC_SIZES[w]) return w;
+    if (/^two (facing )?pages(, to the edges)?$|^(two-page )?spread$/.test(w)) return 'spread';
     if (/^(whole page, )?to the edges?$|^(full )?bleed$|^edges?$/.test(w)) return 'edge';
     if (/^(whole|full)( page)?$|^page$/.test(w)) return 'page';
     return '';

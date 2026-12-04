@@ -41,7 +41,9 @@ Done 2026-12-04: pictures show on the writing page; sizes Small / Medium / Large
 - [x] Words on top of a picture, in a light box — done 2026-12-04 (Caption words: over the picture, top or bottom).
 - [ ] Words over the picture: choose the box color, no box, or a text shadow; move the words anywhere (Canva, Book Creator).
 - [ ] Words over a smaller (not edge-to-edge) picture in the Word file; Word shows them as a caption under it (Word can, with a floating text box).
-- [ ] Two-page spreads: one picture across both facing pages (KDP Kids' Book Creator, BookBildr).
+- [x] Two-page spreads: one picture across both facing pages — done 2026-12-04 (Two facing pages, to the edges; starts on a left-hand page).
+- [ ] Two-page spreads in the Word file land on whichever pages come next (Word can't force a left-hand page); words over a spread go only on the left page.
+- [ ] Keep words and faces out of the middle fold of a spread (a fold guide on the preview) (KDP Kids' Book Creator).
 - [ ] Picture beside the words, with the words wrapping around it (Word, Book Creator).
 - [ ] Ready-made page layouts (picture top / words bottom, etc.) (Canva, BookBildr).
 - [ ] Crop and move the picture inside its frame (Canva, Book Creator).

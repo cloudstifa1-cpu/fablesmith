@@ -31,5 +31,7 @@ Run `python3 .github/basic_checks.py` before pushing.
 
 - 2026-12-04: Picture books (`format.js` `PIC_SIZES`, `OVER`, `picParts`, `picLine`; `rich.js` `setPictures`; paginator `afterWhole`, `bl` bleed; `docx.js` `pictureXml` edge anchor): pictures show on the writing page; sizes Small/Medium/Large/Whole page/Whole page, to the edges; caption words under or over the picture (top/bottom); Page setup → Print bleed (+0.125" wide, +0.25" tall in Page view and PDF); square/tall/wide picture-book page sizes. Tests in `app.test.js` (two Picture books tests).
 
+- 2026-12-04: Two facing pages (`PIC_SIZES.spread`): left half on an even page, right half on the next (a blank page first if needed), to the edges, bleed aware; Word: two pinned halves (`srcRect`); ebook: one page. Test in `app.test.js`.
+
 ## Next
 - Pick from `GAPS.md` (code problems first: tests for the untested features, split `app.js`, move the signing key to GitHub secrets).

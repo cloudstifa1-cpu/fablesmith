@@ -3435,6 +3435,27 @@
     let afterWhole = null;   // the page a whole-page picture is on: what comes next starts a new page
     function add(b, chId) {
       if (afterWhole) { if (afterWhole === content) newPage(); afterWhole = null; }
+      if (b.kind === 'pic' && b.size === 'spread') {
+        // Two facing pages: the left half on a left-hand (even) page, the right half on the page after.
+        // Page 1 is a right-hand page, so a spread that would start on one gets a blank page before it.
+        if (content.childNodes.length) newPage();
+        if (pages.length % 2 === 1) newPage();
+        const p = picCache.get(String(b.name).toLowerCase());
+        const over = b.caption && (b.over || 'bottom') || '';
+        const half = (side) => {
+          const words = side === 'L' && over ? h('div', { class: 'pv-over pv-over-' + over, style: 'left:' + (mar + bl) + 'px;right:' + mar + 'px;' + (over === 'top' ? 'top:' : 'bottom:') + (mar + bl) + 'px' }, b.caption) : null;
+          return h('figure', { class: 'pv-pic pv-pic-spread pv-spread-' + side, 'data-ch': chId, 'data-at': b.at, 'data-len': 1 },
+            p ? h('div', { class: 'pv-spreadin', style: 'left:' + (side === 'L' ? '0' : '-100%') }, h('img', { src: p.src, alt: b.caption || b.name }))
+              : h('div', { class: 'pv-pic-missing', style: 'height:100%' }, 'Picture not found: "' + b.name + '". Give a vault entry that name and a picture.'), words);
+        };
+        const L = half('L');
+        place(L, b, 0, chId);
+        content.parentNode.classList.add('pv-edgepage'); content.parentNode.prepend(L);
+        newPage();
+        const R = half('R');
+        content.append(R); content.parentNode.classList.add('pv-edgepage'); content.parentNode.prepend(R);
+        afterWhole = content; return;
+      }
       if (b.kind === 'pic' && (b.size === 'page' || b.size === 'edge')) {
         if (content.childNodes.length) newPage();
         const n = el(b, 0, 1, false, chId);

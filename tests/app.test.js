@@ -416,7 +416,7 @@ test('Picture books: pictures show on the writing page, sizes, a whole page to i
   assert.deepEqual(files.ep, [true, true, true]);
   // the Insert picture box has a Size choice and writes the size into the line
   const sizes = await page.evaluate(() => Object.values(Fmt.PIC_SIZES).map((x) => x.label));
-  assert.deepEqual(sizes, ['Small', 'Medium', 'Large', 'Whole page', 'Whole page, to the edges']);
+  assert.deepEqual(sizes, ['Small', 'Medium', 'Large', 'Whole page', 'Whole page, to the edges', 'Two facing pages, to the edges']);
   const pages = await page.evaluate(() => Object.keys(Fmt.PAGES));
   for (const k of ['sq85', 'sq8', 'pb810', 'pb108', 'pb118']) assert.ok(pages.includes(k), k);
   assert.deepEqual(problems, []);
@@ -479,7 +479,67 @@ test('Picture books: pictures to the edges, words over the picture, print bleed'
   assert.ok(/<a:srcRect l="25000" r="25000"\/>/.test(doc), 'a 2:1 picture is cut at the sides to fill a square page');
   assert.ok(doc.indexOf('behindDoc') < doc.indexOf('Hoo is there?'), 'the words come on top');
   // the Insert picture box offers the edge size and the words-over choice
-  assert.deepEqual(await page.evaluate(() => [Object.keys(Fmt.PIC_SIZES), Object.keys(Fmt.OVER)]), [['small', 'medium', 'large', 'page', 'edge'], ['top', 'bottom']]);
+  assert.deepEqual(await page.evaluate(() => [Object.keys(Fmt.PIC_SIZES), Object.keys(Fmt.OVER)]), [['small', 'medium', 'large', 'page', 'edge', 'spread'], ['top', 'bottom']]);
+  assert.deepEqual(problems, []);
+  await ctx.close();
+});
+
+test('Picture books: one picture across two facing pages', { timeout: 90000 }, async () => {
+  const { ctx, page } = await openSite(b, site.base, { viewport: { width: 1440, height: 900 } });
+  const problems = watch(page, site.base);
+  await openFable(page);
+  const body = 'The sea was wide.\n[PICTURE: Sea | Far, far away. | two facing pages, to the edges]\nThe boat came home.';
+  const ids = await page.evaluate(async (body) => {
+    const c = document.createElement('canvas'); c.width = 1600; c.height = 400; const g = c.getContext('2d');
+    g.fillStyle = '#f00'; g.fillRect(0, 0, 800, 400); g.fillStyle = '#00f'; g.fillRect(800, 0, 800, 400);   // red left half, blue right half
+    const bk = await DB.createBook('The Sea'); const B = bk.id || bk; const chs = await DB.listChapters(B);
+    const n = await DB.createNote({ title: 'Sea', type: 'thing' }); await DB.updateNote(n.id, { image: c.toDataURL('image/png') });
+    await DB.updateChapter(chs[0].id, { title: 'One', body });
+    await DB.updateBook(B, { format: { page: 'sq85', view: 'scroll', pageNumbers: true } });
+    return { B, c: chs[0].id };
+  }, body);
+  const f = await page.evaluate(() => { const b = Fmt.parse('[PICTURE: Sea | | two facing pages]')[0]; return [b.size, Fmt.picLine('Sea', 'Hi', 'spread'), Fmt.picSize('spread')]; });
+  assert.deepEqual(f, ['spread', '[PICTURE: Sea | Hi | two facing pages, to the edges]', 'spread']);
+  const look = async () => {
+    await page.goto(site.base + '#/pages/' + encodeURIComponent(ids.B)); await page.reload();
+    await page.waitForSelector('.pv-spread-R img');
+    return page.evaluate(async () => {
+      const all = [...document.querySelectorAll('.pv-page')], L = document.querySelector('.pv-spread-L').closest('.pv-page'), R = document.querySelector('.pv-spread-R').closest('.pv-page');
+      const li = all.indexOf(L), ri = all.indexOf(R);
+      // what colour shows in the middle of each page (red = the left half of the picture, blue = the right)
+      const colorAt = (pg) => { const img = pg.querySelector('img'), r = pg.getBoundingClientRect(), ir = img.getBoundingClientRect();
+        const c = document.createElement('canvas'); c.width = 1; c.height = 1; const g = c.getContext('2d');
+        const x = (r.left + r.width / 2 - ir.left) / ir.width * img.naturalWidth, y = (r.top + r.height / 2 - ir.top) / ir.height * img.naturalHeight;
+        g.drawImage(img, x, y, 1, 1, 0, 0, 1, 1); const d = g.getImageData(0, 0, 1, 1).data; return d[0] > 200 ? 'red' : d[2] > 200 ? 'blue' : 'other'; };
+      return { li, ri, even: (li + 1) % 2 === 0, next: ri === li + 1, left: colorAt(L), right: colorAt(R),
+        alone: !L.textContent.match(/sea was wide|boat came/) && !R.textContent.match(/sea was wide|boat came/),
+        before: all[li - 1].textContent.includes('sea was wide') || (/^\d*$/.test(all[li - 1].textContent.trim()) && all[li - 2].textContent.includes('sea was wide')), after: all[ri + 1].textContent.includes('boat came home'),
+        words: L.querySelector('.pv-over') && L.querySelector('.pv-over').textContent, noNums: getComputedStyle(L.querySelector('.pv-num')).display === 'none' && getComputedStyle(R.querySelector('.pv-num')).display === 'none' };
+    });
+  };
+  const a = await look();
+  assert.ok(a.even, 'starts on a left-hand (even) page: page ' + (a.li + 1));
+  assert.ok(a.next, 'the right half is on the very next page');
+  assert.equal(a.left, 'red'); assert.equal(a.right, 'blue');
+  assert.ok(a.alone && a.before && a.after, 'pages to themselves, the story either side ' + JSON.stringify(a));
+  assert.equal(a.words, 'Far, far away.'); assert.ok(a.noNums);
+  // with print bleed too
+  await page.evaluate((B) => DB.getBook(B).then((bk) => DB.updateBook(B, { format: Object.assign({}, bk.format, { bleed: true }) })), ids.B);
+  const c = await look();
+  assert.ok(c.even && c.next && c.left === 'red' && c.right === 'blue');
+  // Word: the same picture twice, left half then right half
+  const doc = await page.evaluate(async (B) => {
+    const book = await DB.getBook(B), chs = await DB.bookChapters(B), m = (await DB.listNoteMeta()).find((x) => x.title === 'Sea'), n = await DB.getNote(m.id);
+    const u8 = Docx.build(book, chs, { pics: new Map([['sea', { src: n.image, w: 1600, h: 400 }]]) }); const dv = new DataView(u8.buffer, u8.byteOffset); let p = 0;
+    while (dv.getUint32(p, true) === 0x04034b50) { const method = dv.getUint16(p + 8, true), size = dv.getUint32(p + 18, true), nl = dv.getUint16(p + 26, true), xl = dv.getUint16(p + 28, true);
+      const fname = new TextDecoder().decode(u8.subarray(p + 30, p + 30 + nl)), data = u8.subarray(p + 30 + nl + xl, p + 30 + nl + xl + size);
+      if (fname === 'word/document.xml') return method === 0 ? new TextDecoder().decode(data) : new TextDecoder().decode(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+      p += 30 + nl + xl + size; } return '';
+  }, ids.B);
+  const rects = [...doc.matchAll(/<a:srcRect([^/]*)\/>/g)].map((m) => m[1].trim());
+  assert.deepEqual(rects, ['l="25000" r="50000"', 'l="50000" r="25000"'], 'a 4:1 picture on a square spread (2:1): cut a quarter off each side, then halves');
+  assert.equal((doc.match(/behindDoc="1"/g) || []).length, 2);
+  assert.ok(await page.evaluate(() => Object.keys(Fmt.PIC_SIZES).includes('spread')));
   assert.deepEqual(problems, []);
   await ctx.close();
 });

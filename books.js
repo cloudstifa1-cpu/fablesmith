@@ -36,7 +36,7 @@
       else if (b.kind === 'quote') html += '<blockquote><p>' + inline(b.text) + '</p></blockquote>\n';
       else if (b.kind === 'pic') {
         const href = picRef(b.name);
-        const ov = b.caption && (b.over || (b.size === 'edge' ? 'bottom' : '')) || '';   // words over the picture
+        const ov = b.caption && (b.over || (b.size === 'edge' || b.size === 'spread' ? 'bottom' : '')) || '';   // words over the picture
         html += href ? '<figure class="pic pic-' + (b.size || 'large') + (ov ? ' pic-over pic-over-' + ov : '') + '"><img src="' + href + '" alt="' + xesc(b.caption || b.name) + '"/>' + (b.caption ? '<figcaption>' + inline(b.caption) + '</figcaption>' : '') + '</figure>\n'
           : '<p class="break">[Picture: ' + xesc(b.name) + ']</p>\n';
       } else if (b.kind === 'break') html += '<p class="break">' + xesc(d.ornament.replace(/ {3}/g, ' ')) + '</p>\n';
@@ -76,7 +76,7 @@
     '.t-modern h1 { text-align: left; text-transform: uppercase; letter-spacing: .06em; font-size: 1.1em; } .t-modern h1 .chlabel { font-size: 2.6em; letter-spacing: 0; text-transform: none; }\n' +
     '.t-minimal h1 { font-weight: normal; font-size: 1.15em; margin-top: 5em; }\n' +
     '.part { text-align: center; } .part h1 { margin-top: 40%; font-size: 1.8em; page-break-before: auto; }\n' +
-    '.pic { margin: 1em 0; text-align: center; page-break-inside: avoid; } .pic img { max-width: 100%; max-height: 80vh; } .pic-small img { max-width: 40%; max-height: 30vh; } .pic-medium img { max-width: 70%; max-height: 45vh; } .pic-page { page-break-before: always; page-break-after: always; margin: 0; } .pic-page img { max-height: 95vh; } .pic-edge { page-break-before: always; page-break-after: always; margin: 0; } .pic-edge img { width: 100%; max-height: 100vh; object-fit: cover; } .pic-over { position: relative; } .pic-over figcaption { position: absolute; left: 6%; right: 6%; margin: 0; background: rgba(255,255,255,.86); color: #111; padding: .4em .6em; border-radius: .4em; font-style: normal; font-size: 1.15em; } .pic-over-top figcaption { top: 4%; } .pic-over-bottom figcaption { bottom: 4%; } .pic figcaption { font-style: italic; font-size: .9em; margin-top: .4em; text-indent: 0; }\n' +
+    '.pic { margin: 1em 0; text-align: center; page-break-inside: avoid; } .pic img { max-width: 100%; max-height: 80vh; } .pic-small img { max-width: 40%; max-height: 30vh; } .pic-medium img { max-width: 70%; max-height: 45vh; } .pic-page { page-break-before: always; page-break-after: always; margin: 0; } .pic-page img { max-height: 95vh; } .pic-edge, .pic-spread { page-break-before: always; page-break-after: always; margin: 0; } .pic-edge img, .pic-spread img { width: 100%; max-height: 100vh; object-fit: cover; } .pic-over { position: relative; } .pic-over figcaption { position: absolute; left: 6%; right: 6%; margin: 0; background: rgba(255,255,255,.86); color: #111; padding: .4em .6em; border-radius: .4em; font-style: normal; font-size: 1.15em; } .pic-over-top figcaption { top: 4%; } .pic-over-bottom figcaption { bottom: 4%; } .pic figcaption { font-style: italic; font-size: .9em; margin-top: .4em; text-indent: 0; }\n' +
     '.noteref { text-decoration: none; } .notes { margin-top: 2em; border-top: 1px solid; font-size: .85em; } .notes h2 { font-size: 1em; text-align: left; } .notes p { text-indent: 0; }\n' +
     '.drop { float: left; font-size: 3.2em; line-height: .9; margin: .05em .08em 0 0; } .sc { font-variant: small-caps; letter-spacing: .04em; }\n';
 
