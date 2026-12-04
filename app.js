@@ -1069,6 +1069,9 @@
       return ta.anchor({ s: at, e: at + 1 });
     };
     ta.value = ch.body;
+    // Pictures show on the writing page under their [PICTURE: …] lines (picture books)
+    const showPics = () => { if (rich) loadPictures(book, [{ body: ta.value }]).then((m) => { const mm = new Map(); m.forEach((v, k) => mm.set(k, v.src)); RichText.setPictures(mm); }).catch(() => {}); };
+    showPics();
     const hist = editHistory(ta, () => JSON.stringify(described), (d) => { described = JSON.parse(d); saveDescribed(); }, () => {
       hit = null; refresh(); saver.changed(); if (markers) markers.later(); updateUndoButtons();
     });
@@ -1534,13 +1537,16 @@
         const up = h('input', { type: 'file', accept: 'image/*', class: 'field', 'aria-label': 'New picture file', onchange: () => { file = up.files[0] || null; if (file) { pick.value = ''; name.value = name.value || file.name.replace(/\.[^.]+$/, ''); } } });
         const name = h('input', { class: 'field', placeholder: 'Name for a new picture, e.g. Map of Terra', 'aria-label': 'Picture name' });
         const cap = h('input', { class: 'field', placeholder: 'Caption (optional)', 'aria-label': 'Caption' });
+        const size = h('select', { class: 'field', 'aria-label': 'Picture size' },
+          ...Object.keys(Fmt.PIC_SIZES).map((k) => h('option', { value: k, selected: k === 'large' ? '' : null }, Fmt.PIC_SIZES[k].label + (k === 'page' ? ' (a page to itself, for picture books)' : ''))));
         return [h('h2', null, 'Put a picture in the book'),
-          h('p', { class: 'sub' }, 'It goes on its own line as [PICTURE: name | caption] and shows in Page view, PDF, ebook and Word.'),
+          h('p', { class: 'sub' }, 'It goes on its own line as [PICTURE: name | caption | size] and shows on this page, in Page view, PDF, ebook and Word.'),
           h('label', { class: 'lbl' }, 'From the vault'), pick,
           h('label', { class: 'lbl' }, 'Or a new picture'), up, name,
           h('label', { class: 'lbl' }, 'Caption'), cap,
+          h('label', { class: 'lbl' }, 'Size'), size,
           h('div', { class: 'btns' }, h('button', { class: 'btn secondary', onclick: () => done(null) }, 'Cancel'),
-            h('button', { class: 'btn', onclick: () => done({ id: pick.value, name: name.value.trim(), cap: cap.value.trim() }) }, 'Insert'))];
+            h('button', { class: 'btn', onclick: () => done({ id: pick.value, name: name.value.trim(), cap: cap.value.trim(), size: size.value }) }, 'Insert'))];
       });
       if (!res) return;
       let title;
@@ -1554,12 +1560,13 @@
       } else if (res.id) title = withPics.find((m) => m.id === res.id).title;
       else { toast('Choose a vault picture or a picture file.'); return; }
       const v = ta.value, ls = v.lastIndexOf('\n', at - 1) + 1;
-      const line = '[PICTURE: ' + title.replace(/[\]|]/g, ' ') + (res.cap ? ' | ' + res.cap.replace(/\]/g, ')') : '') + ']';
+      const line = Fmt.picLine(title, res.cap, res.size);
       const ins = (ls === at ? '' : '\n') + line + '\n';
       ta.focus();
       ta.setRangeText(ins, at, at, 'end');
       ta.dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: ins, bubbles: true }));
-      toast('Picture added. See it in Page view.');
+      showPics();
+      toast('Picture added.');
     }
 
     function applyFormat(kind, s0, e0) {
@@ -3368,9 +3375,10 @@
     function el(b, from, to, cont, chId) {
       if (b.kind === 'pic') {
         const p = picCache.get(String(b.name).toLowerCase());
-        const maxW = pageW - 2 * mar - gutter, maxH = contentH * 0.62;
+        const S = Fmt.PIC_SIZES[b.size] || Fmt.PIC_SIZES.large;   // picture-book sizes; Large = as before
+        const maxW = (pageW - 2 * mar - gutter) * S.w, maxH = contentH * S.h * (b.size === 'page' && b.caption ? 0.9 : 1);
         const k = p ? Math.min(maxW / p.w, maxH / p.h) : 0;
-        return h('figure', { class: 'pv-pic', 'data-ch': chId, 'data-at': b.at, 'data-len': 1 },
+        return h('figure', { class: 'pv-pic pv-pic-' + (b.size || 'large'), 'data-ch': chId, 'data-at': b.at, 'data-len': 1 },
           p ? h('img', { src: p.src, alt: b.caption || b.name, style: 'width:' + Math.round(p.w * k) + 'px;height:' + Math.round(p.h * k) + 'px' })
             : h('div', { class: 'pv-pic-missing', style: 'height:' + Math.round(contentH * 0.2) + 'px' }, 'Picture not found: "' + b.name + '". Give a vault entry that name and a picture.'),
           b.caption ? h('figcaption', null, b.caption) : null);
@@ -3406,7 +3414,14 @@
       t.replaceWith(frag);
     }
     // Add a block, moving to a new page or splitting it between pages when it doesn't fit.
+    let afterWhole = false;   // a whole-page picture: what comes next starts a new page
     function add(b, chId) {
+      if (afterWhole) { afterWhole = false; if (content.childNodes.length) newPage(); }
+      if (b.kind === 'pic' && b.size === 'page') {
+        if (content.childNodes.length) newPage();
+        place(el(b, 0, 1, false, chId), b, 0, chId);
+        afterWhole = true; return;
+      }
       const len = b.runs.reduce((n, r) => n + r.t.length, 0);
       let from = 0, cont = false;
       while (true) {

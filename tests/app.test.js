@@ -355,6 +355,74 @@ test('Pictures in the book and the cover size calculator', { timeout: 60000 }, a
   await ctx.close();
 });
 
+test('Picture books: pictures show on the writing page, sizes, a whole page to itself, square page sizes', { timeout: 90000 }, async () => {
+  const { ctx, page } = await openSite(b, site.base, { viewport: { width: 1440, height: 900 } });
+  const problems = watch(page, site.base);
+  await openFable(page);
+  const body = 'Once upon a time there was a fox.\n[PICTURE: Fox | The fox | whole page]\nThe fox ran home.\n[PICTURE: Moon | | small]\n[PICTURE: Fox]\nThe end.';
+  const ids = await page.evaluate(async (body) => {
+    const pic = (col, w, hh) => { const c = document.createElement('canvas'); c.width = w; c.height = hh; const g = c.getContext('2d'); g.fillStyle = col; g.fillRect(0, 0, w, hh); return c.toDataURL('image/png'); };
+    const bk = await DB.createBook('The Fox'); const B = bk.id || bk; const chs = await DB.listChapters(B);
+    const f = await DB.createNote({ title: 'Fox', type: 'thing' }); await DB.updateNote(f.id, { image: pic('#d60', 800, 600) });
+    const m = await DB.createNote({ title: 'Moon', type: 'thing' }); await DB.updateNote(m.id, { image: pic('#eec', 400, 400) });
+    await DB.updateChapter(chs[0].id, { title: 'One', body });
+    await DB.updateBook(B, { format: { page: 'sq85', view: 'scroll' } });
+    return { B, c: chs[0].id };
+  }, body);
+  // the line format: sizes and captions
+  const parsed = await page.evaluate(() => [Fmt.parse('[PICTURE: Fox | The fox | whole page]')[0], Fmt.parse('[PICTURE: Moon | | small]')[0], Fmt.parse('[PICTURE: Fox | A | B]')[0], Fmt.picLine('Fox', '', 'page'), Fmt.picLine('Fox', 'Hi', 'large')]);
+  assert.equal(parsed[0].size, 'page'); assert.equal(parsed[0].caption, 'The fox');
+  assert.equal(parsed[1].size, 'small'); assert.equal(parsed[1].caption, '');
+  assert.equal(parsed[2].size, 'large'); assert.equal(parsed[2].caption, 'A | B', 'a caption with a | that is not a size stays a caption');
+  assert.equal(parsed[3], '[PICTURE: Fox | | whole page]'); assert.equal(parsed[4], '[PICTURE: Fox | Hi]');
+  // the writing page shows the pictures under their lines, and the saved text is unchanged
+  await page.goto(site.base + '#/write/' + encodeURIComponent(ids.c)); await page.reload();
+  await page.waitForFunction(() => document.querySelectorAll('.rb-picimg').length === 3);
+  const w = await page.evaluate(() => ({ sizes: [...document.querySelectorAll('.rb-picimg')].map((i) => i.dataset.size), loaded: [...document.querySelectorAll('.rb-picimg')].every((i) => i.complete && i.naturalWidth > 0),
+    value: document.querySelector('.page-text').value, smallW: document.querySelectorAll('.rb-picimg')[1].getBoundingClientRect().width, bigW: document.querySelectorAll('.rb-picimg')[2].getBoundingClientRect().width }));
+  assert.deepEqual(w.sizes, ['page', 'small', 'large']); assert.ok(w.loaded);
+  assert.equal(w.value, body, 'pictures add nothing to the text');
+  assert.ok(w.smallW < w.bigW, 'small is smaller');
+  // typing after a picture still lands in the right place
+  const after = await page.evaluate(() => { const ta = document.querySelector('.page-text'); const at = ta.value.indexOf('The end.'); ta.focus(); ta.setSelectionRange(at, at); ta.setRangeText('Really. ', at, at, 'end'); ta.dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: 'x', bubbles: true })); return ta.value; });
+  assert.ok(after.endsWith('Really. The end.')); assert.equal(await page.locator('.rb-picimg').count(), 3, 'pictures stay after an edit');
+  // Page view: the whole-page picture is alone on its page, square pages
+  await page.evaluate(async (c) => DB.updateChapter(c, { body: document.querySelector('.page-text').value }), ids.c);
+  await page.goto(site.base + '#/pages/' + encodeURIComponent(ids.B)); await page.reload();
+  await page.waitForSelector('.pv-pic-page img');
+  const pv = await page.evaluate(() => {
+    const pg = document.querySelector('.pv-pic-page').closest('.pv-page'), r = pg.getBoundingClientRect(), img = pg.querySelector('.pv-pic-page img').getBoundingClientRect();
+    return { square: Math.abs(r.width - r.height) < 2, alone: pg.querySelectorAll('p.pv-p, .pv-pic').length, fill: Math.max(img.width / r.width, img.height / r.height),
+      next: (() => { const all = [...document.querySelectorAll('.pv-page')], i = all.indexOf(pg); return !!all[i + 1] && all[i + 1].textContent.includes('The fox ran home') && !pg.textContent.includes('The fox ran home') && all[i - 1].textContent.includes('Once upon'); })(), small: document.querySelector('.pv-pic-small img').getBoundingClientRect().width < document.querySelector('.pv-pic-large img').getBoundingClientRect().width };
+  });
+  assert.ok(pv.square, 'square 8.5 × 8.5 page'); assert.equal(pv.alone, 1, 'the whole-page picture has the page to itself');
+  assert.ok(pv.fill > 0.6, 'and fills it (' + pv.fill.toFixed(2) + ')'); assert.ok(pv.next, 'the story carries on on the next page'); assert.ok(pv.small);
+  // Word: the whole-page picture starts a page and the text after it goes to the next; ebook: sizes kept
+  const files = await page.evaluate(async (B) => {
+    const book = await DB.getBook(B), chs = await DB.bookChapters(B), pics = new Map();
+    for (const t of ['Fox', 'Moon']) { const m = (await DB.listNoteMeta()).find((x) => x.title === t); const n = await DB.getNote(m.id); pics.set(t.toLowerCase(), { src: n.image, w: t === 'Fox' ? 800 : 400, h: t === 'Fox' ? 600 : 400 }); }
+    const unzip = async (u8, name) => { const dv = new DataView(u8.buffer, u8.byteOffset); let p = 0;
+      while (dv.getUint32(p, true) === 0x04034b50) { const method = dv.getUint16(p + 8, true), size = dv.getUint32(p + 18, true), nl = dv.getUint16(p + 26, true), xl = dv.getUint16(p + 28, true);
+        const fname = new TextDecoder().decode(u8.subarray(p + 30, p + 30 + nl)), data = u8.subarray(p + 30 + nl + xl, p + 30 + nl + xl + size);
+        if (fname === name) return method === 0 ? new TextDecoder().decode(data) : new TextDecoder().decode(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+        p += 30 + nl + xl + size; } return ''; };
+    const doc = await unzip(Docx.build(book, chs, { pics }), 'word/document.xml'), ep = await unzip(Books.epub(book, chs, 'R', pics), 'OEBPS/ch1.xhtml');
+    const ext = [...doc.matchAll(/<wp:extent cx="(\d+)"/g)].map((m) => +m[1]);
+    return { brk: (doc.match(/<w:pStyle w:val="Picture"\/><w:pageBreakBefore\/>/g) || []).length, pageAfter: doc.includes('<w:br w:type="page"/>'), ext, sect: /<w:pgSz w:w="(\d+)" w:h="(\d+)"/.exec(doc).slice(1), ep: ['pic-page', 'pic-small', 'pic-large'].map((c) => ep.includes('class="pic ' + c + '"')) };
+  }, ids.B);
+  assert.equal(files.brk, 1); assert.ok(files.pageAfter);
+  assert.ok(files.ext[1] < files.ext[2] && files.ext[0] >= files.ext[2], 'Word sizes: small < large <= whole page ' + files.ext);
+  assert.deepEqual(files.sect, ['12240', '12240'], 'Word page is 8.5 × 8.5 in');
+  assert.deepEqual(files.ep, [true, true, true]);
+  // the Insert picture box has a Size choice and writes the size into the line
+  const sizes = await page.evaluate(() => Object.values(Fmt.PIC_SIZES).map((x) => x.label));
+  assert.deepEqual(sizes, ['Small', 'Medium', 'Large', 'Whole page']);
+  const pages = await page.evaluate(() => Object.keys(Fmt.PAGES));
+  for (const k of ['sq85', 'sq8', 'pb810', 'pb108', 'pb118']) assert.ok(pages.includes(k), k);
+  assert.deepEqual(problems, []);
+  await ctx.close();
+});
+
 test('Footnotes: added from the Format menu; real footnotes in Word, pop-up notes in ebooks, notes at the chapter end in Page view', { timeout: 60000 }, async () => {
   const { ctx, page } = await openSite(b, site.base, { viewport: { width: 1440, height: 900 } });
   const problems = watch(page, site.base);

@@ -34,3 +34,13 @@ Cross items out as they are built. Pick next steps from here.
 - [ ] Back cover extras: author photo and bio, publisher logo on the spine.
 - [ ] Hardcover and IngramSpark cover sizes (BookBrush); now Amazon KDP paperback and ebook only.
 - [ ] Shown on a 3D or flat mockup in the book's own library card.
+
+## Picture books (compared with Book Creator, Canva, BookBildr and Amazon KDP Kids' Book Creator, Dec 2026)
+Done 2026-12-04: pictures show on the writing page; sizes Small / Medium / Large / Whole page; a whole-page picture gets its own page; square, tall and wide picture-book page sizes.
+- [ ] Full-bleed pictures that run off the page edge (0.125" bleed for print) (KDP Kids' Book Creator, Canva).
+- [ ] Words on top of a picture, with a box or shadow so they read clearly (Book Creator, Canva).
+- [ ] Two-page spreads: one picture across both facing pages (KDP Kids' Book Creator, BookBildr).
+- [ ] Picture beside the words, with the words wrapping around it (Word, Book Creator).
+- [ ] Ready-made page layouts (picture top / words bottom, etc.) (Canva, BookBildr).
+- [ ] Crop and move the picture inside its frame (Canva, Book Creator).
+- [ ] Fixed-layout ebook for picture books (Kindle Kids' Book Creator); our ebook flows the text.

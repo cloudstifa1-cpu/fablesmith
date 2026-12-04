@@ -41,6 +41,34 @@
 
   // A picture on its own line: [PICTURE: name of a vault entry with a picture | optional caption]
   const PIC_RE = /^\s*\[PICTURE:\s*([^\]|]+?)\s*(?:\|\s*([^\]]*?))?\s*\]\s*$/i;
+  // Picture sizes (for picture books): [PICTURE: name | caption | whole page]. w/h = share of the text
+  // area's width and height the picture may fill. Large is how pictures were before sizes (the default).
+  // A whole-page picture gets a page to itself and fills it.
+  const PIC_SIZES = {
+    small: { label: 'Small', w: 0.4, h: 0.3 },
+    medium: { label: 'Medium', w: 0.7, h: 0.45 },
+    large: { label: 'Large', w: 1, h: 0.62 },
+    page: { label: 'Whole page', w: 1, h: 1 },
+  };
+  function picSize(word) {
+    const w = String(word || '').trim().toLowerCase();
+    if (PIC_SIZES[w]) return w;
+    if (/^(whole|full)( page)?$|^page$/.test(w)) return 'page';
+    return '';
+  }
+  // The part after the name: "caption", "caption | size", or "| size" (no caption).
+  function picParts(rest) {
+    let caption = String(rest || '').trim(), size = 'large';
+    const m = /^(.*?)\s*\|\s*([^|]*)$/.exec(caption);
+    if (m && picSize(m[2])) { caption = m[1].trim(); size = picSize(m[2]); }
+    else if (picSize(caption) && /^\|/.test(String(rest || '').trim())) { size = picSize(caption); caption = ''; }
+    return { caption, size };
+  }
+  function picLine(name, caption, size) {
+    const n = String(name).replace(/[\]|]/g, ' ').trim(), c = String(caption || '').replace(/\]/g, ')').trim();
+    const z = size && size !== 'large' && PIC_SIZES[size] ? PIC_SIZES[size].label.toLowerCase() : '';
+    return '[PICTURE: ' + n + (c ? ' | ' + c : z ? ' |' : '') + (z ? ' | ' + z : '') + ']';
+  }
   function parse(body, opts) {
     if (!(opts && opts.track) && hasChanges(body)) body = accept(body);
     const out = [];
@@ -51,7 +79,7 @@
       if (!line.trim()) continue;
       let m;
       if (BREAK_RE.test(line)) { out.push({ kind: 'break', text: '', at }); continue; }
-      if ((m = PIC_RE.exec(line))) { out.push({ kind: 'pic', name: m[1].trim(), caption: (m[2] || '').trim(), text: (m[2] || '').trim(), at }); continue; }
+      if ((m = PIC_RE.exec(line))) { const ps = picParts(m[2]); out.push({ kind: 'pic', name: m[1].trim(), caption: ps.caption, text: ps.caption, size: ps.size, at }); continue; }
       if ((m = HEAD_RE.exec(line))) { out.push({ kind: m[1].length === 1 ? 'h1' : 'h2', text: m[2].trim(), at: at + m[1].length + 1 }); continue; }
       if ((m = QUOTE_RE.exec(line))) { out.push({ kind: 'quote', text: m[1].trim(), at: at + line.indexOf(m[1]) }); continue; }
       if ((m = BULLET_RE.exec(line))) {
@@ -115,6 +143,12 @@
     digest: { label: 'Book 5.5 × 8.5 in', w: 5.5, h: 8.5 },
     novel: { label: 'Book 5.25 × 8 in', w: 5.25, h: 8 },
     pocket: { label: 'Book 5 × 8 in', w: 5, h: 8 },
+    // Picture-book sizes (Amazon KDP's usual children's book trims)
+    sq85: { label: 'Picture book 8.5 × 8.5 in (square)', w: 8.5, h: 8.5 },
+    sq8: { label: 'Picture book 8 × 8 in (square)', w: 8, h: 8 },
+    pb810: { label: 'Picture book 8 × 10 in (tall)', w: 8, h: 10 },
+    pb108: { label: 'Picture book 10 × 8 in (wide)', w: 10, h: 8 },
+    pb118: { label: 'Picture book 11 × 8.5 in (wide)', w: 11, h: 8.5 },
   };
   // css: font used on screen (bundled, works offline); word: font name in the Word file.
   const FONTS = {
@@ -216,5 +250,5 @@
     return Math.max(1, Math.floor(contentPt / (s.size * 1.15 * s.spacing)));
   }
 
-  self.Fmt = { FN_RE, footnotes, SUP, PIC_RE, THEMES, ORNAMENTS, ORNAMENT_LABELS, LABELS, chapterLabel, ornament, chapterNumbers, opening, numberWord, roman, BULLETS, parse, runs, hasChanges, accept, reject, CHANGE_RE, PAGES, FONTS, SPACING, DEFAULTS, settings, linesPerPage, gutterFor, estimatePages, details, copyrightLines, backMatter };
+  self.Fmt = { FN_RE, footnotes, SUP, PIC_RE, PIC_SIZES, picSize, picParts, picLine, THEMES, ORNAMENTS, ORNAMENT_LABELS, LABELS, chapterLabel, ornament, chapterNumbers, opening, numberWord, roman, BULLETS, parse, runs, hasChanges, accept, reject, CHANGE_RE, PAGES, FONTS, SPACING, DEFAULTS, settings, linesPerPage, gutterFor, estimatePages, details, copyrightLines, backMatter };
 })();

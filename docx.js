@@ -140,7 +140,7 @@
   }
   let ornamentText = '*   *   *'; // the scene break mark from the book design (set per document)
   // Pictures: opts.pics is a Map(lower-case name -> { src (data URL), w, h }); media collects the files.
-  let pics = null, media = [], pageWidthIn = 5;
+  let pics = null, media = [], pageWidthIn = 5, textHeightIn = 7;
   function pictureXml(b) {
     const p = pics && pics.get(String(b.name).toLowerCase());
     const m = p && /^data:(image\/(png|jpe?g));base64,(.*)$/.exec(p.src);
@@ -149,15 +149,20 @@
     const bin = atob(m[3]), bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
     media.push({ name: 'image' + n + '.' + ext, bytes, rid: 'rIdImg' + n });
-    const k = Math.min(pageWidthIn * 914400 / p.w, 4.5 * 914400 / p.h); // fit the text width, at most 4.5 inches tall
+    // fit the text width, at most 4.5 inches tall (Large, as before); other picture-book sizes scale that box,
+    // and a whole-page picture fills the text area on a page of its own
+    const S = Fmt.PIC_SIZES[b.size] || Fmt.PIC_SIZES.large, whole = b.size === 'page';
+    const boxH = whole ? Math.max(1, textHeightIn - (b.caption ? 0.5 : 0.1)) : 4.5 * S.h / 0.62;
+    const k = Math.min(pageWidthIn * S.w * 914400 / p.w, boxH * 914400 / p.h);
     const cx = Math.round(p.w * k), cy = Math.round(p.h * k);
     const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
-    return '<w:p><w:pPr><w:pStyle w:val="Picture"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="' + cx + '" cy="' + cy + '"/>' +
+    return '<w:p><w:pPr><w:pStyle w:val="Picture"/>' + (whole ? '<w:pageBreakBefore/>' : '') + '</w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="' + cx + '" cy="' + cy + '"/>' +
       '<wp:docPr id="' + n + '" name="Picture ' + n + '" descr="' + esc(b.caption || b.name) + '"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="' + A + '" noChangeAspect="1"/></wp:cNvGraphicFramePr>' +
       '<a:graphic xmlns:a="' + A + '"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
       '<pic:nvPicPr><pic:cNvPr id="' + n + '" name="image' + n + '"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdImg' + n + '"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>' +
       '<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="' + cx + '" cy="' + cy + '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>' +
-      (b.caption ? para('Caption', runsXml(b.caption)) : '');
+      (b.caption ? para('Caption', runsXml(b.caption)) : '') +
+      (whole ? '<w:p><w:r><w:br w:type="page"/></w:r></w:p>' : '');   // what follows starts on a new page
   }
   // Book design: the chapter's first paragraph with a drop cap and/or small capitals.
   function openingXml(b, s) {
@@ -325,6 +330,7 @@
     pics = (opts && opts.pics) || null; media = []; fnNotes = [];
     const P = Fmt.PAGES[s.page] || Fmt.PAGES.letter;
     pageWidthIn = Math.max(2, P.w - 2 * s.margin - (s.print ? 0.5 : 0));
+    textHeightIn = Math.max(2, P.h - 2 * s.margin - 0.6);   // room left for the page number
     try {
       const doc = documentXml(book, chapters, s);
       const comments = review && review.comments.length ? commentsXml() : null;

@@ -64,7 +64,43 @@
     if (last < text.length) parent.append(text.slice(last));
   }
 
+  // Pictures on the writing page: a [PICTURE: name | caption | size] line keeps its words (so offsets,
+  // undo and sync don't change) and shows the picture under them. The <img> holds no text, so it counts
+  // as nothing. The app fills the pictures in with RichText.setPictures(Map lower-case name -> data URL).
+  let pictures = new Map();
+  function picOf(line) {
+    const F = self.Fmt;
+    if (!F || !F.PIC_RE.test(line)) return null;
+    const b = F.parse(line)[0];
+    return b && b.kind === 'pic' ? b : null;
+  }
+  function picImg(el, b) {
+    let img = el.querySelector('img.rb-picimg');
+    const src = pictures.get(String(b.name).toLowerCase());
+    if (!src) { if (img) img.remove(); el.classList.add('rb-pic-none'); return; }
+    el.classList.remove('rb-pic-none');
+    if (!img) { img = document.createElement('img'); img.className = 'rb-picimg'; img.contentEditable = 'false'; img.draggable = false; el.append(img); }
+    img.alt = b.caption || b.name;
+    img.dataset.size = b.size || 'large';
+    if (img.getAttribute('src') !== src) img.src = src;
+  }
+  function setPictures(map) {
+    pictures = map instanceof Map ? map : new Map();
+    for (const el of document.querySelectorAll('.rich-ed .rb-pic')) {
+      const b = picOf(serBlock(el));
+      if (b) picImg(el, b);
+    }
+  }
+
   function block(line) {
+    const pb = picOf(line);
+    if (pb) {
+      const el = document.createElement('div');
+      el.className = 'rb rb-pic';
+      el.append(line);
+      picImg(el, pb);
+      return el;
+    }
     const k = kindOf(line);
     const el = document.createElement('div');
     el.className = 'rb rb-' + k.kind;
@@ -488,5 +524,5 @@
     return root;
   }
 
-  self.RichText = { create, supported, kindOf };
+  self.RichText = { create, supported, kindOf, setPictures };
 })();
