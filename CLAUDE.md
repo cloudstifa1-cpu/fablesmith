@@ -19,8 +19,14 @@ Fablesmith (writer app): Word/Google Docs-like writing app with a word-linking v
 Push to `main` → GitHub Actions runs the tests and builds the APK, then puts it on the **"latest" release** (Releases → latest → download the APK on the phone). Desktop (Windows/Mac) builds go to the "desktop-latest" release.
 Run `python3 .github/basic_checks.py` before pushing.
 
+## Tests
+- `tests/` uses Node's built-in test runner and Playwright (Chromium). Run: `cd tests && npm test` (in Claude's cloud workspace Playwright is already installed).
+- `app.test.js`: the app's features (copied from the website repo's `tests/fable.test.js`; when a feature's test is added there, add it here too). `sync.test.js`: phone/computer sync with two pretend devices.
+- The APK and desktop builds run these first; a failure stops the build.
+
 ## Done
 - See README / blueprint files.
+- 2026-12-03: real tests in this repo, sync test, tests run before every build.
 
 ## Next
-- (Raven to fill in)
+- Pick from `GAPS.md` (code problems first: tests for the untested features, split `app.js`, move the signing key to GitHub secrets).

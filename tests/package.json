@@ -1,0 +1,11 @@
+{
+  "name": "fablesmith-checks",
+  "private": true,
+  "description": "Automatic checks for FableSmith. Inside this folder: npm install, npx playwright install chromium, npm test.",
+  "scripts": {
+    "test": "node --test --test-concurrency=1"
+  },
+  "devDependencies": {
+    "playwright": "1.56.0"
+  }
+}

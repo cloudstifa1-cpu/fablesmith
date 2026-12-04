@@ -31,6 +31,13 @@ jobs:
       - name: Basic checks (code parses, links, JSON)
         run: python3 .github/basic_checks.py
 
+      - name: FableSmith tests (the app really works; a failure stops the build)
+        working-directory: tests
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+          npm test
+
       - name: Install Android build tools
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true

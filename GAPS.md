@@ -4,8 +4,9 @@ Compared with Scrivener 3, Google Docs / Word, Vellum, Atticus, Final Draft, Plo
 Cross items out as they are built. Pick next steps from here.
 
 ## Code problems (fix first)
-- [ ] The app repo has no real tests. Its build only checks that the code parses, so a broken app can still ship as an APK. The 19 real tests live in the website repo (`tests/fable.test.js`) and only run there. Copy them here and run them before the APK build.
-- [ ] Untested features: sync between phone and computer (newest-change-wins merge — the biggest data-loss risk), version history, find & replace, import, query letters, submissions tracker, articles, Word comments / tracked changes.
+- [x] ~~The app repo has no real tests.~~ Done 2026-12-03: `tests/app.test.js` (15 checks copied from the website's `fable.test.js`, the app's own parts) and `tests/sync.test.js` run before every APK and desktop build; a failure stops the build.
+- [x] ~~Sync between phone and computer untested.~~ Done 2026-12-03: `tests/sync.test.js` (two pretend devices: newest wins, Version history keeps replaced words, both-changed chapters, Trash, a later edit beats a delete, vault, settings, damaged file).
+- [ ] Still untested: version history screen (restore), find & replace, import, query letters, submissions tracker, articles, Word comments / tracked changes.
 - [ ] `app.js` is one 6,000-line file. Two chats working at once collide in it, and every fix costs more to read. Split it into parts (library, writing page, vault, exports, menus).
 - [ ] The APK signing key and its fallback password (`ravenswriter` in `android/build.sh`) are in the repo. Move the key and password into GitHub secrets. Keep a safe copy of the key: losing it means the app can't be updated on phones (or Google Play).
 
