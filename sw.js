@@ -1,5 +1,5 @@
 // Bump CACHE_VERSION whenever any precached file changes.
-const CACHE_VERSION = 'v26';
+const CACHE_VERSION = 'v27';
 const CACHE_NAME = 'writer-shell-' + CACHE_VERSION;
 
 const PRECACHE = [
@@ -11,7 +11,7 @@ const PRECACHE = [
   './links.js',
   './format.js',
   './docx.js',
-  './books.js', './sync.js', './revise.js', './screenplay.js', './rich.js', './scenes.js', './ai.js', './voice.js', './report.js', './production.js',
+  './books.js', './sync.js', './revise.js', './screenplay.js', './rich.js', './scenes.js', './ai.js', './voice.js', './report.js', './production.js', './cover.js',
   './lib/pdf.min.js',
   './lib/pdf.worker.min.js',
   './fonts/arimo-latin-400-italic.woff2',
@@ -30,6 +30,15 @@ const PRECACHE = [
   './fonts/tinos-latin-400-normal.woff2',
   './fonts/tinos-latin-700-italic.woff2',
   './fonts/tinos-latin-700-normal.woff2',
+  './fonts/cinzel-latin-400-normal.woff2',
+  './fonts/cinzel-latin-700-normal.woff2',
+  './fonts/playfair-display-latin-400-normal.woff2',
+  './fonts/playfair-display-latin-700-normal.woff2',
+  './fonts/bebas-neue-latin-400-normal.woff2',
+  './fonts/unifrakturmaguntia-latin-400-normal.woff2',
+  './fonts/cormorant-garamond-latin-400-normal.woff2',
+  './fonts/cormorant-garamond-latin-700-normal.woff2',
+  './fonts/great-vibes-latin-400-normal.woff2',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',

@@ -1082,3 +1082,40 @@ h4.pv-note { margin-top: 1.4em; border-top: 1px solid currentColor; padding-top:
 .prod-print table { width: 100%; border-collapse: collapse; margin: 0 0 16px; page-break-inside: avoid; }
 .prod-print caption { text-align: left; font-weight: 700; padding: 6px 0; }
 .prod-print th, .prod-print td { border: 1px solid #555; padding: 4px 6px; text-align: left; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+
+/* ---- Cover maker (cover.js) ---- */
+@font-face { font-family: 'Cinzel'; src: url('fonts/cinzel-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Cinzel'; src: url('fonts/cinzel-latin-700-normal.woff2') format('woff2'); font-weight: 700; font-display: swap; }
+@font-face { font-family: 'Playfair Display'; src: url('fonts/playfair-display-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Playfair Display'; src: url('fonts/playfair-display-latin-700-normal.woff2') format('woff2'); font-weight: 700; font-display: swap; }
+@font-face { font-family: 'Bebas Neue'; src: url('fonts/bebas-neue-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'UnifrakturMaguntia'; src: url('fonts/unifrakturmaguntia-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Cormorant Garamond'; src: url('fonts/cormorant-garamond-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Cormorant Garamond'; src: url('fonts/cormorant-garamond-latin-700-normal.woff2') format('woff2'); font-weight: 700; font-display: swap; }
+@font-face { font-family: 'Great Vibes'; src: url('fonts/great-vibes-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+.cover-wrap { display: grid; gap: 16px; padding: 12px; max-width: 1400px; margin: 0 auto; }
+@media (min-width: 900px) { .cover-wrap { grid-template-columns: minmax(0, 1.4fr) minmax(320px, 1fr); align-items: start; } .cover-stage { position: sticky; top: 64px; } }
+.cover-stage { display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 0; }
+.cover-canvas { max-width: 100%; touch-action: none; cursor: grab; box-shadow: 0 2px 12px rgba(0,0,0,.45); border-radius: 2px; }
+.cover-info, .cover-note { color: var(--fg); font-size: .92rem; line-height: 1.45; margin: 6px 0; }
+.cover-info { text-align: center; font-weight: 600; }
+.cover-panel { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.cover-sec { border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; background: var(--surface); color: var(--fg); }
+.cover-sec > summary { font-weight: 700; font-size: 1.05rem; cursor: pointer; padding: 4px 0; color: var(--fg); }
+.cover-sec .lbl { display: block; margin: 10px 0 4px; color: var(--fg); font-weight: 600; }
+.cover-sec .field { width: 100%; box-sizing: border-box; }
+.cover-sec input[type="range"] { width: 100%; }
+.cover-sec .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.cover-kinds, .cover-btns { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
+.cover-paper { margin-top: 6px; }
+.cover-check, .cover-pick { display: flex; align-items: center; gap: 10px; margin: 10px 0; color: var(--fg); }
+.cover-check input { width: 22px; height: 22px; }
+.cover-colors { display: flex; flex-wrap: wrap; gap: 16px; }
+.cover-color { width: 48px; height: 36px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: none; }
+.cover-dl { display: flex; flex-direction: column; gap: 8px; }
+.cover-warn { color: #ffb4a8; font-weight: 600; }
+:root:not([data-theme="dark"]) .cover-warn { color: #b42318; }
+.cover-vault { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 10px; max-height: 60vh; overflow: auto; }
+.cover-vault-item { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--fg); }
+.cover-vault-item img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 6px; }
+.cover-ai-img { display: block; max-width: 100%; max-height: 50vh; margin: 10px auto; border-radius: 6px; }

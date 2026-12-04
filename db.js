@@ -135,7 +135,8 @@
       if ('kind' in changes && (changes.kind === 'book' || changes.kind === 'article')) b.kind = changes.kind;
       if ('details' in changes) b.details = Object.assign({}, b.details || {}, changes.details);
       if ('world' in changes) b.world = String(changes.world || '').trim();  // the vault world this book uses
-      if ('production' in changes) b.production = changes.production || null;  // screenplays: numbers, revisions, breakdown, schedule (production.js)
+      if ('production' in changes) b.production = changes.production || null;
+      if ('coverDesign' in changes) b.coverDesign = changes.coverDesign || null;  // the Cover maker's design (cover.js)  // screenplays: numbers, revisions, breakdown, schedule (production.js)
       if ('series' in changes) b.series = changes.series && String(changes.series.name || '').trim() ? { name: String(changes.series.name).trim(), num: Math.max(0, parseInt(changes.series.num, 10) || 0) } : null;
       if (!changes.quiet) b.updated = Date.now();
       s.put(b);

@@ -273,7 +273,7 @@
   }
   function replace(hash) { history.replaceState({ d: depth() }, '', hash); route(); }
   function parse() {
-    const m = location.hash.match(/^#\/(book|write|entry|pages|ebook|history|timeline|board|query|submissions|report|production)\/([^/?]+)/);
+    const m = location.hash.match(/^#\/(book|write|entry|pages|ebook|history|timeline|board|query|submissions|report|production|cover)\/([^/?]+)/);
     if (m) return { name: m[1], id: decodeURIComponent(m[2]) };
     if (location.hash.startsWith('#/search')) return { name: 'search' };
     if (location.hash.startsWith('#/vault')) return { name: 'vault' };
@@ -318,6 +318,7 @@
       else if (r.name === 'board') await showBoard(r.id, token);
       else if (r.name === 'report') await showReport(r.id, token);
       else if (r.name === 'production') await showProduction(r.id, token);
+      else if (r.name === 'cover') await showCover(r.id, token);
       else if (r.name === 'history') await showHistory(r.id, token);
       else if (r.name === 'pages') await showPages(r.id, token);
       else if (r.name === 'ebook') await showPages(r.id, token, true);
@@ -469,6 +470,7 @@
       { label: 'Word goal and finish date', icon: 'target', value: 'goal' },
       { label: 'Outline board', sub: 'A card per chapter and scene: summary, status, drag to reorder', icon: 'board', value: 'board' },
       { label: 'Revision report', sub: 'Pacing, sentence lengths, most-used words, repeated phrases, clichés, chapter by chapter', icon: 'check', value: 'report' },
+      { label: 'Cover maker', sub: 'Make the cover: picture (yours, the vault\'s or AI), title, author, back-cover words. Ebook, or the whole paperback cover', icon: 'image', value: 'covermake' },
       { label: 'Cover size', sub: 'Spine width and full cover size for a paperback, plus a template', icon: 'image', value: 'cover' },
       { label: 'Audiobook', sub: 'Each chapter as a sound file in the phone app\'s voice, or a narration script', icon: 'play', value: 'audio' },
       ...(window.FABLE_BOOK_LINKS || []).map((x, i) => ({ label: x.label, sub: x.sub, icon: x.icon || 'send', value: 'link:' + i })),
@@ -506,6 +508,8 @@
       nav('#/board/' + encodeURIComponent(b.id));
     } else if (v === 'report') {
       nav('#/report/' + encodeURIComponent(b.id));
+    } else if (v === 'covermake') {
+      nav('#/cover/' + encodeURIComponent(b.id));
     } else if (v === 'cover') {
       coverCalculator(b.id);
     } else if (v === 'audio') {
@@ -4662,10 +4666,8 @@
   // ---- Cover size calculator (Amazon KDP paperback numbers) ----
   // Spine = pages × paper thickness; full cover = bleed + back + spine + front + bleed (0.125" bleed).
   const PAPERS = { white: ['Black ink, white paper', 0.002252], cream: ['Black ink, cream paper', 0.0025], std: ['Standard color, white paper', 0.002252], premium: ['Premium color, white paper', 0.002347] };
-  async function coverCalculator(bookId) {
-    const book = await DB.getBook(bookId);
-    const s = Fmt.settings(book), P = Fmt.PAGES[s.page] || Fmt.PAGES.letter;
-    toast('Counting the pages…');
+  // The book's printed page count at its Page setup size (even: printers need an even count).
+  async function countPages(book) {
     const chapters = await DB.bookChapters(book.id);
     await loadPictures(book, chapters);
     const root = h('div', { style: 'position:absolute;left:-99999px;top:0;width:2000px' });
@@ -4677,8 +4679,15 @@
       await L.fontsReady();
       await L.run(L.steps(chapters));
       pages = L.pages.length;
-    } finally { root.remove(); hideToast(); }
-    pages += pages % 2; // printers need an even page count
+    } finally { root.remove(); }
+    return pages + (pages % 2);
+  }
+  async function coverCalculator(bookId) {
+    const book = await DB.getBook(bookId);
+    const s = Fmt.settings(book), P = Fmt.PAGES[s.page] || Fmt.PAGES.letter;
+    toast('Counting the pages…');
+    let pages = 0;
+    try { pages = await countPages(book); } finally { hideToast(); }
     const f3 = (x) => (Math.round(x * 1000) / 1000).toFixed(3);
     await openDialog((done) => {
       const n = h('input', { class: 'field', type: 'number', min: '24', max: '900', value: String(pages), 'aria-label': 'Page count' });
@@ -5335,6 +5344,18 @@
   }
 
   // ---- Story timeline (#/timeline/:bookId): what happens when ----
+  // Cover maker (cover.js)
+  async function showCover(bookId, token) {
+    const book = await DB.getBook(bookId);
+    if (stale(token)) return;
+    if (!book) { setBar({ title: 'Not found', back: () => goBack('#/') }); return; }
+    setBar({ title: 'Cover maker', back: () => goBack('#/book/' + encodeURIComponent(bookId)) });
+    view.className = 'cover-view';
+    await FableCover.show(view, book, {
+      h, toast, hideToast, openDialog, download, safeName, resizeImage, countPages, PAPERS, aiReady, aiSettings,
+      setLeave: (fn) => { leave = fn; },
+    });
+  }
   async function showTimeline(bookId, token) {
     const [book, allCh, allMetas] = await Promise.all([DB.getBook(bookId), DB.listChapters(bookId), DB.listNoteMeta()]);
     const metas = forBook(allMetas, book);
