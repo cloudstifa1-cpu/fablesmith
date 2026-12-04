@@ -190,14 +190,15 @@ test('Cover maker: pictures from a file, the vault and the AI (website free pict
   await page.waitForSelector('dialog .cover-warn');
   assert.match(await page.textContent('dialog .cover-warn'), /OpenRouter/);
   await page.click('dialog >> text=Close');
-  // 5. Own OpenRouter account (pretend OpenRouter)
+  // 5. Own OpenRouter account (pretend OpenRouter), also when the website's free pictures say no
   const sent = [];
   const yellow = await page.evaluate(() => { const c = document.createElement('canvas'); c.width = 64; c.height = 96; const g = c.getContext('2d'); g.fillStyle = '#f0e020'; g.fillRect(0, 0, 64, 96); return c.toDataURL('image/png'); });
   await ctx.route('https://openrouter.ai/**', async (route) => {
     sent.push({ auth: route.request().headers().authorization, body: JSON.parse(route.request().postData()) });
     await route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ choices: [{ message: { content: '', images: [{ image_url: { url: yellow } }] } }] }) });
   });
-  await page.evaluate(() => FableAI.setKey('openrouter', 'or-test'));
+  // The website says no (e.g. pictures are owner-only for now): their own OpenRouter account is used instead
+  await page.evaluate(() => { window.FABLE_IMAGINE = async () => { throw new Error('Only the owner can make pictures for now.'); }; FableAI.setKey('openrouter', 'or-test'); });
   await page.click('text=✦ AI picture'); await page.click('dialog >> text=✦ Make the picture'); await page.click('dialog >> text=Use this picture');
   await page.waitForFunction(() => { const c = document.createElement('canvas'); __cover.draw(c, 20, false); const d = c.getContext('2d').getImageData(60, 100, 1, 1).data; return d[0] > 100 && d[1] > 100 && d[2] < 60; });
   assert.equal(sent[0].auth, 'Bearer or-test');

@@ -27,6 +27,7 @@ Run `python3 .github/basic_checks.py` before pushing.
 ## Done
 - See README / blueprint files.
 - 2026-12-03: real tests in this repo, sync test, tests run before every build.
+- 2026-12-04: Cover maker (`cover.js`, Book menu → Cover maker, route `#/cover/<book>`, saved as `book.coverDesign`): ebook 1600×2560 or the whole KDP paperback cover (back, spine, front, 0.125" bleed, 300 DPI, sized like Cover size; `countPages` in app.js is shared). Pictures: upload, vault, AI (website: `window.FABLE_IMAGINE` → free `/api/imagine`; else own OpenRouter key). AI writes the back-cover words and describes a picture (own key). Four layouts, nine fonts (six new in `fonts/`, SIL OFL), guide lines on the preview only. Downloads: ebook JPEG, paperback PDF (`pdfFromJpeg`, one page at the full size), front JPEG; "use as the ebook cover". Tests: `tests/cover.test.js`. Gaps in GAPS.md.
 
 ## Next
 - Pick from `GAPS.md` (code problems first: tests for the untested features, split `app.js`, move the signing key to GitHub secrets).

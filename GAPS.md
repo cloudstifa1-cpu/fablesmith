@@ -23,3 +23,14 @@ Cross items out as they are built. Pick next steps from here.
 - [ ] Audiobook as MP3, and recording on the desktop app (Windows' voice).
 - [ ] Talk to type on the desktop app.
 - [ ] Screenplay production: call sheets, day-out-of-days (SW/WF), cast ID numbers, locked A pages, budgets (Movie Magic, StudioBinder).
+
+## Cover maker (built 2026-12-04) — compared with Canva and BookBrush
+- [ ] Move and resize each piece of text by dragging (Canva, BookBrush); now the words follow one of four layouts.
+- [ ] Ready-made cover templates by genre (Canva, BookBrush).
+- [ ] Many more fonts (Canva has thousands; we have nine) and text effects: outline, curved words, gradient letters (Canva).
+- [ ] 3D book mockups and ad/social pictures of the cover (BookBrush).
+- [ ] Stock photo library (Canva).
+- [ ] Picture tools: remove the background, filters, more than one picture on the cover (Canva).
+- [ ] Back cover extras: author photo and bio, publisher logo on the spine.
+- [ ] Hardcover and IngramSpark cover sizes (BookBrush); now Amazon KDP paperback and ebook only.
+- [ ] Shown on a 3D or flat mockup in the book's own library card.

@@ -293,8 +293,11 @@
   // A picture from the AI. The website's free pictures first, then the member's own OpenRouter account.
   async function aiPicture(prompt) {
     const full = prompt.trim() + NO_WORDS;
-    if (typeof window.FABLE_IMAGINE === 'function') return window.FABLE_IMAGINE(full, { model: AI_MODEL, width: 832, height: 1216 });
     const c = self.FableAI ? FableAI.cfg() : {};
+    if (typeof window.FABLE_IMAGINE === 'function') {
+      try { return await window.FABLE_IMAGINE(full, { model: AI_MODEL, width: 832, height: 1216 }); }
+      catch (e) { if (!(c.provider === 'openrouter' && c.key)) throw e; } // the website said no: try their own account
+    }
     if (c.provider !== 'openrouter' || !c.key) {
       const e = new Error('AI pictures need the website (free) or an OpenRouter account connected in AI settings. Claude itself can\'t paint pictures.');
       e.needSetup = true; throw e;
