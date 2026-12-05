@@ -44,6 +44,9 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0" "platforms;android-34" > /dev/null
 
       - name: Build APK
+        env:
+          WRITER_KEYSTORE_B64: ${{ secrets.WRITER_KEYSTORE_B64 }}
+          WRITER_KS_PASS: ${{ secrets.WRITER_KS_PASS }}
         run: |
           export ANDROID_SDK="$ANDROID_HOME"
           bash android/build.sh

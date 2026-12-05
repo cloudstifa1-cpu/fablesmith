@@ -39,6 +39,15 @@ javac -source 8 -target 8 -bootclasspath "$JAR" -classpath "$JAR" -nowarn -Xlint
 
 # 4. Align and sign (the same key must be used for every update, or the
 #    phone refuses to update and your notes would be lost on reinstall).
+# The key can also come from GitHub's locked storage (secrets WRITER_KEYSTORE_B64 and WRITER_KS_PASS);
+# when they're set, they are used instead of the file in the repo.
+if [ -n "${WRITER_KEYSTORE_B64:-}" ]; then
+  KS="$B/release.keystore"; printf '%s' "$WRITER_KEYSTORE_B64" | base64 -d > "$KS"
+fi
+# Never make a new key on GitHub's builder: a new key means every phone refuses the update.
+if [ ! -f "$KS" ] && [ -n "${GITHUB_ACTIONS:-}" ]; then
+  echo "The signing key is missing. Stopping, so phones don't get an APK they can't update to." >&2; exit 1
+fi
 if [ ! -f "$KS" ]; then
   keytool -genkeypair -keystore "$KS" -alias writer -keyalg RSA -keysize 2048 -validity 36500 \
     -storepass "$KS_PASS" -keypass "$KS_PASS" -dname "CN=Raven's Immortal Art Studios" >/dev/null
