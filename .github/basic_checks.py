@@ -17,12 +17,19 @@ def files(pattern):
 
 # 1. JavaScript parses
 for f in sorted(files('**/*.js') + files('**/*.mjs')):
-    if f.endswith('.min.js'):
-        continue
+    if f.endswith('.min.js') or f.replace(os.sep, '/').startswith('app/'):
+        continue   # app/ parts only make sense joined together (checked below as app.js)
     r = subprocess.run(['node', '--check', f], capture_output=True, text=True)
     if r.returncode:
         err = [l for l in r.stderr.strip().splitlines() if 'Error' in l]
         fails.append('JS error in %s: %s' % (f, err[-1] if err else r.stderr.strip()[-200:]))
+
+# 1b. app.js is made from the parts in app/ (edit the parts, then run tools/join-app.sh)
+parts = sorted(glob.glob('app/*.js'))
+if parts:
+    joined = ''.join(open(p, encoding='utf-8').read() for p in parts)
+    if joined != open('app.js', encoding='utf-8').read():
+        fails.append('app.js does not match the parts in app/. Edit the parts in app/, then run: bash tools/join-app.sh')
 
 # 2. HTML links to local files exist
 ATTR = re.compile(r'''(?:src|href)\s*=\s*["']([^"'#?]+)''', re.I)

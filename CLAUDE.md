@@ -12,6 +12,12 @@ Fablesmith: Word/Google Docs-like writing app with a word-linking vault, screenp
 - `cloudstifa1-cpu/writer-download` (public, on purpose; don't rename it): the download page. Installed apps check its `version.json` for updates, so put each new APK/desktop build there and raise its version numbers.
 - Don't rename the browser database `writer-app` (in `db.js`, `sync.js`) or the Android package `com.ravensimmortalart.writer`: people's books and updates depend on them.
 
+## app.js is made from parts (2026-12-05)
+- The app's main code is split into `app/01-core.js` … `app/09-sync-and-start.js` (by section: core/helpers/router, library, writing page, editor tools, page layout and Page view, search/vault/details, publishing tools, scenes/timeline/vault entries, sync/updates/startup).
+- **Edit the part, never app.js**, then run `bash tools/join-app.sh` to rebuild app.js. `basic_checks.py` fails if app.js doesn't match the parts.
+- The parts are pieces of one function, so only the joined app.js runs. The website copies app.js as before.
+- To find code: `grep -n "name" app/*.js`, then read only that part.
+
 ## Rules
 - Add features, never remove existing ones (unless Raven says so).
 - Every feature gets tests.
@@ -40,4 +46,4 @@ Run `python3 .github/basic_checks.py` before pushing.
 - 2026-12-04: Two facing pages (`PIC_SIZES.spread`): left half on an even page, right half on the next (a blank page first if needed), to the edges, bleed aware; Word: two pinned halves (`srcRect`); ebook: one page. Test in `app.test.js`.
 
 ## Next
-- Pick from `GAPS.md` (code problems first: tests for the untested features, split `app.js`, move the signing key to GitHub secrets).
+- Pick from `GAPS.md` (code problems first: tests for the untested features; the signing key needs Raven to add two GitHub secrets).
