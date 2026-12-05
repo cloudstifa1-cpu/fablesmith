@@ -11,6 +11,8 @@ Cross items out as they are built. Pick next steps from here.
 - [ ] The APK signing key and its fallback password (`ravenswriter` in `android/build.sh`) are in the repo. Move the key and password into GitHub secrets. Keep a safe copy of the key: losing it means the app can't be updated on phones (or Google Play).
   - 2026-12-05: the builder now stops instead of making a new key, and uses the secrets `WRITER_KEYSTORE_B64` (the keystore as base64) and `WRITER_KS_PASS` when they exist. Claude chats can't set GitHub secrets (blocked); Raven has to add them in the repo's Settings → Secrets and variables → Actions. After that, delete `android/writer-release.keystore` and the fallback password. Keep a copy of the key somewhere safe: GitHub secrets can't be read back.
 
+- [ ] The "Talk to type" test sometimes times out (on GitHub and when tests run two at a time), stopping the APK build until it's re-run. Make it wait for the right thing instead of a fixed time.
+
 ## Missing features
 - [ ] Built-in AI that works without the member's own key (Sudowrite, Novelcrafter). Could use the site's free Cloudflare Workers AI allowance.
 - [ ] AI that drafts prose from a scene card or beat (Sudowrite Story Engine, Novelcrafter).
