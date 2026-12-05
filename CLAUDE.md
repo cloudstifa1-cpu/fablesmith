@@ -4,7 +4,13 @@ Read this first in any new chat. Update "Done" and "Next" at the end of every wo
 Raven works from an Android phone (2 GB RAM, Android 12) by voice and doesn't write code. Claude writes, tests, pushes.
 
 ## What it is
-Fablesmith (writer app): Word/Google Docs-like writing app with a word-linking vault, screenplay and scenes; Android APK, web, and Windows/Mac desktop builds.
+Fablesmith: Word/Google Docs-like writing app with a word-linking vault, screenplay and scenes; Android APK, web, and Windows/Mac desktop builds.
+
+## Repos (3)
+- `cloudstifa1-cpu/fablesmith` (this one, private; renamed from `writer-app` on 2026-12-05): the code; builds the APK and desktop versions.
+- `cloudstifa1-cpu/ravens-immortal-art-studios` (private): the website; runs a copy in its `fablesmith/` folder, copied from here.
+- `cloudstifa1-cpu/writer-download` (public, on purpose; don't rename it): the download page. Installed apps check its `version.json` for updates, so put each new APK/desktop build there and raise its version numbers.
+- Don't rename the browser database `writer-app` (in `db.js`, `sync.js`) or the Android package `com.ravensimmortalart.writer`: people's books and updates depend on them.
 
 ## Rules
 - Add features, never remove existing ones (unless Raven says so).
