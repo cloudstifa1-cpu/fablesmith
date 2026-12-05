@@ -45,5 +45,7 @@ Run `python3 .github/basic_checks.py` before pushing.
 
 - 2026-12-04: Two facing pages (`PIC_SIZES.spread`): left half on an even page, right half on the next (a blank page first if needed), to the edges, bleed aware; Word: two pinned halves (`srcRect`); ebook: one page. Test in `app.test.js`.
 
+- 2026-12-05: app.js split into `app/` parts; Talk to type: test waits for listening to restart, and read-back no longer turns the microphone back on if the writer stopped it (Stop bar `.voice-reading`, mic button, leaving the page); writing page fits 360 px (Page view and Find fold into ⋯ below 480 px, `.fold-narrow`); dark-mode small text as bright as the main text (`--muted`). Tests for each.
+
 ## Next
 - Pick from `GAPS.md` (code problems first: tests for the untested features; the signing key needs Raven to add two GitHub secrets).

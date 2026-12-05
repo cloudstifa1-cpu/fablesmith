@@ -40,7 +40,7 @@
     --bg: #000000;
     --surface: #121214;
     --fg: #ece8f5;
-    --muted: #8f8a9c;
+    --muted: #ece8f5;   /* as bright as the main text (Raven: no dim gray on dark) */
     --line: #26232d;
     --chip: #1c1a22;
     --press: rgba(255, 255, 255, .07);
@@ -59,7 +59,7 @@
     --bg: #000000;
     --surface: #121214;
     --fg: #ece8f5;
-    --muted: #8f8a9c;
+    --muted: #ece8f5;   /* as bright as the main text (Raven: no dim gray on dark) */
     --line: #26232d;
     --chip: #1c1a22;
     --press: rgba(255, 255, 255, .07);
@@ -495,7 +495,7 @@ main.pages-main:has(.pv-flip) { padding-bottom: 0; overflow: hidden; }
 
 /* Undo / redo next to the Draft/Revise pill */
 .ur-btn svg { width: 20px; height: 20px; }
-@media (max-width: 480px) { .save-state { display: none; } .ur-btn { width: 38px; } }
+@media (max-width: 480px) { .save-state { display: none; } .ur-btn { width: 38px; } .bar .fold-narrow { display: none; } .bar .actions .icon-btn { width: 42px; } }
 .ur-btn:disabled { opacity: .3; }
 
 /* ---- Trash ---- */
@@ -569,7 +569,7 @@ main.goals-main { max-width: 760px; margin: 0 auto; padding: 8px 0 60px; }
 .rv-chip.rv-passive::before { background: #3a7bd5; } .rv-chip.rv-tags::before { background: #d94f8a; }
 .rv-chip.rv-long::before { background: rgba(224, 180, 40, .7); }
 .find-opts .rv-chip[aria-pressed="true"] { background: var(--surface); color: var(--fg); border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
-.find-opts .rv-chip[aria-pressed="false"] { opacity: .55; }
+.find-opts .rv-chip[aria-pressed="false"] { opacity: .8; }
 .checks-title { flex: 1; }
 .checks-tip { margin: 0; color: var(--muted); font-size: .85rem; line-height: 1.4; }
 .top-words .sub { font-size: .8rem; }
@@ -591,13 +591,13 @@ body.focus-mode .chap-num, body.focus-mode .page-marks, body.focus-mode .cursor-
 body.focus-mode .desk-grid { grid-template-columns: minmax(0, 1fr) !important; }
 body.focus-mode .paper { max-width: 760px; margin: 40px auto; box-shadow: none; background: transparent; }
 body.focus-mode main { padding-top: 0; }
-body.focus-mode .page-foot { opacity: .45; }
+body.focus-mode .page-foot { opacity: .85; }
 .focus-exit { position: fixed; top: 10px; right: 10px; z-index: 30; display: inline-flex; align-items: center; gap: 4px; padding: 6px 12px 6px 8px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); color: var(--muted); font: 600 .8rem system-ui, sans-serif; opacity: .55; }
 .focus-exit:hover, .focus-exit:focus { opacity: 1; }
 .focus-exit svg { width: 16px; height: 16px; }
 .sprint-chip { position: fixed; top: 64px; right: 12px; z-index: 30; display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border: 1px solid var(--accent); border-radius: 18px; background: var(--surface); color: var(--fg); font: 600 .85rem system-ui, sans-serif; font-variant-numeric: tabular-nums; box-shadow: 0 4px 14px rgba(0,0,0,.18); }
 .sprint-chip svg { width: 16px; height: 16px; color: var(--accent); }
-body.focus-mode .sprint-chip { top: 10px; right: 140px; opacity: .7; }
+body.focus-mode .sprint-chip { top: 10px; right: 140px; opacity: .9; }
 @media (min-width: 1000px) {
   .desk-tools .tool.icon-only { flex: 0 0 auto; padding: 0 10px; }
 }
@@ -739,7 +739,7 @@ main.home-main { max-width: 760px; padding: 8px 0 60px; }
 .sp-dialogue { margin: 0 0 0 16.7%; max-width: 58.3%; }
 .sp-transition { text-transform: uppercase; text-align: right; }
 .sp-centered { text-align: center; }
-.sp-el:has(> br:only-child)::before { color: var(--muted); opacity: .55; pointer-events: none; float: left; }
+.sp-el:has(> br:only-child)::before { color: var(--muted); opacity: .8; pointer-events: none; float: left; }
 .sp-scene:has(> br:only-child)::before { content: "INT. PLACE - DAY"; }
 .sp-action:has(> br:only-child)::before { content: "What we see…"; }
 .sp-character:has(> br:only-child)::before { content: "NAME"; }

@@ -693,11 +693,122 @@ test('Talk to type: spoken words, punctuation, vault names and commands (pretend
   assert.equal(await V(), 'Kael walked into Terra Max\'ia. Then he stopped, listening');
   await page.evaluate(() => __say('new scene'));
   assert.ok((await V()).endsWith('\n* * *\n'));
-  await page.evaluate(() => __say('read it back'));
+  await page.evaluate(() => { window.__oldRec = window.__rec; __say('read it back'); });
   await page.waitForFunction(() => window.__spoken === 'Kael walked into Terra Max\'ia. Then he stopped, listening');
+  // read-back stops the microphone, speaks, then listens again with a new recognizer: wait for that
+  await page.waitForFunction(() => window.__rec !== window.__oldRec && window.__recOn && document.querySelector('.voice-bar:not(.voice-reading)'));
   await page.evaluate(() => __say('stop listening'));
   await page.waitForFunction(() => !document.querySelector('.voice-bar') && !window.__recOn);
   await page.waitForFunction(async (id) => (await DB.getChapter(id)).body.startsWith('Kael walked into Terra Max\'ia.'), ids.c);
+  assert.deepEqual(problems, []);
+  await ctx.close();
+});
+
+test('Talk to type: stopping during "read it back" keeps the microphone off (Stop, the microphone button, leaving the page)', { timeout: 60000 }, async () => {
+  const { ctx, page } = await openSite(b, site.base, { viewport: { width: 1440, height: 900 } });
+  const problems = watch(page, site.base);
+  await ctx.addInitScript(() => {
+    class FakeRec { constructor() { window.__rec = this; } start() { window.__recOn = true; setTimeout(() => this.onstart && this.onstart(), 0); } abort() { window.__recOn = false; setTimeout(() => this.onend && this.onend(), 0); } stop() { window.__recOn = false; setTimeout(() => this.onend && this.onend(), 0); } }
+    window.webkitSpeechRecognition = FakeRec; window.SpeechRecognition = FakeRec;
+    window.__say = (t) => window.__rec.onresult({ resultIndex: 0, results: [{ 0: { transcript: t }, isFinal: true, length: 1 }] });
+    // speaking takes 600 ms, so there's time to stop it; cancel() ends it like a real browser
+    SpeechSynthesis.prototype.speak = function (u) { window.__u = u; window.__spoken = u.text; u.__t = setTimeout(() => u.onend && u.onend(), 600); };
+    SpeechSynthesis.prototype.cancel = function () { const u = window.__u; if (u) { clearTimeout(u.__t); window.__u = null; u.onerror && u.onerror({ error: 'canceled' }); } };
+  });
+  await openFable(page);
+  const c = await page.evaluate(async () => {
+    const bk = await DB.createBook('Quiet Book'); const B = bk.id || bk; const chs = await DB.listChapters(B);
+    await DB.updateChapter(chs[0].id, { title: 'One', body: 'The wind rose. The door shut.' });
+    return chs[0].id;
+  });
+  const start = async () => {
+    await page.goto(site.base + '#/write/' + encodeURIComponent(c)); await page.reload();
+    await page.waitForSelector('.page-text');
+    await page.evaluate(() => { const t = document.querySelector('.page-text'); t.focus(); t.setSelectionRange(t.value.length, t.value.length); });
+    await page.click('button[aria-label="Talk to type"]'); await page.waitForSelector('.voice-bar');
+    await page.evaluate(() => { window.__spoken = null; __say('read it back'); });
+    await page.waitForSelector('.voice-reading');
+    assert.equal(await page.evaluate(() => window.__recOn), false, 'listening pauses while it reads');
+  };
+  const off = async (how) => { await page.waitForTimeout(1000); const r = await page.evaluate(() => ({ on: !!window.__recOn, bar: !!document.querySelector('.voice-bar') })); assert.deepEqual(r, { on: false, bar: false }, how); };
+  // 1. Stop on the reading bar
+  await start();
+  await page.click('.voice-reading button');
+  await off('Stop during the reading');
+  // 2. the microphone button during the reading
+  await start();
+  await page.click('button[aria-label="Talk to type"]');
+  await off('microphone button during the reading');
+  // 3. leaving the page during the reading
+  await start();
+  await page.evaluate(() => { location.hash = '#/'; });
+  await off('left the page during the reading');
+  // and without stopping it, listening comes back as before
+  await start();
+  await page.waitForFunction(() => window.__recOn && document.querySelector('.voice-bar:not(.voice-reading)'));
+  assert.deepEqual(problems, []);
+  await ctx.close();
+});
+
+test('Writing page fits a 360 px phone screen: no sideways scrolling, every top-bar button on screen', { timeout: 60000 }, async () => {
+  const { ctx, page } = await openSite(b, site.base, { viewport: { width: 360, height: 740 } });
+  const problems = watch(page, site.base);
+  await openFable(page);
+  const c = await page.evaluate(async () => { const bk = await DB.createBook('A Rather Long Book Title For A Small Phone'); const chs = await DB.listChapters(bk.id || bk); await DB.updateChapter(chs[0].id, { title: 'One', body: 'Hello there.' }); return chs[0].id; });
+  await page.goto(site.base + '#/write/' + encodeURIComponent(c)); await page.reload(); await page.waitForSelector('.page-text'); await page.waitForTimeout(300);
+  const m = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, bw: document.body.scrollWidth, all: [...document.querySelectorAll('.bar > *, .bar .actions > *')].map((x) => (x.getAttribute('aria-label') || x.className || x.tagName) + ':' + Math.round(x.getBoundingClientRect().left) + '+' + Math.round(x.getBoundingClientRect().width)).join(' '),
+    out: [...document.querySelectorAll('.bar button, .bar a')].filter((x) => x.offsetParent && x.getBoundingClientRect().right > innerWidth + 0.5).map((x) => x.getAttribute('aria-label') || x.textContent.trim()) }));
+  assert.ok(m.sw <= 360 && m.bw <= 360, 'page is ' + m.sw + ' px wide: ' + m.all);
+  assert.deepEqual(m.out, [], 'buttons past the right edge');
+  assert.ok(await page.evaluate(() => document.getElementById('title').getBoundingClientRect().width) >= 60, 'room left for the book title');
+  // Page view and Find and replace moved into the ⋯ menu on a phone, and still work from there
+  await page.click('button[aria-label="Chapter tools and options"]');
+  await page.click('text=Find and replace'); await page.waitForSelector('.find-bar, [aria-label="Find"], input[placeholder^="Find"]');
+  await page.keyboard.press('Escape');
+  await page.click('button[aria-label="Chapter tools and options"]');
+  await page.click('.sheet >> text=Page view'); await page.waitForFunction(() => location.hash.startsWith('#/pages/'));
+  // on a wide screen they stay in the top bar
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(site.base + '#/write/' + encodeURIComponent(c)); await page.waitForSelector('.page-text');
+  assert.ok(await page.isVisible('.bar button[aria-label="Page view"]') && await page.isVisible('.bar button[aria-label="Find and replace"]'));
+  assert.deepEqual(problems, []);
+  await ctx.close();
+});
+
+test('Dark screens: no dim gray text (small text as bright as the main text)', { timeout: 60000 }, async () => {
+  const { ctx, page } = await openSite(b, site.base, { viewport: { width: 1280, height: 800 } });
+  const problems = watch(page, site.base);
+  await ctx.addInitScript(() => { try { localStorage.setItem('writer-theme', 'dark'); } catch (e) { /* */ } });
+  await openFable(page);
+  const ids = await page.evaluate(async () => {
+    await DB.setSetting('theme', 'dark');
+    const bk = await DB.createBook('Gray Book'); const B = bk.id || bk; const chs = await DB.listChapters(B);
+    await DB.updateChapter(chs[0].id, { title: 'One', body: 'Some words here to count.' });
+    await DB.createChapter(B);
+    return { B, c: chs[0].id };
+  });
+  // every visible gray-ish piece of text: its brightness (with see-through settings) against the main text's
+  const dim = () => page.evaluate(() => {
+    const lum = (c) => { const m = c.match(/[\d.]+/g).map(Number); const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return { L: 0.2126 * f(m[0]) + 0.7152 * f(m[1]) + 0.0722 * f(m[2]), gray: Math.max(m[0], m[1], m[2]) - Math.min(m[0], m[1], m[2]) < 40, a: m[3] == null ? 1 : m[3] }; };
+    const fg = lum(getComputedStyle(document.body).color).L, out = [];
+    for (const el of document.querySelectorAll('body *')) {
+      if (!el.offsetParent || ![...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) continue;
+      if (el.closest('.pv-page, .pv-pic, [disabled]')) continue;   // book pages are printed black on white
+      let bg = null; for (let x = el; x && !bg; x = x.parentElement) { const v = getComputedStyle(x).backgroundColor; if (v && !/rgba\(0, 0, 0, 0\)|transparent/.test(v)) bg = lum(v); }
+      if (bg && bg.L > 0.4) continue;   // dark text on a light surface (chips, pages) is fine
+      const c = lum(getComputedStyle(el).color); let op = c.a;
+      for (let x = el; x; x = x.parentElement) op *= +getComputedStyle(x).opacity;
+      if (c.gray && c.L * op < fg * 0.85) out.push(el.textContent.trim().slice(0, 30) + ' (' + getComputedStyle(el).color + ', ' + op.toFixed(2) + ')');
+    }
+    return out;
+  });
+  await page.goto(site.base + '#/'); await page.reload(); await page.waitForSelector('.choice');
+  assert.deepEqual(await dim(), [], 'front page');
+  await page.goto(site.base + '#/write/' + encodeURIComponent(ids.c)); await page.reload(); await page.waitForSelector('.page-foot');
+  await page.waitForTimeout(300);
+  assert.deepEqual(await dim(), [], 'writing page');
+  await page.goto(site.base + '#/book/' + encodeURIComponent(ids.B)); await page.reload(); await page.waitForTimeout(600);
+  assert.deepEqual(await dim(), [], 'book page');
   assert.deepEqual(problems, []);
   await ctx.close();
 });

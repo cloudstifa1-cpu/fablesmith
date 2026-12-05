@@ -33,11 +33,14 @@
 
     const stateEl = h('span', { class: 'save-state' });
     const micBtn = self.FableVoice && FableVoice.supported() ? iconBtn('mic', 'Talk to type', () => toggleVoice()) : null;
+    const openPageView = () => { pagesFrom = id; nav('#/pages/' + encodeURIComponent(book.id)); };
+    // On a phone-width screen these two move into the ⋯ menu so the top bar fits (see writeMenu)
+    const foldNarrow = (btn) => { btn.classList.add('fold-narrow'); return btn; };
     setBar({
       title: book.title, back: () => goBack(isArticle(book) ? '#/articles' : bookHash(book.id)),
       actions: [stateEl, ...(micBtn ? [micBtn] : []),
-        iconBtn('pages', 'Page view', () => { pagesFrom = id; nav('#/pages/' + encodeURIComponent(book.id)); }),
-        iconBtn('search', 'Find and replace', () => openFind()),
+        foldNarrow(iconBtn('pages', 'Page view', () => openPageView())),
+        foldNarrow(iconBtn('search', 'Find and replace', () => openFind())),
         iconBtn('spark', 'AI help', () => aiMenu()),
         iconBtn('more', 'Chapter tools and options', () => writeMenu())],
     });
@@ -903,7 +906,10 @@
     }
     // ---- Talk to type: dictation with spoken punctuation, commands and vault names spelled right ----
     let voiceBar = null, lastSaid = null; // lastSaid: the last words put in, for "scratch that"
+    let readingBack = null;   // while "read it back" is speaking: { stopped } (see readBack)
     async function toggleVoice() {
+      // Tapping the microphone while it reads back means "stop": stop the reading and don't listen again.
+      if (readingBack) { readingBack.stopped = true; readingBack = null; Speech.stop(); return; }
       if (FableVoice.listening()) { FableVoice.stop(); return; }
       const fix = FableVoice.nameFixer(forBook(await DB.listNoteMeta(), book));
       const lang = (await DB.getSetting('voiceLang')) || '';
@@ -949,9 +955,20 @@
       const sentences = speakable(before).split(/(?<=[.!?…])\s+/).filter((x) => x.trim());
       const text = sentences.slice(-2).join(' ');
       if (!text || !Speech.available()) { toast('Nothing to read yet.'); return; }
+      // Listen again afterwards only if it was listening before, the writer didn't stop it during the
+      // reading (microphone or Stop), and is still on this page.
+      const wasOn = FableVoice.listening(), rb = { stopped: false };
+      readingBack = rb;
       FableVoice.stop();
+      // While it reads: a bar with Stop (stops the reading, and listening doesn't come back on)
+      if (voiceBar) voiceBar.remove();
+      voiceBar = h('div', { class: 'voice-bar voice-reading', role: 'status' }, h('b', null, 'Reading it back'),
+        h('button', { class: 'btn', onclick: () => { if (readingBack === rb) toggleVoice(); } }, 'Stop'));
+      document.body.append(voiceBar);
       try { await Speech.say(text); } catch (e) { toast(e.message); }
-      toggleVoice();
+      if (readingBack === rb) readingBack = null;
+      if (voiceBar && voiceBar.classList.contains('voice-reading')) { voiceBar.remove(); voiceBar = null; }
+      if (wasOn && !rb.stopped && ta.isConnected && !FableVoice.listening()) toggleVoice();
     }
     // "New chapter": a new chapter right after this one, then the writer taps the microphone again.
     async function voiceChapter() {
@@ -1480,7 +1497,12 @@
       if (article) items.splice(items.length - 1, 0, { label: 'Article details', sub: 'Byline, subhead, contact details, rights offered', icon: 'edit', value: 'details' },
         { label: 'Submission copy for editors (.docx)', sub: 'Contact details, word count, byline, double spaced', icon: 'word', value: 'manuscript' },
         { label: 'Export as PDF', icon: 'pages', value: 'pdf' }, { label: 'Export to Word (.docx)', icon: 'word', value: 'docx' });
+      if (matchMedia('(max-width: 480px)').matches) items.unshift(
+        { label: 'Page view', sub: 'See the chapter as finished book pages', icon: 'pages', value: 'pageview' },
+        { label: 'Find and replace', icon: 'search', value: 'find' }, { sep: true });
       const v = await actionSheet(fTitle.value || 'This chapter', items);
+      if (v === 'pageview') { openPageView(); return; }
+      if (v === 'find') { openFind(); return; }
       if (v === 'details' || v === 'manuscript' || v === 'pdf' || v === 'docx') {
         await saver.flush();
         if (v === 'details') await bookDetails(book.id); else if (v === 'manuscript') await exportManuscript(book.id);
