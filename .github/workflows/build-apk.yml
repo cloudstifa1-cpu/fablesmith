@@ -5,6 +5,7 @@ name: Build APK
 on:
   push:
     branches: [main]
+    paths-ignore: ['**.md', 'docs/**']  # notes-only commits don't build (2026-12-06)
   workflow_dispatch:
 
 permissions:
@@ -30,6 +31,13 @@ jobs:
 
       - name: Basic checks (code parses, links, JSON)
         run: python3 .github/basic_checks.py
+
+      # Keep a saved copy of the test browser between runs, so it isn't downloaded every time (2026-12-06).
+      - name: Saved test browser
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('tests/package.json') }}
 
       - name: FableSmith tests (the app really works; a failure stops the build)
         working-directory: tests

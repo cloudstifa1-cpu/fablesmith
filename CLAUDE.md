@@ -30,6 +30,7 @@ Fablesmith: Word/Google Docs-like writing app with a word-linking vault, screenp
 ## How builds work
 Push to `main` → GitHub Actions runs the tests and builds the APK, then puts it on the **"latest" release** (Releases → latest → download the APK on the phone). Desktop (Windows/Mac) builds go to the "desktop-latest" release.
 Run `python3 .github/basic_checks.py` before pushing.
+**Desktop builds are by hand only (2026-12-06):** Mac minutes count 10× on GitHub. Build them only when releasing a desktop version: `gh workflow run desktop.yml -R cloudstifa1-cpu/fablesmith`, or Actions → Desktop builds → Run workflow.
 
 ## Tests
 - `tests/` uses Node's built-in test runner and Playwright (Chromium). Run: `cd tests && npm test` (in Claude's cloud workspace Playwright is already installed).
@@ -49,3 +50,10 @@ Run `python3 .github/basic_checks.py` before pushing.
 
 ## Next
 - Pick from `GAPS.md` (code problems first: tests for the untested features; the signing key needs Raven to add two GitHub secrets).
+
+## Saving usage (Raven, 2026-12-06)
+- **Checks before a push:** run only the test file(s) for what changed. Run the full set once at the end of a work session and before a release.
+- **One commit per finished task.** Put notes, GAPS.md and rule changes in the same commit as the code. No notes-only pushes.
+- **Don't wait on GitHub builds** or download and send the APK unless Raven asks for it.
+- **One chat per repo at a time.** Two chats on one repo collide and push twice.
+- Open only the files you need. Search with grep and read only that part.

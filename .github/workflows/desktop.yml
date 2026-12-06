@@ -2,10 +2,9 @@
 # main (or when started by hand), and puts them on the "desktop-latest" release.
 name: Desktop builds
 
+# By hand only (Raven, 2026-12-06): Mac minutes count 10x on GitHub. Run when releasing a desktop version:
+# Actions -> Desktop builds -> Run workflow, or: gh workflow run desktop.yml
 on:
-  push:
-    branches: [main]
-    paths-ignore: ['android/**', '**.md']
   workflow_dispatch:
 
 permissions:
