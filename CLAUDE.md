@@ -34,7 +34,7 @@ Run `python3 .github/basic_checks.py` before pushing.
 
 ## Tests
 - `tests/` uses Node's built-in test runner and Playwright (Chromium). Run: `cd tests && npm test` (in Claude's cloud workspace Playwright is already installed).
-- `app.test.js`: the app's features (copied from the website repo's `tests/fable.test.js`; when a feature's test is added there, add it here too). `sync.test.js`: phone/computer sync with two pretend devices.
+- `app.test.js`: the app's features (copied from the website repo's `tests/fable.test.js`; when a feature's test is added there, add it here too). `sync.test.js`: phone/computer sync with two pretend devices. `features.test.js`: version history, find and replace, opening files, query letters, submissions, articles, editor's Word copy. `cover.test.js`: cover maker.
 - The APK and desktop builds run these first; a failure stops the build.
 
 ## Done
@@ -48,8 +48,10 @@ Run `python3 .github/basic_checks.py` before pushing.
 
 - 2026-12-05: app.js split into `app/` parts; Talk to type: test waits for listening to restart, and read-back no longer turns the microphone back on if the writer stopped it (Stop bar `.voice-reading`, mic button, leaving the page); writing page fits 360 px (Page view and Find fold into ⋯ below 480 px, `.fold-narrow`); dark-mode small text as bright as the main text (`--muted`). Tests for each.
 
+- 2026-12-07: GAPS.md rewritten in priority order; checks for the seven untested features (`tests/features.test.js`).
+
 ## Next
-- Pick from `GAPS.md` (code problems first: tests for the untested features; the signing key needs Raven to add two GitHub secrets).
+- Work down `GAPS.md` from the top (rewritten 2026-12-07 in priority order). Next: spell check that knows vault names. The signing key stays as it is (Raven's decision).
 
 ## Saving usage (Raven, 2026-12-06)
 - **Checks before a push:** run only the test file(s) for what changed. Run the full set once at the end of a work session and before a release.

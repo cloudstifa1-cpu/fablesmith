@@ -1,53 +1,61 @@
-# FableSmith — gaps (from the honest review, 2026-12-03)
+# FableSmith — what's missing
 
-Compared with Scrivener 3, Google Docs / Word, Vellum, Atticus, Final Draft, Plottr, Novelcrafter, Sudowrite and ProWritingAid.
-Cross items out as they are built. Pick next steps from here.
+What other writing apps have that FableSmith doesn't yet, in the order to do it.
+Compared with: Scrivener 3, Google Docs / Word, Vellum, Atticus, Final Draft, Plottr, Novelcrafter,
+Sudowrite, ProWritingAid; covers with Canva and BookBrush; picture books with Book Creator, BookBildr
+and Amazon KDP Kids' Book Creator.
 
-## Code problems (fix first)
-- [x] ~~The app repo has no real tests.~~ Done 2026-12-03: `tests/app.test.js` (15 checks copied from the website's `fable.test.js`, the app's own parts) and `tests/sync.test.js` run before every APK and desktop build; a failure stops the build.
-- [x] ~~Sync between phone and computer untested.~~ Done 2026-12-03: `tests/sync.test.js` (two pretend devices: newest wins, Version history keeps replaced words, both-changed chapters, Trash, a later edit beats a delete, vault, settings, damaged file).
-- [ ] Still untested: version history screen (restore), find & replace, import, query letters, submissions tracker, articles, Word comments / tracked changes.
-- [x] (done 2026-12-05: split into the 9 parts in `app/`, joined by `tools/join-app.sh`) `app.js` is one 6,000-line file. Two chats working at once collide in it, and every fix costs more to read. Split it into parts (library, writing page, vault, exports, menus).
-- [ ] The APK signing key and its fallback password (`ravenswriter` in `android/build.sh`) are in the repo. Move the key and password into GitHub secrets. Keep a safe copy of the key: losing it means the app can't be updated on phones (or Google Play).
-  - 2026-12-05: the builder now stops instead of making a new key, and uses the secrets `WRITER_KEYSTORE_B64` (the keystore as base64) and `WRITER_KS_PASS` when they exist. Claude chats can't set GitHub secrets (blocked); Raven has to add them in the repo's Settings → Secrets and variables → Actions. After that, delete `android/writer-release.keystore` and the fallback password. Keep a copy of the key somewhere safe: GitHub secrets can't be read back.
+**How to use this file:** work from the top down. When something is built, move its line to "Done" at the
+bottom with the date. When a comparison finds something new that's missing, add it here, with which app
+has it. Nothing on this list is broken today: these are things to add.
 
-- [x] (fixed 2026-12-05: the test now waits for listening to restart; passed 10 of 10) The "Talk to type" test sometimes times out (on GitHub and when tests run two at a time), stopping the APK build until it's re-run. Make it wait for the right thing instead of a fixed time.
+## 1. Safety net (do first)
+Every feature should have an automatic check, so a change in one place can't quietly break another.
+- (all features have checks as of 2026-12-07)
 
-## Missing features
-- [ ] Built-in AI that works without the member's own key (Sudowrite, Novelcrafter). Could use the site's free Cloudflare Workers AI allowance.
-- [ ] AI that drafts prose from a scene card or beat (Sudowrite Story Engine, Novelcrafter).
-- [ ] Grammar and style checking while typing (ProWritingAid, Grammarly, Word Editor).
-- [ ] A name dictionary so spell check stops flagging vault names, and "ignore this one" memory (ProWritingAid, Word).
-- [ ] Per-character dialogue analysis (ProWritingAid).
-- [ ] Split screen: two chapters, or a chapter and a vault entry / research file, side by side (Scrivener).
-- [ ] Writing together in real time, and comments from other people (Google Docs, Final Draft).
-- [ ] Reader comments back from a shared reading link; password or end date on a link; pictures in shared books (Google Docs, BookFunnel).
-- [ ] Print PDF: widow/orphan control (only the Word file has it) and checks against KDP/IngramSpark interior rules (Vellum, Atticus).
-- [ ] Audiobook as MP3, and recording on the desktop app (Windows' voice).
-- [ ] Talk to type on the desktop app.
-- [ ] Screenplay production: call sheets, day-out-of-days (SW/WF), cast ID numbers, locked A pages, budgets (Movie Magic, StudioBinder).
+## 2. Before selling
+- [ ] **Taking payment** (the planned $10 one-time unlock). Waiting on a Google Play developer account
+  ($25 one time), set up by someone who can verify their identity. Once it exists: build the unlock with
+  Google Play billing.
+- Signing key: the key and its password are in this private repo. **Raven decided (2026-12-07) to leave
+  them as they are**: only she can see the repo, and buyers get the app, not the code. Look at it again
+  only if the code itself is ever shared or sold. (The builder already refuses to make a new key.)
 
-## Cover maker (built 2026-12-04) — compared with Canva and BookBrush
-- [ ] Move and resize each piece of text by dragging (Canva, BookBrush); now the words follow one of four layouts.
-- [ ] Ready-made cover templates by genre (Canva, BookBrush).
-- [ ] Many more fonts (Canva has thousands; we have nine) and text effects: outline, curved words, gradient letters (Canva).
-- [ ] 3D book mockups and ad/social pictures of the cover (BookBrush).
-- [ ] Stock photo library (Canva).
-- [ ] Picture tools: remove the background, filters, more than one picture on the cover (Canva).
-- [ ] Back cover extras: author photo and bio, publisher logo on the spine.
-- [ ] Hardcover and IngramSpark cover sizes (BookBrush); now Amazon KDP paperback and ebook only.
-- [ ] Shown on a 3D or flat mockup in the book's own library card.
+## 3. Writing features (most useful to writers first)
+1. [ ] Spell check that knows vault names (characters, places), and "ignore this word" that's remembered (ProWritingAid, Word).
+2. [ ] AI that works without the writer's own key (Sudowrite, Novelcrafter). Could use the website's free Cloudflare AI allowance; warn Raven about any cost before building.
+3. [ ] Grammar and style checking while typing (ProWritingAid, Grammarly, Word Editor).
+4. [ ] AI that drafts a scene from its scene card or beat (Sudowrite Story Engine, Novelcrafter).
+5. [ ] Split screen: two chapters, or a chapter and a vault entry, side by side (Scrivener).
+6. [ ] Print PDF: no lone first or last lines at page breaks (only the Word file does this now), and checks against Amazon KDP / IngramSpark interior rules (Vellum, Atticus).
+7. [ ] Dialogue checks for each character (ProWritingAid).
+8. [ ] Audiobook as MP3, and recording it on the desktop app (Windows' own voice).
+9. [ ] Talk to type on the desktop app.
+10. [ ] Shared reading links: comments back from readers, a password or end date, pictures in the shared book (Google Docs, BookFunnel).
+11. [ ] Writing together in real time, and comments from other people (Google Docs, Final Draft). Needs a server; the biggest job on this list.
+12. [ ] Screenplay production: call sheets, day-out-of-days, cast ID numbers, locked A pages, budgets (Movie Magic, StudioBinder).
 
-## Picture books (compared with Book Creator, Canva, BookBildr and Amazon KDP Kids' Book Creator, Dec 2026)
-Done 2026-12-04: pictures show on the writing page; sizes Small / Medium / Large / Whole page; a whole-page picture gets its own page; square, tall and wide picture-book page sizes.
-- [x] Full-bleed pictures that run off the page edge (0.125" bleed for print) — done 2026-12-04 (Whole page, to the edges + Page setup → Print bleed).
-- [x] Words on top of a picture, in a light box — done 2026-12-04 (Caption words: over the picture, top or bottom).
-- [ ] Words over the picture: choose the box color, no box, or a text shadow; move the words anywhere (Canva, Book Creator).
-- [ ] Words over a smaller (not edge-to-edge) picture in the Word file; Word shows them as a caption under it (Word can, with a floating text box).
-- [x] Two-page spreads: one picture across both facing pages — done 2026-12-04 (Two facing pages, to the edges; starts on a left-hand page).
-- [ ] Two-page spreads in the Word file land on whichever pages come next (Word can't force a left-hand page); words over a spread go only on the left page.
-- [ ] Keep words and faces out of the middle fold of a spread (a fold guide on the preview) (KDP Kids' Book Creator).
-- [ ] Picture beside the words, with the words wrapping around it (Word, Book Creator).
-- [ ] Ready-made page layouts (picture top / words bottom, etc.) (Canva, BookBildr).
-- [ ] Crop and move the picture inside its frame (Canva, Book Creator).
-- [ ] Fixed-layout ebook for picture books (Kindle Kids' Book Creator); our ebook flows the text.
+## 4. Cover maker
+1. [ ] Drag and resize each piece of text (Canva, BookBrush). Now the words follow one of four layouts.
+2. [ ] Ready-made cover templates by genre (Canva, BookBrush).
+3. [ ] Back cover extras: author photo and bio, publisher logo on the spine.
+4. [ ] More fonts (we have nine) and text effects: outline, curved words, gradient letters (Canva).
+5. [ ] Picture tools: remove the background, filters, more than one picture (Canva).
+6. [ ] Hardcover and IngramSpark cover sizes (BookBrush). Now Amazon KDP paperback and ebook only.
+7. [ ] 3D book mockups and ad pictures of the cover (BookBrush); the cover on the book's library card.
+8. [ ] Stock photo library (Canva).
+
+## 5. Picture books
+1. [ ] Words over a picture: choose the box color, no box, or a shadow; move the words anywhere (Canva, Book Creator).
+2. [ ] A fold guide on two-page pictures, to keep words and faces out of the middle (KDP Kids' Book Creator).
+3. [ ] Ready-made page layouts, e.g. picture on top, words below (Canva, BookBildr).
+4. [ ] Crop and move a picture inside its frame (Canva, Book Creator).
+5. [ ] Words wrapping around a picture beside them (Word, Book Creator).
+6. [ ] Fixed-layout ebook for picture books (Kindle Kids' Book Creator). Our ebook flows the text.
+7. [ ] Word file: words over a smaller picture (Word shows them under it), and two-page pictures landing on a left-hand page (Word can't force that; words over a spread go only on the left page).
+
+## Done
+- 2026-12-07: checks for version history, find and replace, opening files, query letters, submissions, articles, and an editor's Word copy coming back (`tests/features.test.js`).
+- 2026-12-05: `app.js` split into 9 parts in `app/`; the flaky "Talk to type" check fixed (10 of 10 passes); read-back no longer turns the microphone back on after Stop; writing page fits a 360 px phone; no dim gray text in dark mode.
+- 2026-12-04: picture books (pictures on the writing page, sizes, whole page, to the edges, two facing pages, words over a picture, print bleed, picture-book page sizes); cover maker.
+- 2026-12-03: real tests in this repo and a phone/computer sync test, run before every build.
