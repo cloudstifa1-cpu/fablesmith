@@ -1,5 +1,5 @@
 // Bump CACHE_VERSION whenever any precached file changes.
-const CACHE_VERSION = 'v27';
+const CACHE_VERSION = 'v28';
 const CACHE_NAME = 'writer-shell-' + CACHE_VERSION;
 
 const PRECACHE = [
@@ -40,7 +40,7 @@ const PRECACHE = [
   './fonts/cormorant-garamond-latin-700-normal.woff2',
   './fonts/great-vibes-latin-400-normal.woff2',
   './manifest.json',
-  './icons/icon-192.png',
+  './icons/icon-192.png', './icons/apple-touch-icon.png',
   './icons/icon-512.png',
 ];
 

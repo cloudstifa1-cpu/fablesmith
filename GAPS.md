@@ -55,6 +55,7 @@ Every feature should have an automatic check, so a change in one place can't qui
 7. [ ] Word file: words over a smaller picture (Word shows them under it), and two-page pictures landing on a left-hand page (Word can't force that; words over a spread go only on the left page).
 
 ## Done
+- 2026-12-10: installs from the browser on iPhone and Android (Add to Home Screen), works offline, from the website on Cloudflare.
 - 2026-12-07: checks for version history, find and replace, opening files, query letters, submissions, articles, and an editor's Word copy coming back (`tests/features.test.js`).
 - 2026-12-05: `app.js` split into 9 parts in `app/`; the flaky "Talk to type" check fixed (10 of 10 passes); read-back no longer turns the microphone back on after Stop; writing page fits a 360 px phone; no dim gray text in dark mode.
 - 2026-12-04: picture books (pictures on the writing page, sizes, whole page, to the edges, two facing pages, words over a picture, print bleed, picture-book page sizes); cover maker.

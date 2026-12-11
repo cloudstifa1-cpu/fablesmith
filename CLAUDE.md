@@ -49,6 +49,7 @@ Run `python3 .github/basic_checks.py` before pushing.
 - 2026-12-05: app.js split into `app/` parts; Talk to type: test waits for listening to restart, and read-back no longer turns the microphone back on if the writer stopped it (Stop bar `.voice-reading`, mic button, leaving the page); writing page fits 360 px (Page view and Find fold into ⋯ below 480 px, `.fold-narrow`); dark-mode small text as bright as the main text (`--muted`). Tests for each.
 
 - 2026-12-07: GAPS.md rewritten in priority order; checks for the seven untested features (`tests/features.test.js`).
+- 2026-12-10: installs from the browser (iPhone and Android): iPhone home-screen tags + `icons/apple-touch-icon.png`, manifest `id`/description/any orientation. The installable web version lives on the website at ravensimmortalartstdio.com/fablesmith/ (Cloudflare), with an offline copy and an install tip there (website repo: `fablesmith/sw.js`, `site.js`).
 
 ## Next
 - Work down `GAPS.md` from the top (rewritten 2026-12-07 in priority order). Next: spell check that knows vault names. The signing key stays as it is (Raven's decision).
