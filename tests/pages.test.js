@@ -128,7 +128,9 @@ test('Side to side writing: finger swipes, a small keyboard-open screen, the cur
   // Find turns to the page with the word
   await page.evaluate(() => document.activeElement.blur());
   await page.click('button[aria-label="Chapter tools and options"]'); await page.click('text=Find and replace');
+  await page.waitForFunction(() => document.activeElement.matches('.find-in'));   // typing before the box opens loses letters
   await page.keyboard.type('Paragraph 30'); await page.keyboard.press('Enter'); await page.waitForTimeout(600);
+  assert.equal(await page.inputValue('.find-in'), 'Paragraph 30');
   const seen = await page.evaluate(() => { const t = document.querySelector('.page-text'), r = t.rectAt(t.value.indexOf('Paragraph 30')), q = t.getBoundingClientRect(); return r.x >= q.left - 1 && r.x < q.right; });
   assert.ok(seen, 'the found words are on the page showing');
   // The keyboard opening and closing (a new page size) stays with those words; so does any page being read
