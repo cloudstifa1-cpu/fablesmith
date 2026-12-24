@@ -58,6 +58,8 @@
     if (stale(token)) return;
     // Show formatting (bold as bold, headings as headings) unless turned off in Options.
     const rich = (await DB.getSetting('richText')) !== false && self.RichText && RichText.supported();
+    const flipOn = rich && !!(await DB.getSetting('writeFlip')); // type on pages that turn side to side
+    let side = null;
     if (stale(token)) return;
     const taAttrs = { class: 'page-text', placeholder: mode === 'draft' ? 'Start writing. Messy is fine — nothing gets corrected in Draft mode.' : 'Start writing…',
       spellcheck: mode === 'revise' ? 'true' : 'false', autocorrect: mode === 'revise' ? 'on' : 'off', 'aria-label': 'Chapter text' };
@@ -134,7 +136,7 @@
       ta.focus({ preventScroll: true });
       ta.setSelectionRange(at, at);
       const r = caretRect(ta, at);
-      if (r) window.scrollBy(0, r.y - innerHeight * 0.3);
+      if (r && ta.turnTo) ta.turnTo(r); else if (r) window.scrollBy(0, r.y - innerHeight * 0.3);
     }
     async function openSceneCard(i) {
       await saver.flush();
@@ -377,7 +379,8 @@
       hit = { s: ch.s, e: ch.e }; paint();
       ta.setSelectionRange(ch.s, ch.s);
       const c = caretRect(ta, ch.s);
-      if (c && (c.y < 160 || c.y > innerHeight * 0.4)) window.scrollBy(0, c.y - innerHeight * 0.22);
+      if (c && ta.turnTo) ta.turnTo(c);
+      else if (c && (c.y < 160 || c.y > innerHeight * 0.4)) window.scrollBy(0, c.y - innerHeight * 0.22);
     }
     async function reviewChanges(start) {
       let list = changeList();
@@ -634,8 +637,7 @@
       if (Math.abs(window.scrollY - y) > 2) window.scrollTo(0, y);
     };
     const markTap = () => { tapY = window.scrollY; tapAt = Date.now(); };
-    ta.addEventListener('touchstart', markTap, { passive: true });
-    ta.addEventListener('mousedown', markTap);
+    if (!flipOn) { ta.addEventListener('touchstart', markTap, { passive: true }); ta.addEventListener('mousedown', markTap); }
     ta.addEventListener('focus', () => { requestAnimationFrame(holdPlace); setTimeout(holdPlace, 120); setTimeout(holdPlace, 350); setTimeout(holdPlace, 700); });
     const onViewport = () => { holdPlace(); setTimeout(holdPlace, 150); };
     window.addEventListener('resize', onViewport);
@@ -1228,7 +1230,7 @@
     }
     function keepLine() {
       if (!typewriter && !focusOn) return;
-      if (!typewriter) return;
+      if (!typewriter || side) return;
       const r = caretRect(ta, ta.selectionEnd);
       if (!r) return;
       const vh = window.visualViewport ? visualViewport.height : innerHeight;
@@ -1323,7 +1325,7 @@
     }
     function goToNote(rec) {
       const r = nRanges.find((x) => x.rec === rec);
-      if (r) { ta.focus({ preventScroll: true }); ta.setSelectionRange(r.s, r.e); const c = caretRect(ta, r.s); if (c) window.scrollBy(0, c.y - innerHeight / 3); }
+      if (r) { ta.focus({ preventScroll: true }); ta.setSelectionRange(r.s, r.e); const c = caretRect(ta, r.s); if (c && ta.turnTo) ta.turnTo(c); else if (c) window.scrollBy(0, c.y - innerHeight / 3); }
       editNote(rec);
     }
     async function notesMenu() {
@@ -1365,7 +1367,7 @@
         const p = parts[i];
         hit = { s: p.s, e: p.e }; paint();
         const mk = spot('mark.hit');
-        if (mk) { const r = mk.getBoundingClientRect(); if (r.top < 140 || r.bottom > innerHeight - 120) window.scrollBy({ top: r.top - innerHeight / 3, behavior: 'smooth' }); }
+        if (mk) { const r = mk.getBoundingClientRect(); if (ta.turnTo) ta.turnTo(r); else if (r.top < 140 || r.bottom > innerHeight - 120) window.scrollBy({ top: r.top - innerHeight / 3, behavior: 'smooth' }); }
         label.textContent = 'Reading ' + (i + 1) + ' of ' + parts.length;
       }
       async function run() {
@@ -1465,7 +1467,7 @@
       const x = all.find((y) => y.s >= c && !(y.s === ta.selectionStart && y.e === ta.selectionEnd)) || all[0];
       ta.focus({ preventScroll: true }); ta.setSelectionRange(x.s, x.e);
       const r = caretRect(ta, x.s);
-      if (r) window.scrollBy(0, r.y - innerHeight / 3);
+      if (r && ta.turnTo) ta.turnTo(r); else if (r) window.scrollBy(0, r.y - innerHeight / 3);
       const tip = checks.bar.querySelector('.checks-tip');
       tip.textContent = Revise.KINDS[x.kind].label + ': ' + Revise.KINDS[x.kind].tip;
     }
@@ -1535,6 +1537,11 @@
     }
 
     refresh();
+    if (flipOn) {
+      const ends = { '-1': !article && prevC, 1: !article && nextC };
+      side = sidePages({ paper: view.querySelector('.paper'), ta, canEnd: (d) => !!ends[d],
+        end: (d) => { openAtEnd = d < 0; replace(writeHash(ends[d].id)); } });
+    }
     if (pendingFind && pendingFind.s != null) {
       // From page view: highlight the paragraph that was tapped.
       const s = Math.min(pendingFind.s, ta.value.length), e = Math.min(pendingFind.e, ta.value.length);
@@ -1560,12 +1567,13 @@
       const p = Math.min(writeReturn.caret, ta.value.length);
       ta.setSelectionRange(p, p);
       window.scrollTo(0, writeReturn.scroll);
+      if (side) side.showCaret();
     }
     writeReturn = null;
     if (mode === 'revise' && (await DB.getSetting('revise:on'))) openChecks();
     if (await DB.getSetting('focus:on')) setFocus(true, true);
     updateNotesPanel();
-    if (await padOn()) view.append(cursorPad(ta));
+    if (await padOn()) (side ? side.bar : view).append(cursorPad(ta));
     const fullChapters = (await DB.getSetting('pageMarkers')) === false ? null : await DB.bookChapters(book.id);
     if (fullChapters && !stale(token)) {
       markers = pageMarkers(book, fullChapters, id, ta, markLayer, pagesEl);
@@ -1600,6 +1608,7 @@
       clearInterval(snapTimer);
       currentFlush = null;
       if (markers) markers.stop();
+      if (side) side.stop();
       if (panelEditor) await panelEditor.stop();
       await saver.stop();
       await snapNow('auto');

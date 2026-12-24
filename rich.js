@@ -516,7 +516,7 @@
       try { r.setStart(a[0], a[1]); r.setEnd(b[0], b[1]); } catch (x) { return null; }
       return {
         getBoundingClientRect: () => r.getBoundingClientRect(),
-        scrollIntoView: () => { const q = r.getBoundingClientRect(); window.scrollBy(0, q.top - innerHeight / 2 + q.height / 2); },
+        scrollIntoView: () => { const q = r.getBoundingClientRect(); if (root.turnTo) root.turnTo(q); else window.scrollBy(0, q.top - innerHeight / 2 + q.height / 2); },
       };
     };
 

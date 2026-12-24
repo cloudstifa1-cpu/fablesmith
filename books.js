@@ -90,7 +90,8 @@
   }
 
   // pics: Map(lower-case name -> { src (data URL), w, h }) for [PICTURE: …] lines.
-  function epub(book, chapters, author, pics) {
+  // paper: [page color, words color] from Options → Paper color (reading apps may let the reader override it).
+  function epub(book, chapters, author, pics, paper) {
     const d = Fmt.details(book);
     author = d.author || author;
     chapters = chapters.concat(Fmt.backMatter(book));
@@ -100,7 +101,7 @@
     const files = [];
     files.push(['mimetype', 'application/epub+zip']);
     files.push(['META-INF/container.xml', '<?xml version="1.0" encoding="UTF-8"?>\n<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>\n']);
-    files.push(['OEBPS/style.css', CSS]);
+    files.push(['OEBPS/style.css', CSS + (paper && paper.length === 2 ? 'html, body { background-color: ' + paper[0] + '; color: ' + paper[1] + '; }\n' : '')]);
     files.push(['OEBPS/title.xhtml', page(title, 'title front', '<h1>' + xesc(title) + '</h1>' + (d.subtitle ? '<p class="subtitle">' + xesc(d.subtitle) + '</p>' : '') + (author ? '<p class="author">' + xesc(author) + '</p>' : ''), 'titlepage')]);
     // Front matter: cover, copyright page, dedication.
     const front = [], extra = [];

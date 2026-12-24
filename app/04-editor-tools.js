@@ -588,16 +588,21 @@
         if (!cur) return;
         const lh = parseFloat(getComputedStyle(ta).lineHeight) || cur.h || 20;
         if (goalX == null) goalX = cur.x;
-        const targetY = cur.y + (dir === 'up' ? -lh : lh);
+        let targetY = cur.y + (dir === 'up' ? -lh : lh);
+        // Side-to-side pages: the next line may be at the top of the next page, so take the first line that differs.
+        const pageW = ta.turnTo ? ta.clientWidth + 40 : 0, inPage = (r) => pageW ? ((r.x - ta.getBoundingClientRect().left + ta.scrollLeft) % pageW) : r.x;
+        const goal = pageW ? inPage(Object.assign({}, cur, { x: goalX })) : goalX;
+        let found = !pageW;
         let best = null, bestD = Infinity;
         const step = dir === 'up' ? -1 : 1;
         for (let i = c + step, k = 0; i >= 0 && i <= v.length && k < 4000; i += step, k++) {
           const r = rectAt(i);
           if (!r) continue;
+          if (!found) { if (Math.abs(r.y - cur.y) < lh / 2) continue; targetY = r.y; found = true; }
           if (Math.abs(r.y - targetY) < lh / 2) {
-            const d = Math.abs(r.x - goalX);
+            const d = Math.abs(inPage(r) - goal);
             if (d < bestD) { bestD = d; best = i; }
-          } else if (dir === 'up' ? r.y < targetY - lh / 2 : r.y > targetY + lh / 2) break;
+          } else if (pageW || (dir === 'up' ? r.y < targetY - lh / 2 : r.y > targetY + lh / 2)) break;
         }
         c = best != null ? best : (dir === 'up' ? 0 : v.length);
       }
@@ -633,10 +638,36 @@
     try { localStorage.setItem('writer-theme', t || 'system'); } catch (e) { /* not saved */ }
   }
 
+  // Paper color: the writing page, Page view, the ebook preview, exported ebooks and (if chosen) PDFs.
+  // '' = as before: white pages, and a writing page that follows light or dark.
+  const PAPER_COLORS = {
+    '': ['Standard', 'White book pages; the writing page follows light or dark'],
+    cream: ['Cream', 'Warm and soft, like a paperback', '#f6ecd4', '#1f1a12'],
+    tan: ['Tan', 'Darker and warmer than cream', '#e9d8b4', '#1f1a12'],
+    gray: ['Soft gray', 'Easy on the eyes, no yellow', '#d9dadc', '#16181b'],
+    black: ['Black', 'Light words on a black page', '#0b0a0e', '#f3eee2'],
+    white: ['White', 'White everywhere, the writing page too', '#ffffff', '#111111'],
+  };
+  function applyPaper(p) {
+    const el = document.documentElement;
+    if (p && PAPER_COLORS[p]) el.dataset.paper = p; else delete el.dataset.paper;
+    try { if (el.dataset.paper) localStorage.setItem('writer-paper', p); else localStorage.removeItem('writer-paper'); } catch (e) { /* not saved */ }
+  }
+  async function choosePaper() {
+    const now = (await DB.getSetting('paperColor')) || '';
+    const p = await actionSheet('Paper color', Object.keys(PAPER_COLORS).map((k) => ({ label: PAPER_COLORS[k][0], sub: PAPER_COLORS[k][1], icon: k === now ? 'check' : 'pages', value: k || 'standard' })));
+    if (!p) return;
+    const k = p === 'standard' ? '' : p;
+    await DB.setSetting('paperColor', k); applyPaper(k);
+  }
+
   async function optionsMenu(bookId) {
-    const [theme, pad, marks, book] = await Promise.all([DB.getSetting('theme'), padOn(), DB.getSetting('pageMarkers'), bookId ? DB.getBook(bookId) : null]);
+    const [theme, pad, marks, book, writeFlip, paper] = await Promise.all([DB.getSetting('theme'), padOn(), DB.getSetting('pageMarkers'), bookId ? DB.getBook(bookId) : null, DB.getSetting('writeFlip'), DB.getSetting('paperColor')]);
     const s = book ? Fmt.settings(book) : null;
-    const items = [{ label: 'Appearance', sub: THEMES[theme || 'system'], icon: 'setup', value: 'theme' }];
+    const items = [{ label: 'Appearance', sub: THEMES[theme || 'system'], icon: 'setup', value: 'theme' },
+      { label: 'Paper color: ' + PAPER_COLORS[PAPER_COLORS[paper] ? paper : ''][0], sub: 'For writing, Page view and ebooks', icon: 'pages', value: 'paper' }];
+    if (self.RichText && RichText.supported()) items.push({ label: 'Writing page: ' + (writeFlip ? 'Turn pages side to side' : 'Scroll up and down'),
+      sub: 'Switch to ' + (writeFlip ? 'scrolling up and down' : 'typing on pages that turn side to side like a book'), icon: writeFlip ? 'scroll' : 'flip', value: 'writeflip' });
     if (s) {
       items.push({ label: 'Page view: ' + (s.view === 'flip' ? 'Turn pages side to side' : 'Scroll up and down'),
         sub: 'Switch to ' + (s.view === 'flip' ? 'scrolling up and down like a PDF' : 'turning pages side to side like a book'), icon: s.view === 'flip' ? 'scroll' : 'flip', value: 'view' });
@@ -654,6 +685,10 @@
       const t = await actionSheet('Appearance', Object.keys(THEMES).map((k) => ({ label: THEMES[k], icon: k === (theme || 'system') ? 'check' : 'setup', value: k })));
       if (!t) return;
       await DB.setSetting('theme', t); applyTheme(t);
+    } else if (v === 'paper') {
+      await choosePaper();
+    } else if (v === 'writeflip') {
+      await switchWriteFlip();
     } else if (v === 'view') {
       await DB.updateBook(bookId, { format: { view: s.view === 'flip' ? 'scroll' : 'flip' }, quiet: true });
       if (parse().name === 'pages') route();
@@ -670,6 +705,150 @@
       if (currentFlush) await currentFlush();
       await DB.setSetting('richText', !richOn); route();
     }
+  }
+
+  // Typing on pages that turn side to side needs Show formatting, so turning it on turns that on too.
+  async function switchWriteFlip() {
+    const on = !(await DB.getSetting('writeFlip'));
+    if (currentFlush) await currentFlush();
+    if (on) await DB.setSetting('richText', true);
+    await DB.setSetting('writeFlip', on);
+    if (parse().name === 'write') route();
+    toast(on ? 'The writing page now turns side to side. Swipe, or use the arrows.' : 'The writing page now scrolls up and down.');
+  }
+
+  // Lays the writing page out as screen-size pages side to side. It is the same text box, flowed
+  // into columns one page wide, so typing, links, undo and the rest work as they do when scrolling.
+  // o: { paper, ta, end(dir) } — end is called when turning past the first (-1) or last (1) page.
+  let openAtEnd = false; // turning back past page 1 opens the chapter before at its last page
+  function sidePages(o) {
+    const { paper, ta } = o, GAP = 40;
+    const editor = ta.parentNode;
+    let W = 0, H = 0, page = 0, sig = '', sliding = 0;
+    const stride = () => W + GAP;
+    const total = () => Math.max(1, Math.round((ta.scrollWidth + GAP) / stride()));
+    const count = h('span', { class: 'wf-count', 'aria-live': 'polite' });
+    const keep = (e) => e.preventDefault(); // the arrows keep the keyboard open
+    const arrow = (ic, label, d) => h('button', { class: 'icon-btn', 'aria-label': label, title: label, html: ICON[ic], onmousedown: keep, onpointerdown: keep, onclick: () => turn(page + d) });
+    const prev = arrow('left', 'Previous page', -1), next = arrow('right', 'Next page', 1);
+    const bar = h('div', { class: 'wf-bar' }, prev, count, next);
+    editor.after(bar);
+    document.body.classList.add('write-flip');
+
+    const pageOf = (x) => Math.max(0, Math.floor((x - ta.getBoundingClientRect().left + ta.scrollLeft + GAP / 2) / stride()));
+    function label() {
+      const n = total();
+      count.textContent = (page + 1) + ' of ' + n;
+      prev.disabled = page === 0 && !o.canEnd(-1);
+      next.disabled = page >= n - 1 && !o.canEnd(1);
+    }
+    function show(p, smooth) {
+      page = Math.max(0, Math.min(total() - 1, p));
+      clearTimeout(sliding); sliding = 0;
+      const left = page * stride();
+      if (smooth && Math.abs(ta.scrollLeft - left) > 1) { sliding = setTimeout(() => { sliding = 0; ta.scrollLeft = page * stride(); }, 450); ta.scrollTo({ left, behavior: 'smooth' }); }
+      else ta.scrollLeft = left;
+      label();
+    }
+    function turn(p) {
+      if (p < 0) { if (o.canEnd(-1)) o.end(-1); else show(0, true); return; }
+      if (p >= total()) { if (o.canEnd(1)) o.end(1); else show(total() - 1, true); return; }
+      show(p, true);
+    }
+    // Turn to the page a screen spot (a cursor or a found word) is on.
+    const showSpot = (r) => { if (r) show(pageOf(r.left != null ? r.left : r.x)); };
+    const showCaret = () => { fit(); showSpot(caretRect(ta, ta.selectionEnd)); };
+
+    // Pages fill the screen that is left, and get shorter while the phone's keyboard is open.
+    function fit() {
+      const vh = window.visualViewport ? Math.min(innerHeight, visualViewport.height) : innerHeight;
+      document.body.classList.toggle('write-tight', vh < 520);
+      const cs = getComputedStyle(ta), lh = parseFloat(cs.lineHeight) || 28;
+      const top = editor.getBoundingClientRect().top + window.scrollY;
+      const below = paper.getBoundingClientRect().bottom - editor.getBoundingClientRect().bottom + (parseFloat(getComputedStyle(paper).marginBottom) || 0);
+      const w = Math.floor(editor.clientWidth);
+      const hh = Math.max(3, Math.floor((vh - top - below) / lh)) * lh;
+      const s = w + 'x' + hh;
+      if (s === sig || w < 50) return false;
+      sig = s; W = w; H = hh;
+      ta.style.width = W + 'px'; ta.style.height = H + 'px'; ta.style.columnWidth = W + 'px'; ta.style.columnGap = GAP + 'px';
+      ta.style.setProperty('--page-h', H + 'px');
+      return true;
+    }
+    // After the size changes, stay with the words that were on the page.
+    function refit() {
+      const typing = document.activeElement === ta, was = W ? page / total() : 0;
+      if (!fit()) { label(); return; }
+      if (typing) showCaret(); else show(Math.round(was * total()));
+    }
+    let raf = 0;
+    const later = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(refit); };
+    const onSel = () => { if (document.activeElement === ta && !drag) { cancelAnimationFrame(raf); raf = requestAnimationFrame(showCaret); } };
+    document.addEventListener('selectionchange', onSel);
+    ta.addEventListener('input', onSel);
+    window.addEventListener('resize', later);
+    if (window.visualViewport) visualViewport.addEventListener('resize', later);
+    const mo = new MutationObserver(later);
+    mo.observe(view, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] });
+    mo.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+    // The browser may slide part of a page to reach the cursor: always settle on a whole page.
+    ta.addEventListener('scroll', () => { if (!drag && !sliding && Math.abs(ta.scrollLeft - page * stride()) > 1) onSettle(); });
+    const onSettle = debounce(() => { if (!drag && !sliding) show(Math.round(ta.scrollLeft / stride())); }, 60);
+
+    // Swipe to turn. A tap still puts the cursor there, and dragging a selection still selects.
+    let drag = null;
+    paper.addEventListener('touchstart', (e) => {
+      drag = null;
+      if (e.touches.length !== 1 || ta.selectionStart !== ta.selectionEnd || e.target.closest('input, button')) return;
+      const t = e.touches[0];
+      drag = { x: t.clientX, y: t.clientY, t: Date.now(), on: false };
+    }, { passive: true });
+    paper.addEventListener('touchmove', (e) => {
+      if (!drag) return;
+      const t = e.touches[0], dx = t.clientX - drag.x, dy = t.clientY - drag.y;
+      if (!drag.on) {
+        if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+        if (Math.abs(dx) < Math.abs(dy) || Date.now() - drag.t > 450) { drag = null; return; } // a long press is selecting words
+        drag.on = true;
+      }
+      e.preventDefault();
+      ta.scrollLeft = page * stride() - dx;
+    }, { passive: false });
+    paper.addEventListener('touchend', (e) => {
+      const d = drag; drag = null;
+      if (!d || !d.on) return;
+      e.preventDefault();
+      const dx = e.changedTouches[0].clientX - d.x, fast = Math.abs(dx) / Math.max(1, Date.now() - d.t) > 0.4;
+      if (dx < -60 || (fast && dx < -20)) turn(page + 1);
+      else if (dx > 60 || (fast && dx > 20)) turn(page - 1);
+      else show(page, true);
+    });
+    paper.addEventListener('touchcancel', () => { drag = null; show(page); });
+    let wheelAt = 0;
+    paper.addEventListener('wheel', (e) => {
+      if (e.ctrlKey) return;
+      e.preventDefault();
+      const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      if (Math.abs(d) < 8 || Date.now() - wheelAt < 350) return;
+      wheelAt = Date.now();
+      const p = page + (d > 0 ? 1 : -1);
+      if (p >= 0 && p < total()) show(p, true);
+    }, { passive: false });
+    ta.addEventListener('keydown', (e) => {
+      if (e.key !== 'PageDown' && e.key !== 'PageUp') return;
+      e.preventDefault(); turn(page + (e.key === 'PageDown' ? 1 : -1));
+    });
+
+    ta.turnTo = showSpot;
+    refit();
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(later);
+    if (openAtEnd) { openAtEnd = false; show(total() - 1); }
+    return { bar, showCaret, stop() {
+      cancelAnimationFrame(raf); mo.disconnect();
+      document.removeEventListener('selectionchange', onSel); window.removeEventListener('resize', later);
+      if (window.visualViewport) visualViewport.removeEventListener('resize', later);
+      document.body.classList.remove('write-flip', 'write-tight');
+    } };
   }
 
   // ---- Page setup ----

@@ -216,11 +216,21 @@
   async function exportPdf(bookId) {
     const [book, chapters] = await Promise.all([DB.getBook(bookId), DB.bookChapters(bookId)]);
     if (!book) return;
+    // A colored page is for reading on a screen; a printer needs plain white pages.
+    const paper = await DB.getSetting('paperColor'), color = PAPER_COLORS[paper];
+    let keepPaper = false;
+    if (paper && paper !== 'white' && color) {
+      const v = await actionSheet('Page color in the PDF', [
+        { label: color[0], sub: 'For reading on a screen', icon: 'pages', value: 'color' },
+        { label: 'White', sub: 'For printing, or for Amazon KDP', icon: 'pages', value: 'white' }]);
+      if (!v) return;
+      keepPaper = v === 'color';
+    }
     const old = document.getElementById('print-root'); if (old) old.remove();
     const oldStyle = document.getElementById('print-page'); if (oldStyle) oldStyle.remove();
     const s = kindOf(book) === 'screenplay' ? Object.assign(Fmt.settings(book), { page: 'letter' }) : Fmt.settings(book);
     const P = Fmt.PAGES[s.page] || Fmt.PAGES.letter;
-    const root = h('div', { id: 'print-root' });
+    const root = h('div', { id: 'print-root', class: keepPaper ? 'keep-paper' : null });
     document.body.append(root);
     const bleed = s.bleed && kindOf(book) !== 'screenplay' ? 0.125 : 0;   // KDP: +0.125" wide, +0.25" tall
     document.head.append(h('style', { id: 'print-page' }, '@page { size: ' + (P.w + bleed) + 'in ' + (P.h + 2 * bleed) + 'in; margin: 0; }'));
@@ -267,7 +277,7 @@
       await DB.setSetting('authorName', author);
       if (author) await DB.updateBook(bookId, { details: { author }, quiet: true });
     }
-    download(safeName(book.title) + '.epub', Books.epub(book, chapters, author, await loadPictures(book, chapters)), 'application/epub+zip');
+    download(safeName(book.title) + '.epub', Books.epub(book, chapters, author, await loadPictures(book, chapters), (PAPER_COLORS[await DB.getSetting('paperColor')] || []).slice(2)), 'application/epub+zip');
   }
 
   // Characters and places brought in from a Scrivener project become vault entries (unless they exist).

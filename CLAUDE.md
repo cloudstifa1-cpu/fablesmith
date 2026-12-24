@@ -34,7 +34,7 @@ Run `python3 .github/basic_checks.py` before pushing.
 
 ## Tests
 - `tests/` uses Node's built-in test runner and Playwright (Chromium). Run: `cd tests && npm test` (in Claude's cloud workspace Playwright is already installed).
-- `app.test.js`: the app's features (copied from the website repo's `tests/fable.test.js`; when a feature's test is added there, add it here too). `sync.test.js`: phone/computer sync with two pretend devices. `features.test.js`: version history, find and replace, opening files, query letters, submissions, articles, editor's Word copy. `cover.test.js`: cover maker.
+- `app.test.js`: the app's features (copied from the website repo's `tests/fable.test.js`; when a feature's test is added there, add it here too). `sync.test.js`: phone/computer sync with two pretend devices. `features.test.js`: version history, find and replace, opening files, query letters, submissions, articles, editor's Word copy. `cover.test.js`: cover maker. `pages.test.js`: side-to-side writing and paper color.
 - The APK and desktop builds run these first; a failure stops the build.
 
 ## Done
@@ -50,6 +50,7 @@ Run `python3 .github/basic_checks.py` before pushing.
 
 - 2026-12-07: GAPS.md rewritten in priority order; checks for the seven untested features (`tests/features.test.js`).
 - 2026-12-10: installs from the browser (iPhone and Android): iPhone home-screen tags + `icons/apple-touch-icon.png`, manifest `id`/description/any orientation. The installable web version lives on the website at ravensimmortalartstdio.com/fablesmith/ (Cloudflare), with an offline copy and an install tip there (website repo: `fablesmith/sw.js`, `site.js`).
+- 2026-12-24: Writing page can turn side to side (Options → Writing page; setting `writeFlip`; `sidePages` in `app/04-editor-tools.js`): the same text box flowed into screen-size CSS columns; `ta.turnTo(rect)` turns to a spot, use it wherever code would scroll the window. Paper color (Options → Paper color; setting `paperColor`, `html[data-paper]`, `--pg`/`--pg-fg`; `PAPER_COLORS`): writing page, Page view, ebook preview, ebook file; PDF asks color or white. Tests: `tests/pages.test.js`. The website's copy doesn't have these yet.
 
 ## Next
 - Work down `GAPS.md` from the top (rewritten 2026-12-07 in priority order). Next: spell check that knows vault names. The signing key stays as it is (Raven's decision).

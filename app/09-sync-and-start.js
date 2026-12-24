@@ -249,6 +249,7 @@
   }
   try { applyTheme(localStorage.getItem('writer-theme')); } catch (e) { /* default */ }
   DB.getSetting('theme').then((t) => { if (t) applyTheme(t); });
+  DB.getSetting('paperColor').then((p) => applyPaper(p));
   if (!history.state) history.replaceState({ d: 0 }, '', location.hash || '#/');
   window.addEventListener('popstate', route);
   setTimeout(checkHandedFile, 300);
