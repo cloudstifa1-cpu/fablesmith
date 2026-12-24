@@ -3934,7 +3934,8 @@
     }
     async function fontsReady() {
       const F = Fmt.FONTS[s.font] || Fmt.FONTS.times;
-      if (document.fonts) { try { await document.fonts.load(fontPx + "px '" + F.css + "'"); await document.fonts.load('bold ' + fontPx + "px '" + F.css + "'"); } catch (e) { /* fallback font */ } }
+      if (document.fonts) { try { await document.fonts.load(fontPx + "px '" + F.css + "'"); await document.fonts.load('bold ' + fontPx + "px '" + F.css + "'"); // italics too: their widths decide where lines and pages end
+        await document.fonts.load('italic ' + fontPx + "px '" + F.css + "'"); await document.fonts.load('italic bold ' + fontPx + "px '" + F.css + "'"); } catch (e) { /* fallback font */ } }
     }
     return { s, pages, pageW, pageH, steps, run, fontsReady, font: "'" + (Fmt.FONTS[s.font] || Fmt.FONTS.times).css + "', serif" };
   }
