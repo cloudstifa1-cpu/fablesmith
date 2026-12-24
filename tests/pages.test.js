@@ -131,6 +131,13 @@ test('Side to side writing: finger swipes, a small keyboard-open screen, the cur
   await page.keyboard.type('Paragraph 30'); await page.keyboard.press('Enter'); await page.waitForTimeout(600);
   const seen = await page.evaluate(() => { const t = document.querySelector('.page-text'), r = t.rectAt(t.value.indexOf('Paragraph 30')), q = t.getBoundingClientRect(); return r.x >= q.left - 1 && r.x < q.right; });
   assert.ok(seen, 'the found words are on the page showing');
+  // The keyboard opening and closing (a new page size) stays with those words; so does any page being read
+  const where = (words) => page.evaluate((w) => { const t = document.querySelector('.page-text'), r = t.rectAt(typeof w === 'number' ? w : t.value.indexOf(w)), q = t.getBoundingClientRect(); return r.x >= q.left - 1 && r.x < q.right; }, words);
+  for (const height of [430, 740, 600]) { await page.setViewportSize({ width: 360, height }); await page.waitForTimeout(400); assert.ok(await where('Paragraph 30.'), 'still there at ' + height); }
+  await page.click('.wf-bar button[aria-label="Previous page"]'); await page.waitForTimeout(700);
+  const top = await page.evaluate(() => { const t = document.querySelector('.page-text'), q = t.getBoundingClientRect(); const v = t.value; for (let i = 0; i < v.length; i++) { if (i && !/\s/.test(v[i - 1])) continue; const r = t.rectAt(i); if (r.x >= q.left - 1 && r.x < q.right) return i; } return -1; });
+  await page.setViewportSize({ width: 360, height: 430 }); await page.waitForTimeout(400);
+  assert.ok(top > 0 && await where(top), 'the top of the page being read is still showing');
   assert.deepEqual(problems, []);
   await ctx.close();
 });

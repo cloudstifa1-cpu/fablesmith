@@ -855,15 +855,30 @@
       label();
     }
     function turn(p) {
+      hold = null;
       if (p < 0) { if (o.canEnd(-1)) o.end(-1); else show(0, true); return; }
       if (p >= total()) { if (o.canEnd(1)) o.end(1); else show(total() - 1, true); return; }
       if (K) editor.scrollTop = 0;
       show(p, true);
     }
     // Turn to the page a screen spot (a cursor or a found word) is on.
+    // hold: the words to stay with when the page size changes (the keyboard opens, the phone turns):
+    // the last found word, or else the words at the top of the page.
+    let hold = null;
+    const wordsAt = (x, y) => { const r = document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y) : null; return r && r.startContainer.nodeType === 3 && ta.contains(r.startContainer) ? r : null; };
+    const spotOfHold = (r) => { // the letter at (or just before) the held place, as a screen spot
+      const n = r && r.startContainer;
+      if (!n || !ta.contains(n) || !n.length) return null;
+      const q = document.createRange(), i = Math.min(r.startOffset, n.length - 1);
+      q.setStart(n, i); q.setEnd(n, i + 1);
+      return q.getClientRects()[0] || null;
+    };
+    const topWords = () => { const b = ta.getBoundingClientRect(), e = editor.getBoundingClientRect(); return wordsAt(b.left + 6, Math.max(b.top, e.top) + 12 * k); };
     const showSpot = (r) => {
       if (!r) return;
-      show(pageOf(r.left != null ? r.left : r.x));
+      const x0 = r.left != null ? r.left : r.x, y0 = r.top != null ? r.top : r.y, was = ta.scrollLeft;
+      show(pageOf(x0));
+      hold = wordsAt(x0 - (ta.scrollLeft - was) * k + 2, y0 + (r.height || r.h || 16) / 2);
       if (!K) return;
       const e = editor.getBoundingClientRect(), y = r.top != null ? r.top : r.y, b = y + (r.height || r.h || 0);
       if (y < e.top + 6) editor.scrollTop -= e.top + 6 - y + e.height * 0.25;
@@ -902,8 +917,11 @@
     function refit() {
       tidy();
       const typing = document.activeElement === ta, was = W ? page / total() : 0;
+      const stay = typing || !W || (page === 0 && !hold) ? null : hold || topWords();
       if (!fit()) { label(); return; }
-      if (typing) showCaret(); else show(Math.round(was * total()));
+      if (typing) { showCaret(); return; }
+      const spot = spotOfHold(stay);
+      if (spot) { showSpot(spot); hold = stay; } else show(Math.round(was * total()));
     }
     let raf = 0;
     const later = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(refit); };
