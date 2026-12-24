@@ -554,11 +554,11 @@
     const [book, chapters] = await Promise.all([DB.getBook(bookId), DB.bookChapters(bookId)]);
     if (!book) return;
     // A colored page is for reading on a screen; a printer needs plain white pages.
-    const paper = await DB.getSetting('paperColor'), color = PAPER_COLORS[paper];
+    const paper = await getPaper();
     let keepPaper = false;
-    if (paper && paper !== 'white' && color) {
+    if (paper && paper.k !== 'white') {
       const v = await actionSheet('Page color in the PDF', [
-        { label: color[0], sub: 'For reading on a screen', icon: 'pages', value: 'color' },
+        { label: paper.name, sub: 'For reading on a screen', icon: 'pages', value: 'color' },
         { label: 'White', sub: 'For printing, or for Amazon KDP', icon: 'pages', value: 'white' }]);
       if (!v) return;
       keepPaper = v === 'color';
@@ -614,7 +614,7 @@
       await DB.setSetting('authorName', author);
       if (author) await DB.updateBook(bookId, { details: { author }, quiet: true });
     }
-    download(safeName(book.title) + '.epub', Books.epub(book, chapters, author, await loadPictures(book, chapters), (PAPER_COLORS[await DB.getSetting('paperColor')] || []).slice(2)), 'application/epub+zip');
+    download(safeName(book.title) + '.epub', Books.epub(book, chapters, author, await loadPictures(book, chapters), await getPaper().then((p) => (p ? [p.bg, p.fg] : null))), 'application/epub+zip');
   }
 
   // Characters and places brought in from a Scrivener project become vault entries (unless they exist).
@@ -1071,7 +1071,7 @@
     if (stale(token)) return;
     // Show formatting (bold as bold, headings as headings) unless turned off in Options.
     const rich = (await DB.getSetting('richText')) !== false && self.RichText && RichText.supported();
-    const flipOn = rich && !!(await DB.getSetting('writeFlip')); // type on pages that turn side to side
+    const flipOn = rich && (await DB.getSetting('writeFlip')) || false; // type on pages that turn side to side: true = screen size, 'book' = real pages
     let side = null;
     if (stale(token)) return;
     const taAttrs = { class: 'page-text', placeholder: mode === 'draft' ? 'Start writing. Messy is fine — nothing gets corrected in Draft mode.' : 'Start writing…',
@@ -2552,8 +2552,17 @@
     refresh();
     if (flipOn) {
       const ends = { '-1': !article && prevC, 1: !article && nextC };
-      side = sidePages({ paper: view.querySelector('.paper'), ta, canEnd: (d) => !!ends[d],
+      const look = flipOn === 'book' ? await bookLook(book, await DB.bookChapters(book.id), id) : null;
+      if (stale(token)) return;
+      const rename = async () => {
+        const v = await askText({ title: article ? 'Headline' : 'Chapter title', value: fTitle.value });
+        if (!v || v === fTitle.value) return;
+        fTitle.value = v; fTitle.dispatchEvent(new Event('input', { bubbles: true }));
+        await saver.flush(); route();
+      };
+      side = sidePages({ paper: view.querySelector('.paper'), ta, look, rename, canEnd: (d) => !!ends[d],
         end: (d) => { openAtEnd = d < 0; replace(writeHash(ends[d].id)); } });
+      if (look) paint(); // the text box moved onto the page: color the vault names again
     }
     if (pendingFind && pendingFind.s != null) {
       // From page view: highlight the paragraph that was tapped.
@@ -3216,13 +3225,14 @@
       } else {
         const cur = rectAt(c);
         if (!cur) return;
-        const lh = parseFloat(getComputedStyle(ta).lineHeight) || cur.h || 20;
+        const spot = ta.pageSpot || null; // side-to-side pages
+        const lh = (parseFloat(getComputedStyle(ta).lineHeight) || cur.h || 20) * (spot ? spot.k() : 1);
         if (goalX == null) goalX = cur.x;
         let targetY = cur.y + (dir === 'up' ? -lh : lh);
         // Side-to-side pages: the next line may be at the top of the next page, so take the first line that differs.
-        const pageW = ta.turnTo ? ta.clientWidth + 40 : 0, inPage = (r) => pageW ? ((r.x - ta.getBoundingClientRect().left + ta.scrollLeft) % pageW) : r.x;
-        const goal = pageW ? inPage(Object.assign({}, cur, { x: goalX })) : goalX;
-        let found = !pageW;
+        const inPage = (r) => spot ? spot.x(r) : r.x;
+        const goal = spot ? inPage(Object.assign({}, cur, { x: goalX })) : goalX;
+        let found = !spot;
         let best = null, bestD = Infinity;
         const step = dir === 'up' ? -1 : 1;
         for (let i = c + step, k = 0; i >= 0 && i <= v.length && k < 4000; i += step, k++) {
@@ -3232,7 +3242,7 @@
           if (Math.abs(r.y - targetY) < lh / 2) {
             const d = Math.abs(inPage(r) - goal);
             if (d < bestD) { bestD = d; best = i; }
-          } else if (pageW || (dir === 'up' ? r.y < targetY - lh / 2 : r.y > targetY + lh / 2)) break;
+          } else if (spot || (dir === 'up' ? r.y < targetY - lh / 2 : r.y > targetY + lh / 2)) break;
         }
         c = best != null ? best : (dir === 'up' ? 0 : v.length);
       }
@@ -3278,26 +3288,66 @@
     black: ['Black', 'Light words on a black page', '#0b0a0e', '#f3eee2'],
     white: ['White', 'White everywhere, the writing page too', '#ffffff', '#111111'],
   };
+  // Any color of the writer's own (kept as a hex color): the words are black or white, whichever is easier
+  // to read on it. "plain": the gold links would be hard to read there, so they use the words' color.
+  const lumOf = (hex) => { const v = [1, 3, 5].map((i) => { const x = parseInt(hex.slice(i, i + 2), 16) / 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); }); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+  const contrast = (a, b) => { const x = lumOf(a), y = lumOf(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+  function paperInfo(p) {
+    if (/^#[0-9a-f]{6}$/i.test(p || '')) {
+      const dark = contrast(p, '#ffffff') > contrast(p, '#000000');
+      const links = dark ? ['#b99af0', '#e3c27a', '#ff8a80'] : ['#874a00', '#6b4a08', '#941a14', '#075848'];
+      return { k: 'mine', name: 'My own color', bg: p, fg: dark ? '#ffffff' : '#000000', dark, plain: links.some((c) => contrast(p, c) < 4.5) };
+    }
+    const c = PAPER_COLORS[p];
+    return p && c ? { k: p, name: c[0], bg: c[2], fg: c[3], dark: p === 'black', plain: false } : null;
+  }
+  const getPaper = async () => paperInfo(await DB.getSetting('paperColor')); // null = Standard
   function applyPaper(p) {
-    const el = document.documentElement;
-    if (p && PAPER_COLORS[p]) el.dataset.paper = p; else delete el.dataset.paper;
-    try { if (el.dataset.paper) localStorage.setItem('writer-paper', p); else localStorage.removeItem('writer-paper'); } catch (e) { /* not saved */ }
+    const el = document.documentElement, i = paperInfo(p);
+    for (const k of ['paper', 'ink', 'inkPlain']) delete el.dataset[k];
+    el.style.removeProperty('--pg'); el.style.removeProperty('--pg-fg');
+    if (i) {
+      el.dataset.paper = i.k;
+      if (i.dark) el.dataset.ink = 'light';
+      if (i.plain) el.dataset.inkPlain = '';
+      if (i.k === 'mine') { el.style.setProperty('--pg', i.bg); el.style.setProperty('--pg-fg', i.fg); }
+    }
+    try { if (i) localStorage.setItem('writer-paper', JSON.stringify(i)); else localStorage.removeItem('writer-paper'); } catch (e) { /* not saved */ }
   }
   async function choosePaper() {
-    const now = (await DB.getSetting('paperColor')) || '';
-    const p = await actionSheet('Paper color', Object.keys(PAPER_COLORS).map((k) => ({ label: PAPER_COLORS[k][0], sub: PAPER_COLORS[k][1], icon: k === now ? 'check' : 'pages', value: k || 'standard' })));
+    const now = (await DB.getSetting('paperColor')) || '', mine = /^#/.test(now);
+    const p = await actionSheet('Paper color', Object.keys(PAPER_COLORS).map((k) => ({ label: PAPER_COLORS[k][0], sub: PAPER_COLORS[k][1], icon: k === now ? 'check' : 'pages', value: k || 'standard' }))
+      .concat([{ label: 'Any color…', sub: 'Mix your own', icon: mine ? 'check' : 'setup', value: 'mix' }]));
     if (!p) return;
-    const k = p === 'standard' ? '' : p;
+    const k = p === 'mix' ? await mixPaper(mine ? now : (PAPER_COLORS[now] || [])[2] || '#f6ecd4') : p === 'standard' ? '' : p;
+    if (k == null) return;
     await DB.setSetting('paperColor', k); applyPaper(k);
+  }
+  // Three sliders with a sample page (big, easy to drag, and the same in the phone app and every browser).
+  function mixPaper(start) {
+    const rgb = [1, 3, 5].map((i) => parseInt(start.slice(i, i + 2), 16) / 255), mx = Math.max(...rgb), mn = Math.min(...rgb), d = mx - mn, l0 = (mx + mn) / 2;
+    let hue = !d ? 40 : mx === rgb[0] ? ((rgb[1] - rgb[2]) / d + 6) % 6 * 60 : mx === rgb[1] ? ((rgb[2] - rgb[0]) / d + 2) * 60 : ((rgb[0] - rgb[1]) / d + 4) * 60;
+    const v = { h: Math.round(hue), s: Math.round(d ? d / (1 - Math.abs(2 * l0 - 1)) * 100 : 0), l: Math.round(l0 * 100) };
+    let hex = start;
+    const toHex = () => { const s = v.s / 100, l = v.l / 100, A = s * Math.min(l, 1 - l);
+      return '#' + [0, 8, 4].map((n) => { const k = (n + v.h / 30) % 12; return Math.round(255 * (l - A * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, '0'); }).join(''); };
+    return openDialog((done) => {
+      const sample = h('div', { class: 'mix-sample' }, 'The rain came down on the old stone bridge.');
+      const show = () => { const i = paperInfo(hex); sample.style.background = i.bg; sample.style.color = i.fg; };
+      const slider = (key, label, max) => h('label', { class: 'mix-row' }, label, h('input', { type: 'range', min: 0, max, value: v[key], 'aria-label': label, oninput: (e) => { v[key] = +e.target.value; hex = toHex(); show(); } }));
+      show();
+      return [h('h2', null, 'Mix a paper color'), sample, slider('h', 'Color', 359), slider('s', 'Strength', 100), slider('l', 'Light or dark', 100),
+        h('div', { class: 'btns' }, h('button', { class: 'btn secondary', onclick: () => done(null) }, 'Cancel'), h('button', { class: 'btn', onclick: () => done(hex) }, 'Use this color'))];
+    });
   }
 
   async function optionsMenu(bookId) {
     const [theme, pad, marks, book, writeFlip, paper] = await Promise.all([DB.getSetting('theme'), padOn(), DB.getSetting('pageMarkers'), bookId ? DB.getBook(bookId) : null, DB.getSetting('writeFlip'), DB.getSetting('paperColor')]);
     const s = book ? Fmt.settings(book) : null;
     const items = [{ label: 'Appearance', sub: THEMES[theme || 'system'], icon: 'setup', value: 'theme' },
-      { label: 'Paper color: ' + PAPER_COLORS[PAPER_COLORS[paper] ? paper : ''][0], sub: 'For writing, Page view and ebooks', icon: 'pages', value: 'paper' }];
-    if (self.RichText && RichText.supported()) items.push({ label: 'Writing page: ' + (writeFlip ? 'Turn pages side to side' : 'Scroll up and down'),
-      sub: 'Switch to ' + (writeFlip ? 'scrolling up and down' : 'typing on pages that turn side to side like a book'), icon: writeFlip ? 'scroll' : 'flip', value: 'writeflip' });
+      { label: 'Paper color: ' + (paperInfo(paper) || { name: 'Standard' }).name, sub: 'For writing, Page view and ebooks', icon: 'pages', value: 'paper' }];
+    if (self.RichText && RichText.supported()) items.push({ label: 'Writing page: ' + WRITE_PAGES[writePageKind(writeFlip)][0],
+      sub: 'Scroll, or type on pages that turn side to side', icon: writeFlip ? 'flip' : 'scroll', value: 'writeflip' });
     if (s) {
       items.push({ label: 'Page view: ' + (s.view === 'flip' ? 'Turn pages side to side' : 'Scroll up and down'),
         sub: 'Switch to ' + (s.view === 'flip' ? 'scrolling up and down like a PDF' : 'turning pages side to side like a book'), icon: s.view === 'flip' ? 'scroll' : 'flip', value: 'view' });
@@ -3318,7 +3368,7 @@
     } else if (v === 'paper') {
       await choosePaper();
     } else if (v === 'writeflip') {
-      await switchWriteFlip();
+      await chooseWritePage();
     } else if (v === 'view') {
       await DB.updateBook(bookId, { format: { view: s.view === 'flip' ? 'scroll' : 'flip' }, quiet: true });
       if (parse().name === 'pages') route();
@@ -3337,24 +3387,81 @@
     }
   }
 
-  // Typing on pages that turn side to side needs Show formatting, so turning it on turns that on too.
-  async function switchWriteFlip() {
-    const on = !(await DB.getSetting('writeFlip'));
+  // How the writing page moves (setting writeFlip: false, true = screen size, 'book' = real pages).
+  const WRITE_PAGES = {
+    scroll: ['Scroll up and down', 'One long page'],
+    screen: ['Side to side, sized to my screen', 'The biggest words. Best with the phone keyboard open'],
+    book: ['Side to side, real book pages', 'Your Page setup size and font, with the book\'s own page breaks'],
+  };
+  const writePageKind = (v) => (v === 'book' ? 'book' : v ? 'screen' : 'scroll');
+  async function chooseWritePage() {
+    const now = writePageKind(await DB.getSetting('writeFlip'));
+    const v = await actionSheet('Writing page', Object.keys(WRITE_PAGES).map((k) => ({ label: WRITE_PAGES[k][0], sub: WRITE_PAGES[k][1], icon: k === now ? 'check' : k === 'scroll' ? 'scroll' : 'flip', value: k })));
+    if (!v || v === now) return;
     if (currentFlush) await currentFlush();
-    if (on) await DB.setSetting('richText', true);
-    await DB.setSetting('writeFlip', on);
+    if (v !== 'scroll') await DB.setSetting('richText', true); // side to side needs Show formatting
+    await DB.setSetting('writeFlip', v === 'scroll' ? false : v === 'screen' ? true : 'book');
     if (parse().name === 'write') route();
-    toast(on ? 'The writing page now turns side to side. Swipe, or use the arrows.' : 'The writing page now scrolls up and down.');
+    toast(v === 'scroll' ? 'The writing page now scrolls up and down.' : 'The writing page now turns side to side. Swipe, or use the arrows.');
+  }
+
+  // Real book pages: the page size, borders, font and chapter opening, taken from the same engine as
+  // Page view (paginator), so the typing page breaks where the finished book does.
+  async function bookLook(book, all, id) {
+    const at = all.findIndex((c) => c.id === id), measure = h('div', { class: 'pv-measure', 'aria-hidden': 'true' });
+    document.body.append(measure);
+    const L = paginator(book, measure, { scale: 1, noBack: true, words: all.reduce((n, c) => n + DB.words(c.body), 0) });
+    measure.style.setProperty('--pv-font', L.font);
+    await L.fontsReady();
+    await L.run(L.steps(all.slice(0, at + 1).map((c) => Object.assign({}, c, { body: '' })), at));
+    const pg = measure.querySelector('.pv-page'), content = pg.querySelector('.pv-content'), end = h('div'), px = (k) => parseFloat(pg.style[k]) || 0;
+    content.append(end);
+    const headH = end.offsetTop; end.remove();
+    const look = { L, s: L.s, pageW: L.pageW, pageH: L.pageH, top: px('paddingTop'), left: px('paddingLeft'), right: px('paddingRight'), contentH: parseFloat(content.style.height), headH,
+      head: content, border: pg.querySelector('.pv-border'), num: pg.querySelector('.pv-num'), size: pg.style.fontSize, line: pg.style.lineHeight };
+    measure.remove();
+    return look;
   }
 
   // Lays the writing page out as screen-size pages side to side. It is the same text box, flowed
   // into columns one page wide, so typing, links, undo and the rest work as they do when scrolling.
-  // o: { paper, ta, end(dir) } — end is called when turning past the first (-1) or last (1) page.
+  // With o.look (from bookLook) the pages are real book pages, shrunk or grown to the width of the screen;
+  // a page taller than the screen scrolls up and down inside its box.
+  // o: { paper, ta, look, rename, end(dir) } — end is called when turning past the first (-1) or last (1) page.
   let openAtEnd = false; // turning back past page 1 opens the chapter before at its last page
   function sidePages(o) {
     const { paper, ta } = o, GAP = 40;
     const editor = ta.parentNode;
-    let W = 0, H = 0, page = 0, sig = '', sliding = 0;
+    const K = o.look || null;
+    let W = 0, H = 0, page = 0, sig = '', sliding = 0, k = 1, first = 0; // k: how much the page is shrunk or grown
+    let sheet = null, sheetPage = null, head = null, num = null;
+    if (K) {
+      head = h('div', { class: K.head.className + ' bk-head', title: 'Change the chapter title', onclick: () => o.rename() });
+      head.append(...K.head.childNodes);
+      head.style.cssText = 'top:' + K.top + 'px;width:' + (K.pageW - K.left - K.right) + 'px';
+      num = K.num; if (num) num.textContent = '';
+      sheetPage = h('div', { class: 'bk-page' + (K.s.indent ? ' bk-indent' : ''), style: 'width:' + K.pageW + 'px;height:' + K.pageH + 'px;font-size:' + K.size + ';line-height:' + K.line });
+      sheetPage.style.setProperty('--pv-font', K.L.font);
+      sheet = h('div', { class: 'bk-sheet' }, sheetPage);
+      ta.replaceWith(sheet);
+      sheetPage.append(head, ta, ...[K.border, num].filter(Boolean));
+      ta.style.top = K.top + 'px';
+      ta.style.setProperty('--head-h', K.headH + 'px');
+    }
+    // Real pages: blank lines don't show in the finished book, and the first paragraph after a heading
+    // isn't indented. Marked with data-bk (the blank line being typed on stays open).
+    function tidy() {
+      if (!K) return;
+      const sel = getSelection(), on = document.activeElement === ta && sel.rangeCount ? sel.focusNode : null;
+      let fresh = true;
+      for (const b of ta.children) {
+        const blank = !b.textContent.trim() && !b.querySelector('img') && !(on && b.contains(on)) && ta.children.length > 1;
+        const p = b.classList.contains('rb-p') || b.classList.contains('rb-raw');
+        const v = blank ? 'blank' : p && fresh ? 'first' : '';
+        if ((b.dataset.bk || '') !== v) { if (v) b.dataset.bk = v; else delete b.dataset.bk; }
+        if (!blank && b.textContent.trim()) fresh = !p && !b.classList.contains('rb-li') && !b.classList.contains('rb-quote');
+      }
+    }
     const stride = () => W + GAP;
     const total = () => Math.max(1, Math.round((ta.scrollWidth + GAP) / stride()));
     const count = h('span', { class: 'wf-count', 'aria-live': 'polite' });
@@ -3364,13 +3471,19 @@
     const bar = h('div', { class: 'wf-bar' }, prev, count, next);
     editor.after(bar);
     document.body.classList.add('write-flip');
+    if (K) document.body.classList.add('write-book');
 
-    const pageOf = (x) => Math.max(0, Math.floor((x - ta.getBoundingClientRect().left + ta.scrollLeft + GAP / 2) / stride()));
+    const pageOf = (x) => Math.max(0, Math.floor(((x - ta.getBoundingClientRect().left) / k + ta.scrollLeft + GAP / 2) / stride()));
     function label() {
       const n = total();
       count.textContent = (page + 1) + ' of ' + n;
       prev.disabled = page === 0 && !o.canEnd(-1);
       next.disabled = page >= n - 1 && !o.canEnd(1);
+      if (!K) return;
+      const real = first + page; // the page's number in the book, once it's known
+      ta.style.left = head.style.left = ((real || page + 1) % 2 ? K.left : K.right) + 'px';
+      head.hidden = page > 0;
+      if (num) num.textContent = first ? String(real) : '';
     }
     function show(p, smooth) {
       page = Math.max(0, Math.min(total() - 1, p));
@@ -3383,11 +3496,19 @@
     function turn(p) {
       if (p < 0) { if (o.canEnd(-1)) o.end(-1); else show(0, true); return; }
       if (p >= total()) { if (o.canEnd(1)) o.end(1); else show(total() - 1, true); return; }
+      if (K) editor.scrollTop = 0;
       show(p, true);
     }
     // Turn to the page a screen spot (a cursor or a found word) is on.
-    const showSpot = (r) => { if (r) show(pageOf(r.left != null ? r.left : r.x)); };
-    const showCaret = () => { fit(); showSpot(caretRect(ta, ta.selectionEnd)); };
+    const showSpot = (r) => {
+      if (!r) return;
+      show(pageOf(r.left != null ? r.left : r.x));
+      if (!K) return;
+      const e = editor.getBoundingClientRect(), y = r.top != null ? r.top : r.y, b = y + (r.height || r.h || 0);
+      if (y < e.top + 6) editor.scrollTop -= e.top + 6 - y + e.height * 0.25;
+      else if (b > e.bottom - 10) editor.scrollTop += b - e.bottom + 10 + Math.min(e.height * 0.25, 120);
+    };
+    const showCaret = () => { tidy(); fit(); showSpot(caretRect(ta, ta.selectionEnd)); };
 
     // Pages fill the screen that is left, and get shorter while the phone's keyboard is open.
     function fit() {
@@ -3397,6 +3518,17 @@
       const top = editor.getBoundingClientRect().top + window.scrollY;
       const below = paper.getBoundingClientRect().bottom - editor.getBoundingClientRect().bottom + (parseFloat(getComputedStyle(paper).marginBottom) || 0);
       const w = Math.floor(editor.clientWidth);
+      if (K) {
+        const room = Math.max(90, Math.floor(vh - top - below)), s1 = w + 'x' + room;
+        if (s1 === sig || w < 50) return false;
+        sig = s1; k = Math.min(1.35, (w - 2) / K.pageW); W = K.pageW - K.left - K.right; H = K.contentH + 1 - (K.s.indent || CSS.supports('box-decoration-break', 'clone') ? 0 : parseFloat(K.size) / 2); // spaced paragraphs: Page view needs room for the space after the last one too
+       
+        editor.style.height = Math.min(room, Math.ceil(K.pageH * k) + 2) + 'px';
+        sheet.style.width = K.pageW * k + 'px'; sheet.style.height = K.pageH * k + 'px'; sheetPage.style.transform = 'scale(' + k + ')';
+        ta.style.width = ta.style.columnWidth = W + 'px'; ta.style.height = H + 'px'; ta.style.columnGap = GAP + 'px';
+        ta.style.setProperty('--page-h', H + 'px');
+        return true;
+      }
       const hh = Math.max(3, Math.floor((vh - top - below) / lh)) * lh;
       const s = w + 'x' + hh;
       if (s === sig || w < 50) return false;
@@ -3407,6 +3539,7 @@
     }
     // After the size changes, stay with the words that were on the page.
     function refit() {
+      tidy();
       const typing = document.activeElement === ta, was = W ? page / total() : 0;
       if (!fit()) { label(); return; }
       if (typing) showCaret(); else show(Math.round(was * total()));
@@ -3442,7 +3575,7 @@
         drag.on = true;
       }
       e.preventDefault();
-      ta.scrollLeft = page * stride() - dx;
+      ta.scrollLeft = page * stride() - dx / k;
     }, { passive: false });
     paper.addEventListener('touchend', (e) => {
       const d = drag; drag = null;
@@ -3457,12 +3590,16 @@
     let wheelAt = 0;
     paper.addEventListener('wheel', (e) => {
       if (e.ctrlKey) return;
+      if (K && Math.abs(e.deltaY) >= Math.abs(e.deltaX)) { // a tall page scrolls first, then turns
+        const more = e.deltaY > 0 ? editor.scrollTop + editor.clientHeight < editor.scrollHeight - 2 : editor.scrollTop > 0;
+        if (more) { wheelAt = Date.now(); return; }
+      }
       e.preventDefault();
       const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
       if (Math.abs(d) < 8 || Date.now() - wheelAt < 350) return;
       wheelAt = Date.now();
       const p = page + (d > 0 ? 1 : -1);
-      if (p >= 0 && p < total()) show(p, true);
+      if (p >= 0 && p < total()) turn(p);
     }, { passive: false });
     ta.addEventListener('keydown', (e) => {
       if (e.key !== 'PageDown' && e.key !== 'PageUp') return;
@@ -3470,6 +3607,8 @@
     });
 
     ta.turnTo = showSpot;
+    ta.pageSpot = { k: () => k, x: (r) => ((r.x - ta.getBoundingClientRect().left) / k + ta.scrollLeft) % stride() }; // for the cursor pad
+    ta.pagesKnown = (nums) => { if (nums.length) { first = nums[0].n; label(); } };
     refit();
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(later);
     if (openAtEnd) { openAtEnd = false; show(total() - 1); }
@@ -3477,7 +3616,7 @@
       cancelAnimationFrame(raf); mo.disconnect();
       document.removeEventListener('selectionchange', onSel); window.removeEventListener('resize', later);
       if (window.visualViewport) visualViewport.removeEventListener('resize', later);
-      document.body.classList.remove('write-flip', 'write-tight');
+      document.body.classList.remove('write-flip', 'write-tight', 'write-book');
     } };
   }
 
@@ -3718,7 +3857,7 @@
     function steps(chapters, onlyFrom) {
       const q = [];
       const d = Fmt.details(book);
-      if (print) gutter = Fmt.gutterFor(Fmt.estimatePages(s, chapters.reduce((n, c) => n + DB.words(c.body), 0))) * DPI;
+      if (print) gutter = Fmt.gutterFor(Fmt.estimatePages(s, opts.words != null ? opts.words : chapters.reduce((n, c) => n + DB.words(c.body), 0))) * DPI;
       const article = isArticle(book);
       if (onlyFrom == null && !article) {
         q.push(() => {
@@ -4128,7 +4267,7 @@
       const my = ++gen;
       const chs = chapters.map((c) => c.id === chapterId ? Object.assign({}, c, { body: ta.value }) : c);
       measure.replaceChildren();
-      const L = paginator(book, measure, { scale: 1, noBack: true });
+      const L = paginator(book, measure, { scale: 1, noBack: true, words: chs.reduce((n, c) => n + DB.words(c.body), 0) });
       measure.style.setProperty('--pv-font', L.font);
       await L.fontsReady();
       // Earlier chapters can't change while this one is open, so after the first
@@ -4145,6 +4284,7 @@
     }
 
     function draw(nums) {
+      if (ta.pagesKnown) ta.pagesKnown(nums); // real book pages while typing: their numbers
       const box = layer.getBoundingClientRect();
       layer.replaceChildren();
       for (const { at, n } of nums) {

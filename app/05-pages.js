@@ -176,7 +176,7 @@
     function steps(chapters, onlyFrom) {
       const q = [];
       const d = Fmt.details(book);
-      if (print) gutter = Fmt.gutterFor(Fmt.estimatePages(s, chapters.reduce((n, c) => n + DB.words(c.body), 0))) * DPI;
+      if (print) gutter = Fmt.gutterFor(Fmt.estimatePages(s, opts.words != null ? opts.words : chapters.reduce((n, c) => n + DB.words(c.body), 0))) * DPI;
       const article = isArticle(book);
       if (onlyFrom == null && !article) {
         q.push(() => {
@@ -586,7 +586,7 @@
       const my = ++gen;
       const chs = chapters.map((c) => c.id === chapterId ? Object.assign({}, c, { body: ta.value }) : c);
       measure.replaceChildren();
-      const L = paginator(book, measure, { scale: 1, noBack: true });
+      const L = paginator(book, measure, { scale: 1, noBack: true, words: chs.reduce((n, c) => n + DB.words(c.body), 0) });
       measure.style.setProperty('--pv-font', L.font);
       await L.fontsReady();
       // Earlier chapters can't change while this one is open, so after the first
@@ -603,6 +603,7 @@
     }
 
     function draw(nums) {
+      if (ta.pagesKnown) ta.pagesKnown(nums); // real book pages while typing: their numbers
       const box = layer.getBoundingClientRect();
       layer.replaceChildren();
       for (const { at, n } of nums) {

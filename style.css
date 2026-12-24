@@ -1145,24 +1145,24 @@ h4.pv-note { margin-top: 1.4em; border-top: 1px solid currentColor; padding-top:
 :root[data-paper="black"] { --pg: #0b0a0e; --pg-fg: #f3eee2; }
 :root[data-paper="white"] { --pg: #ffffff; --pg-fg: #111111; }
 :root[data-paper] .paper, :root[data-paper] body.focus-mode .paper { --paper: var(--pg); --fg: var(--pg-fg); --muted: var(--pg-fg); background: var(--pg); color: var(--pg-fg); }
-:root[data-paper]:not([data-paper="black"]) .paper { --accent: #6b4a08; --accent-fg: #ffffff; --link: #6b4a08; --line: rgba(0, 0, 0, .28); --press: rgba(0, 0, 0, .08); --chip: rgba(0, 0, 0, .07); --surface: rgba(255, 255, 255, .45); --sel: rgba(138, 101, 20, .3); --ds: #1f5f9e; color-scheme: light; }
-:root[data-paper="black"] .paper { --accent: #e3c27a; --accent-fg: #000000; --link: #e3c27a; --line: #4a4554; --press: rgba(255, 255, 255, .09); --chip: #1c1a22; --surface: #121214; --sel: rgba(227, 194, 122, .28); --ds: #7cc0ff; color-scheme: dark; }
-:root[data-paper]:not([data-paper="black"]) .paper ::highlight(fs-lk-character) { color: #874a00; }
-:root[data-paper]:not([data-paper="black"]) .paper ::highlight(fs-lk-place) { color: #075848; }
-:root[data-paper]:not([data-paper="black"]) .paper ::highlight(fs-lk-thing) { color: #5b32a8; }
-:root[data-paper]:not([data-paper="black"]) .paper ::highlight(fs-lk-note) { color: #6b4a08; }
-:root[data-paper]:not([data-paper="black"]) .paper ::highlight(fs-ph) { color: #664a06; background-color: rgba(160, 120, 20, .18); }
-:root[data-paper]:not([data-paper="black"]) .paper ::highlight(fs-tc-ins) { color: #125427; }
-:root[data-paper]:not([data-paper="black"]) .paper ::highlight(fs-tc-del) { color: #941a14; text-decoration-color: #941a14; }
-:root[data-paper="black"] .paper ::highlight(fs-lk-character) { color: #f0b455; }
-:root[data-paper="black"] .paper ::highlight(fs-lk-place) { color: #62d6bd; }
-:root[data-paper="black"] .paper ::highlight(fs-lk-thing) { color: #b99af0; }
-:root[data-paper="black"] .paper ::highlight(fs-lk-note) { color: #d9c9a3; }
-:root[data-paper="black"] .paper ::highlight(fs-ph) { color: #e0c070; background-color: rgba(224, 192, 112, .14); }
-:root[data-paper="black"] .paper ::highlight(fs-tc-ins) { color: #6fd28c; }
-:root[data-paper="black"] .paper ::highlight(fs-tc-del) { color: #ff8a80; text-decoration-color: #ff8a80; }
-:root[data-paper]:not([data-paper="black"]) .paper .lk.lk-character { color: #874a00; } :root[data-paper]:not([data-paper="black"]) .paper .lk.lk-place { color: #075848; } :root[data-paper]:not([data-paper="black"]) .paper .lk.lk-thing { color: #5b32a8; }
-:root[data-paper="black"] .pv-page .pv-pic-missing { color: #e3c27a; }
+:root[data-paper]:not([data-ink="light"]) .paper { --accent: #6b4a08; --accent-fg: #ffffff; --link: #6b4a08; --line: rgba(0, 0, 0, .28); --press: rgba(0, 0, 0, .08); --chip: rgba(0, 0, 0, .07); --surface: rgba(255, 255, 255, .45); --sel: rgba(138, 101, 20, .3); --ds: #1f5f9e; color-scheme: light; }
+:root[data-ink="light"] .paper { --accent: #e3c27a; --accent-fg: #000000; --link: #e3c27a; --line: #4a4554; --press: rgba(255, 255, 255, .09); --chip: #1c1a22; --surface: #121214; --sel: rgba(227, 194, 122, .28); --ds: #7cc0ff; color-scheme: dark; }
+:root[data-paper]:not([data-ink="light"]) .paper ::highlight(fs-lk-character) { color: #874a00; }
+:root[data-paper]:not([data-ink="light"]) .paper ::highlight(fs-lk-place) { color: #075848; }
+:root[data-paper]:not([data-ink="light"]) .paper ::highlight(fs-lk-thing) { color: #5b32a8; }
+:root[data-paper]:not([data-ink="light"]) .paper ::highlight(fs-lk-note) { color: #6b4a08; }
+:root[data-paper]:not([data-ink="light"]) .paper ::highlight(fs-ph) { color: #664a06; background-color: rgba(160, 120, 20, .18); }
+:root[data-paper]:not([data-ink="light"]) .paper ::highlight(fs-tc-ins) { color: #125427; }
+:root[data-paper]:not([data-ink="light"]) .paper ::highlight(fs-tc-del) { color: #941a14; text-decoration-color: #941a14; }
+:root[data-ink="light"] .paper ::highlight(fs-lk-character) { color: #f0b455; }
+:root[data-ink="light"] .paper ::highlight(fs-lk-place) { color: #62d6bd; }
+:root[data-ink="light"] .paper ::highlight(fs-lk-thing) { color: #b99af0; }
+:root[data-ink="light"] .paper ::highlight(fs-lk-note) { color: #d9c9a3; }
+:root[data-ink="light"] .paper ::highlight(fs-ph) { color: #e0c070; background-color: rgba(224, 192, 112, .14); }
+:root[data-ink="light"] .paper ::highlight(fs-tc-ins) { color: #6fd28c; }
+:root[data-ink="light"] .paper ::highlight(fs-tc-del) { color: #ff8a80; text-decoration-color: #ff8a80; }
+:root[data-paper]:not([data-ink="light"]) .paper .lk.lk-character { color: #874a00; } :root[data-paper]:not([data-ink="light"]) .paper .lk.lk-place { color: #075848; } :root[data-paper]:not([data-ink="light"]) .paper .lk.lk-thing { color: #5b32a8; }
+:root[data-ink="light"] .pv-page .pv-pic-missing { color: #e3c27a; }
 @media print {
   #print-root:not(.keep-paper) { --pg: #fff; --pg-fg: #111; }
   #print-root.keep-paper .pv-page { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -1187,3 +1187,41 @@ body.write-flip .page-foot { padding-top: 0; }
 /* The phone's keyboard is open: the words get the room */
 body.write-tight.write-flip .chap-num, body.write-tight.write-flip .page-title, body.write-tight.write-flip .page-foot { display: none; }
 body.write-tight.write-flip .paper { margin: 4px 6px; padding: 6px 12px 0; }
+
+/* A paper color of the writer's own where gold and the vault colors would be hard to read: the words' color */
+:root[data-ink-plain][data-paper] .paper { --accent: var(--pg-fg); --accent-fg: var(--pg); --link: var(--pg-fg); --line: currentColor; }
+:root[data-ink-plain][data-paper][data-paper] .paper ::highlight(fs-lk-character) { color: var(--pg-fg); }
+:root[data-ink-plain][data-paper][data-paper] .paper ::highlight(fs-lk-place) { color: var(--pg-fg); }
+:root[data-ink-plain][data-paper][data-paper] .paper ::highlight(fs-lk-thing) { color: var(--pg-fg); }
+:root[data-ink-plain][data-paper][data-paper] .paper ::highlight(fs-lk-note) { color: var(--pg-fg); }
+:root[data-ink-plain][data-paper][data-paper] .paper ::highlight(fs-ph) { color: var(--pg-fg); }
+:root[data-ink-plain][data-paper][data-paper] .paper ::highlight(fs-tc-ins) { color: var(--pg-fg); }
+:root[data-ink-plain][data-paper][data-paper] .paper ::highlight(fs-tc-del) { color: var(--pg-fg); }
+.mix-sample { margin: 0 0 14px; padding: 26px 18px; border: 1px solid var(--line); border-radius: 10px; font: 1.15rem/1.6 Georgia, serif; }
+.mix-row { display: block; margin-bottom: 10px; font-weight: 600; color: var(--fg); }
+dialog .mix-row input { height: 40px; margin: 0; padding: 0; border: 0; background: none; accent-color: var(--accent); }
+
+/* ---- Real book pages while typing (Options → Writing page) ---- */
+body.write-book .page-title { display: none; }
+body.write-book .paper { padding: 8px 6px 2px; }
+body.write-book .desk-center .paper { padding: 12px 16px 6px; }
+body.write-book .chap-num { padding: 0 8px 6px; }
+body.write-book .editor { overflow: hidden auto; scrollbar-width: thin; scrollbar-gutter: stable; overscroll-behavior: contain; }
+.bk-sheet { position: relative; margin: 0 auto; overflow: hidden; box-shadow: 0 0 0 1px var(--line); }
+.bk-page { position: absolute; left: 0; top: 0; transform-origin: 0 0; font-family: var(--pv-font, serif); }
+.bk-head { position: absolute !important; z-index: 1; height: auto !important; cursor: pointer; }
+.bk-head[hidden] { display: none; }
+body.write-book .editor .bk-page .rich-ed { position: absolute; font-family: inherit; font-size: inherit; line-height: inherit; widows: 1; orphans: 1; touch-action: pan-y; }
+body.write-book .bk-page .rich-ed .rb { min-height: 0; margin: 0; padding: 0; line-height: inherit; }
+body.write-book .bk-page .rich-ed .rb:first-child { margin-top: var(--head-h, 0); }
+body.write-book .bk-page.bk-indent .rich-ed .rb-p, body.write-book .bk-page.bk-indent .rich-ed .rb-raw { text-indent: .5in; }
+body.write-book .bk-page.bk-indent .rich-ed .rb[data-bk="first"] { text-indent: 0; }
+body.write-book .bk-page:not(.bk-indent) .rich-ed .rb-p { margin-bottom: .5em; }
+/* Page view leaves the space after a paragraph at the bottom of every page too (older browsers: see fit() in sidePages) */
+@supports (box-decoration-break: clone) { body.write-book .bk-page:not(.bk-indent) .rich-ed .rb-p { margin-bottom: 0; padding-bottom: .5em; box-decoration-break: clone; } }
+body.write-book .bk-page .rich-ed .rb[data-bk="blank"][data-bk] { height: 0; padding-bottom: 0; margin-bottom: 0; overflow: hidden; }
+body.write-book .bk-page .rich-ed .rb-h1 { font-size: 1.15em; }
+body.write-book .bk-page .rich-ed .rb-h2 { font-size: 1em; font-weight: 700; font-style: italic; }
+body.write-book .bk-page .rich-ed .rb-quote { margin-left: .5in; margin-right: .5in; border: 0; }
+body.write-book .bk-page .rich-ed .rb-li { padding-left: .375in !important; text-indent: -.3in; }
+body.write-book .bk-page .rich-ed .rb-brk { letter-spacing: 0; }

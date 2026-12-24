@@ -58,7 +58,7 @@
     if (stale(token)) return;
     // Show formatting (bold as bold, headings as headings) unless turned off in Options.
     const rich = (await DB.getSetting('richText')) !== false && self.RichText && RichText.supported();
-    const flipOn = rich && !!(await DB.getSetting('writeFlip')); // type on pages that turn side to side
+    const flipOn = rich && (await DB.getSetting('writeFlip')) || false; // type on pages that turn side to side: true = screen size, 'book' = real pages
     let side = null;
     if (stale(token)) return;
     const taAttrs = { class: 'page-text', placeholder: mode === 'draft' ? 'Start writing. Messy is fine — nothing gets corrected in Draft mode.' : 'Start writing…',
@@ -1539,8 +1539,17 @@
     refresh();
     if (flipOn) {
       const ends = { '-1': !article && prevC, 1: !article && nextC };
-      side = sidePages({ paper: view.querySelector('.paper'), ta, canEnd: (d) => !!ends[d],
+      const look = flipOn === 'book' ? await bookLook(book, await DB.bookChapters(book.id), id) : null;
+      if (stale(token)) return;
+      const rename = async () => {
+        const v = await askText({ title: article ? 'Headline' : 'Chapter title', value: fTitle.value });
+        if (!v || v === fTitle.value) return;
+        fTitle.value = v; fTitle.dispatchEvent(new Event('input', { bubbles: true }));
+        await saver.flush(); route();
+      };
+      side = sidePages({ paper: view.querySelector('.paper'), ta, look, rename, canEnd: (d) => !!ends[d],
         end: (d) => { openAtEnd = d < 0; replace(writeHash(ends[d].id)); } });
+      if (look) paint(); // the text box moved onto the page: color the vault names again
     }
     if (pendingFind && pendingFind.s != null) {
       // From page view: highlight the paragraph that was tapped.
