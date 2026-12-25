@@ -415,7 +415,7 @@
         let place = '', made = 0;
         try {
           for (let i = 0; i < t.length && !stopping; i++) {
-            status.textContent = 'Recording ' + (i + 1) + ' of ' + t.length + ': ' + t[i].title + '… Keep FableSmith open.';
+            status.textContent = 'Recording ' + (i + 1) + ' of ' + t.length + ': ' + t[i].title + '… Keep Fablesmith open.';
             place = await Sync.call('audioChapter', book.title, t[i].file, JSON.stringify(narrationPieces(t[i].text)), rate);
             made++;
           }
@@ -427,7 +427,7 @@
       } }, 'Make the sound files');
       return [h('h2', null, 'Audiobook'),
         h('p', null, canRecord ? 'Records every chapter with this phone\'s own reading voice, one .wav file each, saved in Downloads › Fablesmith audiobook. Free, and nothing leaves your phone.'
-          : 'Recording the voice to sound files works in the FableSmith phone app (Book menu → Audiobook). Here you can download the narration script: every chapter cleaned up and ready to read aloud, with credits and times.'),
+          : 'Recording the voice to sound files works in the Fablesmith phone app (Book menu → Audiobook). Here you can download the narration script: every chapter cleaned up and ready to read aloud, with credits and times.'),
         h('p', null, 'This is a draft to listen to and check your book. Audible (ACX) only takes books read by a person; give your narrator the script.'),
         h('div', { class: 'two' }, h('div', null, h('label', { class: 'lbl' }, 'Narrated by'), narrator), h('div', null, h('label', { class: 'lbl' }, 'Speed'), speed)),
         info, status,

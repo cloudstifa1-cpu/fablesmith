@@ -91,7 +91,7 @@
     goalStatus().then((st) => { todayBase = st.today; dailyGoal = st.goal; counts(); });
     const pagesEl = h('span', { class: 'pages-label' });
     const markLayer = h('div', { class: 'page-marks', 'aria-hidden': 'true' });
-    const phLabel = h('span', null, '[ ] 0');
+    const phNum = h('b', null, '0'), phLabel = h('span', { class: 'ph-label' }, phNum, h('span', { class: 'ph-words' }, ' to describe'));
     const prevC = chapters[idx - 1], nextC = chapters[idx + 1];
 
     const toolbar = wide
@@ -100,7 +100,7 @@
         tool('format', 'Format', formatMenu),
         h('button', { class: 'tool', title: 'Describe later', onmousedown: keepSel, onpointerdown: keepSel, onclick: describeMenu }, icon('pencil'), 'Describe'),
         h('button', { class: 'tool', onmousedown: keepSel, onpointerdown: keepSel, onclick: nextPlaceholder, title: 'Jump to the next Describe later reminder' }, icon('jump'), phLabel),
-        h('button', { class: 'tool', title: 'Find and replace (Ctrl+F)', onmousedown: keepSel, onpointerdown: keepSel, onclick: () => openFind() }, icon('search'), 'Find'),
+        itool('search', 'Find and replace (Ctrl+F)', () => openFind()),
         tool('check', 'Checks', () => toggleChecks()),
         itool('note', 'Add a note to yourself (Ctrl+M)', () => addNote()),
         itool('speaker', 'Read aloud from the cursor', () => readAloud()),
@@ -346,7 +346,10 @@
       const t = Math.max(0, todayBase + n - startWords);
       todayEl.textContent = 'Today ' + fmt(t) + (dailyGoal ? ' / ' + fmt(dailyGoal) : '');
       todayEl.classList.toggle('met', !!dailyGoal && t >= dailyGoal);
-      phLabel.textContent = '[ ] ' + (ta.value.match(Links.PH_RE) || []).length;
+      const phN = (ta.value.match(Links.PH_RE) || []).length;
+      phNum.textContent = phN;
+      if (phLabel.parentElement) phLabel.parentElement.title = plural(phN, 'Describe later reminder') + ': jump to the next';
+      if (phLabel.parentElement) phLabel.parentElement.hidden = !phN; // only shows when there are Describe later reminders
     }
     function refresh() { paint(); counts(); showInChapter(); if (checks) checks.update(); updateChangesBar(); }
 

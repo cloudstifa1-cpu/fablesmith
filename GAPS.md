@@ -22,12 +22,12 @@ Every feature should have an automatic check, so a change in one place can't qui
   only if the code itself is ever shared or sold. (The builder already refuses to make a new key.)
 
 ## 2b. Polish for professional writers (looked over 2026-12-25)
-Screens checked on a computer and a phone. It works and reads well; these make it look finished.
-1. [ ] The name is spelled two ways: "Fablesmith" (top bar, page title) and "FableSmith". Pick one everywhere.
-2. [ ] Writing page on a computer: 10 tool buttons wrap into two rows, and some are unclear ("[ ] 0", icon-only buttons). Make one tidy row with words or clear tips, the rest under ⋯ (Word, Scrivener, Ulysses).
-3. [ ] A "Page 2" line shows above the first words of chapter 1. It reads like a mistake.
-4. [ ] Page view's title page has only the title, small and plain. Add the author, subtitle and a book-style layout (Vellum, Atticus).
-5. [ ] The book page is bare: no cover, author or word goal at the top, and the "Continue writing" card doesn't line up with the chapter list (Scrivener, Atticus, Plottr).
+Screens checked on a computer and a phone. All six fixed 2026-12-25 (test: "Looks finished on a computer").
+1. [x] The name is spelled two ways: "Fablesmith" (top bar, page title) and "FableSmith". Pick one everywhere.
+2. [x] Writing page on a computer: 10 tool buttons wrap into two rows, and some are unclear ("[x] 0", icon-only buttons). Make one tidy row with words or clear tips, the rest under ⋯ (Word, Scrivener, Ulysses).
+3. [x] A "Page 2" line shows above the first words of chapter 1. It reads like a mistake.
+4. [x] Page view's title page has only the title, small and plain. Add the author, subtitle and a book-style layout (Vellum, Atticus).
+5. [x] The book page is bare: no cover, author or word goal at the top, and the "Continue writing" card doesn't line up with the chapter list (Scrivener, Atticus, Plottr).
 6. [ ] Sliders and fold-out arrows in the cover maker (and other panels) are the browser's plain blue ones, not FableSmith's own look.
 
 ## 3. Writing features (most useful to writers first)

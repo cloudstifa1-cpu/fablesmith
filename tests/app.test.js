@@ -1,4 +1,4 @@
-/* FableSmith's own checks (copied from the website repo's tests/fable.test.js, the parts that are the app
+/* Fablesmith's own checks (copied from the website repo's tests/fable.test.js, the parts that are the app
    itself, not the website's extras). They run on every push before the APK and desktop builds. */
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
@@ -601,7 +601,7 @@ test('Audiobook on the website: the narration script, credits and listening time
   await page.goto(site.base + '#/book/' + encodeURIComponent(B)); await page.reload();
   await page.click('button[aria-label="Book options"]'); await page.click('text=Audiobook');
   await page.waitForSelector('dialog .cover-row');
-  assert.match(await page.textContent('dialog'), /works in the FableSmith phone app/);
+  assert.match(await page.textContent('dialog'), /works in the Fablesmith phone app/);
   assert.equal(await page.$('dialog button:has-text("Make the sound files")'), null, 'no recording on the website');
   const rows = await page.evaluate(() => [...document.querySelectorAll('dialog .cover-row')].map((x) => x.textContent));
   assert.ok(rows.some((r) => /Sound files5 \(credits \+ 3\)/.test(r)), rows.join(' | '));
@@ -901,5 +901,40 @@ test('Screenplay production: scene numbers (locked 12A), revisions with * and co
   assert.match(await csvOf('Props and other things'), /Props,knife,1/);
   assert.match(await csvOf('Cast by day'), /MARA,[W,]*W,1/);
   assert.deepEqual(problems, []);
+  await ctx.close();
+});
+
+test('Looks finished on a computer: one-row toolbar, clear reminder button, book page top, book-style title page, own sliders', { timeout: 90000 }, async () => {
+  const { ctx, page } = await openSite(b, site.base, { viewport: { width: 1280, height: 800 } });
+  const errs = watch(page);
+  await openFable(page);
+  const ids = await page.evaluate(async () => {
+    await DB.setSetting('authorName', 'Ada Quill');
+    const bk = await DB.createBook('The Lantern Keeper'); const chs = await DB.listChapters(bk.id);
+    await DB.updateChapter(chs[0].id, { title: 'The Storm', body: 'The lighthouse stood alone. ' + 'Words go here. '.repeat(400) });
+    return { B: bk.id, C: chs[0].id };
+  });
+  // Book page: cover, title, author, size, then Continue writing.
+  await page.goto(site.base + '#/book/' + encodeURIComponent(ids.B)); await page.waitForSelector('.book-head');
+  const head = await page.evaluate(() => ({ t: document.querySelector('.bh-title').textContent, a: (document.querySelector('.bh-author') || {}).textContent, s: document.querySelector('.bh-stats').textContent, c: !!document.querySelector('.book-head .bh-cover'), cont: !!document.querySelector('.book-head .continue') }));
+  assert.equal(head.t, 'The Lantern Keeper'); assert.equal(head.a, 'by Ada Quill'); assert.match(head.s, /1 chapter · [\d,]+ words · about \d+ pages?/); assert.ok(head.c); assert.ok(head.cont);
+  // Writing page: the toolbar fits on one row, the reminder button only shows with reminders and says what it is.
+  await page.goto(site.base + '#/write/' + encodeURIComponent(ids.C)); await page.waitForSelector('.desk-tools');
+  await page.waitForTimeout(600);
+  const bar = await page.evaluate(() => { const t = document.querySelector('.desk-tools'); const tops = new Set([...t.children].filter((x) => !x.hidden).map((x) => Math.round(x.getBoundingClientRect().top))); return { rows: tops.size, fits: t.scrollWidth <= t.clientWidth + 1, ph: document.querySelector('.ph-label').closest('button').hidden, odd: /\[ \]/.test(t.textContent) }; });
+  assert.equal(bar.rows, 1, 'toolbar on one row'); assert.ok(bar.fits, 'toolbar fits without scrolling'); assert.ok(bar.ph, 'no reminders: no reminder button'); assert.ok(!bar.odd);
+  await page.evaluate(() => { const ta = document.querySelector('.page-text'); ta.value = ta.value + ' [DESCRIBE the lamp] [DESCRIBE the sea]'; ta.dispatchEvent(new Event('input', { bubbles: true })); });
+  await until(page, () => !document.querySelector('.ph-label').closest('button').hidden);
+  assert.match(await page.evaluate(() => document.querySelector('.ph-label').closest('button').title), /^2 Describe later reminders/);
+  // The chapter's first page has no "Page 2" line over the first words.
+  const firstMark = await page.evaluate(() => { const m = document.querySelector('.page-mark.first'); return m ? getComputedStyle(m).display : 'none'; });
+  assert.equal(firstMark, 'none');
+  // Page view: the title page carries the author (from Settings when the book has none).
+  await page.goto(site.base + '#/pages/' + encodeURIComponent(ids.B)); await page.waitForSelector('.pv-title');
+  assert.equal(await page.evaluate(() => document.querySelector('.pv-title .pv-author').textContent), 'Ada Quill');
+  // Cover maker sliders use Fablesmith's look, not the browser's.
+  await page.goto(site.base + '#/cover/' + encodeURIComponent(ids.B)); await page.waitForSelector('input[type=range]');
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('input[type=range]')).appearance), 'none');
+  assert.deepEqual(errs, []);
   await ctx.close();
 });

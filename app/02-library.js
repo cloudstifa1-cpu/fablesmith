@@ -235,6 +235,7 @@
     const bleed = s.bleed && kindOf(book) !== 'screenplay' ? 0.125 : 0;   // KDP: +0.125" wide, +0.25" tall
     document.head.append(h('style', { id: 'print-page' }, '@page { size: ' + (P.w + bleed) + 'in ' + (P.h + 2 * bleed) + 'in; margin: 0; }'));
     toast('Making your PDF…');
+    savedAuthor = (await DB.getSetting('authorName')) || '';
     if (kindOf(book) !== 'screenplay') await loadPictures(book, await DB.bookChapters(book.id));
     const L = kindOf(book) === 'screenplay' ? scriptPaginator(book, root, { scale: 1 }) : paginator(book, root, { scale: 1 });
     root.style.setProperty('--pv-font', L.font);
@@ -526,9 +527,21 @@
         showScenes ? h('div', { class: 'scene-lines' }, ...scenes.map((sc) => sceneLine(sc, people, async () => { if (await editScene(c.id, sc.index)) route(); }))) : null);
     };
 
+    // The top of the book page: cover, title, author and size, like a book's own page in Scrivener or Atticus.
+    const det = Fmt.details(book), byName = det.author || (await DB.getSetting('authorName')) || '';
+    if (stale(token)) return;
+    const estPages = Math.max(1, Math.round(Fmt.estimatePages(Fmt.settings(book), total)));
+    const openDetails = async () => { if (await bookDetails(book.id)) route(); };
     view.replaceChildren(
-      lastCh ? h('button', { class: 'continue', onclick: () => nav(writeHash(lastCh.id)) },
-        h('span', { class: 'si-text' }, h('small', null, 'Continue writing'), h('b', null, lastCh.title || 'Untitled chapter')), icon('next')) : null,
+      h('div', { class: 'book-head' },
+        h('button', { class: 'bh-cover' + (det.cover ? '' : ' blank'), title: 'Cover maker', 'aria-label': 'Cover maker', onclick: () => nav('#/cover/' + encodeURIComponent(book.id)) },
+          det.cover ? h('img', { src: det.cover, alt: '' }) : h('span', null, book.title)),
+        h('div', { class: 'bh-info' },
+          h('h1', { class: 'bh-title' }, book.title),
+          byName ? h('div', { class: 'bh-author' }, 'by ' + byName) : h('button', { class: 'bh-add', onclick: openDetails }, '+ Add the author and details'),
+          h('div', { class: 'bh-stats' }, plural(realChapters.length, 'chapter') + ' · ' + plural(total, 'word') + ' · about ' + plural(estPages, 'page')),
+          lastCh ? h('button', { class: 'continue', onclick: () => nav(writeHash(lastCh.id)) },
+            h('span', { class: 'si-text' }, h('small', null, 'Continue writing'), h('b', null, lastCh.title || 'Untitled chapter')), icon('next')) : null)),
       h('div', { class: 'book-tools' },
         h('button', { class: 'chip', onclick: () => nav('#/board/' + encodeURIComponent(book.id)) }, icon('board'), 'Outline board'),
         h('button', { class: 'chip', onclick: () => nav('#/timeline/' + encodeURIComponent(book.id)) }, icon('timeline'), 'Timeline'),
@@ -536,7 +549,7 @@
         h('button', { class: 'chip', onclick: () => nav('#/query/' + encodeURIComponent(book.id)) }, icon('note'), 'Query letter'),
         h('button', { class: 'chip', onclick: () => nav('#/submissions/' + encodeURIComponent(book.id)) }, icon('send'), 'Submissions')),
       bookGoalLine(book, total),
-      h('div', { class: 'section-head' }, h('span', null, plural(realChapters.length, 'chapter') + ' · ' + plural(total, 'word'))),
+      h('div', { class: 'section-head' }, h('span', null, 'Chapters')),
       h('div', { class: 'list' }, ...chapters.map(chapterRow)),
       h('button', { class: 'btn fab', onclick: addChapter }, icon('plus'), 'New chapter'));
 

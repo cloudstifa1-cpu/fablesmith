@@ -572,6 +572,7 @@
     const bleed = s.bleed && kindOf(book) !== 'screenplay' ? 0.125 : 0;   // KDP: +0.125" wide, +0.25" tall
     document.head.append(h('style', { id: 'print-page' }, '@page { size: ' + (P.w + bleed) + 'in ' + (P.h + 2 * bleed) + 'in; margin: 0; }'));
     toast('Making your PDF…');
+    savedAuthor = (await DB.getSetting('authorName')) || '';
     if (kindOf(book) !== 'screenplay') await loadPictures(book, await DB.bookChapters(book.id));
     const L = kindOf(book) === 'screenplay' ? scriptPaginator(book, root, { scale: 1 }) : paginator(book, root, { scale: 1 });
     root.style.setProperty('--pv-font', L.font);
@@ -863,9 +864,21 @@
         showScenes ? h('div', { class: 'scene-lines' }, ...scenes.map((sc) => sceneLine(sc, people, async () => { if (await editScene(c.id, sc.index)) route(); }))) : null);
     };
 
+    // The top of the book page: cover, title, author and size, like a book's own page in Scrivener or Atticus.
+    const det = Fmt.details(book), byName = det.author || (await DB.getSetting('authorName')) || '';
+    if (stale(token)) return;
+    const estPages = Math.max(1, Math.round(Fmt.estimatePages(Fmt.settings(book), total)));
+    const openDetails = async () => { if (await bookDetails(book.id)) route(); };
     view.replaceChildren(
-      lastCh ? h('button', { class: 'continue', onclick: () => nav(writeHash(lastCh.id)) },
-        h('span', { class: 'si-text' }, h('small', null, 'Continue writing'), h('b', null, lastCh.title || 'Untitled chapter')), icon('next')) : null,
+      h('div', { class: 'book-head' },
+        h('button', { class: 'bh-cover' + (det.cover ? '' : ' blank'), title: 'Cover maker', 'aria-label': 'Cover maker', onclick: () => nav('#/cover/' + encodeURIComponent(book.id)) },
+          det.cover ? h('img', { src: det.cover, alt: '' }) : h('span', null, book.title)),
+        h('div', { class: 'bh-info' },
+          h('h1', { class: 'bh-title' }, book.title),
+          byName ? h('div', { class: 'bh-author' }, 'by ' + byName) : h('button', { class: 'bh-add', onclick: openDetails }, '+ Add the author and details'),
+          h('div', { class: 'bh-stats' }, plural(realChapters.length, 'chapter') + ' · ' + plural(total, 'word') + ' · about ' + plural(estPages, 'page')),
+          lastCh ? h('button', { class: 'continue', onclick: () => nav(writeHash(lastCh.id)) },
+            h('span', { class: 'si-text' }, h('small', null, 'Continue writing'), h('b', null, lastCh.title || 'Untitled chapter')), icon('next')) : null)),
       h('div', { class: 'book-tools' },
         h('button', { class: 'chip', onclick: () => nav('#/board/' + encodeURIComponent(book.id)) }, icon('board'), 'Outline board'),
         h('button', { class: 'chip', onclick: () => nav('#/timeline/' + encodeURIComponent(book.id)) }, icon('timeline'), 'Timeline'),
@@ -873,7 +886,7 @@
         h('button', { class: 'chip', onclick: () => nav('#/query/' + encodeURIComponent(book.id)) }, icon('note'), 'Query letter'),
         h('button', { class: 'chip', onclick: () => nav('#/submissions/' + encodeURIComponent(book.id)) }, icon('send'), 'Submissions')),
       bookGoalLine(book, total),
-      h('div', { class: 'section-head' }, h('span', null, plural(realChapters.length, 'chapter') + ' · ' + plural(total, 'word'))),
+      h('div', { class: 'section-head' }, h('span', null, 'Chapters')),
       h('div', { class: 'list' }, ...chapters.map(chapterRow)),
       h('button', { class: 'btn fab', onclick: addChapter }, icon('plus'), 'New chapter'));
 
@@ -1104,7 +1117,7 @@
     goalStatus().then((st) => { todayBase = st.today; dailyGoal = st.goal; counts(); });
     const pagesEl = h('span', { class: 'pages-label' });
     const markLayer = h('div', { class: 'page-marks', 'aria-hidden': 'true' });
-    const phLabel = h('span', null, '[ ] 0');
+    const phNum = h('b', null, '0'), phLabel = h('span', { class: 'ph-label' }, phNum, h('span', { class: 'ph-words' }, ' to describe'));
     const prevC = chapters[idx - 1], nextC = chapters[idx + 1];
 
     const toolbar = wide
@@ -1113,7 +1126,7 @@
         tool('format', 'Format', formatMenu),
         h('button', { class: 'tool', title: 'Describe later', onmousedown: keepSel, onpointerdown: keepSel, onclick: describeMenu }, icon('pencil'), 'Describe'),
         h('button', { class: 'tool', onmousedown: keepSel, onpointerdown: keepSel, onclick: nextPlaceholder, title: 'Jump to the next Describe later reminder' }, icon('jump'), phLabel),
-        h('button', { class: 'tool', title: 'Find and replace (Ctrl+F)', onmousedown: keepSel, onpointerdown: keepSel, onclick: () => openFind() }, icon('search'), 'Find'),
+        itool('search', 'Find and replace (Ctrl+F)', () => openFind()),
         tool('check', 'Checks', () => toggleChecks()),
         itool('note', 'Add a note to yourself (Ctrl+M)', () => addNote()),
         itool('speaker', 'Read aloud from the cursor', () => readAloud()),
@@ -1359,7 +1372,10 @@
       const t = Math.max(0, todayBase + n - startWords);
       todayEl.textContent = 'Today ' + fmt(t) + (dailyGoal ? ' / ' + fmt(dailyGoal) : '');
       todayEl.classList.toggle('met', !!dailyGoal && t >= dailyGoal);
-      phLabel.textContent = '[ ] ' + (ta.value.match(Links.PH_RE) || []).length;
+      const phN = (ta.value.match(Links.PH_RE) || []).length;
+      phNum.textContent = phN;
+      if (phLabel.parentElement) phLabel.parentElement.title = plural(phN, 'Describe later reminder') + ': jump to the next';
+      if (phLabel.parentElement) phLabel.parentElement.hidden = !phN; // only shows when there are Describe later reminders
     }
     function refresh() { paint(); counts(); showInChapter(); if (checks) checks.update(); updateChangesBar(); }
 
@@ -3701,6 +3717,7 @@
   // Lays a book out on real pages (used by page view, and invisibly by the
   // editor to draw page markers). Every page remembers which chapter and
   // which character its text starts at.
+  let savedAuthor = ''; // the author name from Settings, for title pages of books with no author in Book details
   function paginator(book, holder, opts) {
     opts = opts || {};
     const s = opts.settings || Fmt.settings(book);
@@ -3880,7 +3897,8 @@
       if (onlyFrom == null && !article) {
         q.push(() => {
           newPage(true);
-          content.append(h('div', { class: 'pv-title' }, book.title, d.subtitle ? h('div', { class: 'pv-subtitle' }, d.subtitle) : null, d.author ? h('div', { class: 'pv-author' }, d.author) : null));
+          const by = d.author || savedAuthor;
+          content.append(h('div', { class: 'pv-title' }, h('div', { class: 'pv-title-main' }, book.title), h('div', { class: 'pv-rule' }), d.subtitle ? h('div', { class: 'pv-subtitle' }, d.subtitle) : null, by ? h('div', { class: 'pv-author' }, by) : null));
           // Copyright page (on the back of the title page), then the dedication on a right-hand page.
           const cr = Fmt.copyrightLines(book);
           if (cr.length) { newPage(true); content.append(h('div', { class: 'pv-copyright' }, ...cr.map((l) => h('p', null, l)))); }
@@ -4149,6 +4167,7 @@
     const footer = h('div', { class: 'pv-bar' }, flip ? prevBtn : null, counter, flip ? nextBtn : null);
     view.className = 'pages-main';
     view.replaceChildren(holder, footer);
+    savedAuthor = (await DB.getSetting('authorName')) || '';
     if (kindOf(book) !== 'screenplay') await loadPictures(book, await DB.bookChapters(book.id));
 
     const L = kindOf(book) === 'screenplay' ? scriptPaginator(book, track, { scale, flip }) : paginator(book, track, { scale, flip, settings: s, page: P, ebook: !!ebook });
@@ -5252,7 +5271,7 @@
         let place = '', made = 0;
         try {
           for (let i = 0; i < t.length && !stopping; i++) {
-            status.textContent = 'Recording ' + (i + 1) + ' of ' + t.length + ': ' + t[i].title + '… Keep FableSmith open.';
+            status.textContent = 'Recording ' + (i + 1) + ' of ' + t.length + ': ' + t[i].title + '… Keep Fablesmith open.';
             place = await Sync.call('audioChapter', book.title, t[i].file, JSON.stringify(narrationPieces(t[i].text)), rate);
             made++;
           }
@@ -5264,7 +5283,7 @@
       } }, 'Make the sound files');
       return [h('h2', null, 'Audiobook'),
         h('p', null, canRecord ? 'Records every chapter with this phone\'s own reading voice, one .wav file each, saved in Downloads › Fablesmith audiobook. Free, and nothing leaves your phone.'
-          : 'Recording the voice to sound files works in the FableSmith phone app (Book menu → Audiobook). Here you can download the narration script: every chapter cleaned up and ready to read aloud, with credits and times.'),
+          : 'Recording the voice to sound files works in the Fablesmith phone app (Book menu → Audiobook). Here you can download the narration script: every chapter cleaned up and ready to read aloud, with credits and times.'),
         h('p', null, 'This is a draft to listen to and check your book. Audible (ACX) only takes books read by a person; give your narrator the script.'),
         h('div', { class: 'two' }, h('div', null, h('label', { class: 'lbl' }, 'Narrated by'), narrator), h('div', null, h('label', { class: 'lbl' }, 'Speed'), speed)),
         info, status,

@@ -2,6 +2,7 @@
   // Lays a book out on real pages (used by page view, and invisibly by the
   // editor to draw page markers). Every page remembers which chapter and
   // which character its text starts at.
+  let savedAuthor = ''; // the author name from Settings, for title pages of books with no author in Book details
   function paginator(book, holder, opts) {
     opts = opts || {};
     const s = opts.settings || Fmt.settings(book);
@@ -181,7 +182,8 @@
       if (onlyFrom == null && !article) {
         q.push(() => {
           newPage(true);
-          content.append(h('div', { class: 'pv-title' }, book.title, d.subtitle ? h('div', { class: 'pv-subtitle' }, d.subtitle) : null, d.author ? h('div', { class: 'pv-author' }, d.author) : null));
+          const by = d.author || savedAuthor;
+          content.append(h('div', { class: 'pv-title' }, h('div', { class: 'pv-title-main' }, book.title), h('div', { class: 'pv-rule' }), d.subtitle ? h('div', { class: 'pv-subtitle' }, d.subtitle) : null, by ? h('div', { class: 'pv-author' }, by) : null));
           // Copyright page (on the back of the title page), then the dedication on a right-hand page.
           const cr = Fmt.copyrightLines(book);
           if (cr.length) { newPage(true); content.append(h('div', { class: 'pv-copyright' }, ...cr.map((l) => h('p', null, l)))); }
@@ -450,6 +452,7 @@
     const footer = h('div', { class: 'pv-bar' }, flip ? prevBtn : null, counter, flip ? nextBtn : null);
     view.className = 'pages-main';
     view.replaceChildren(holder, footer);
+    savedAuthor = (await DB.getSetting('authorName')) || '';
     if (kindOf(book) !== 'screenplay') await loadPictures(book, await DB.bookChapters(book.id));
 
     const L = kindOf(book) === 'screenplay' ? scriptPaginator(book, track, { scale, flip }) : paginator(book, track, { scale, flip, settings: s, page: P, ebook: !!ebook });

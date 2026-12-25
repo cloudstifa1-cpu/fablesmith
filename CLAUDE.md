@@ -54,6 +54,8 @@ Run `python3 .github/basic_checks.py` before pushing.
 - 2026-12-24: GitHub builds work again (they were refused 2026-12-07 to 2026-12-24: account payment/spending limit). If that happens again, build the APK in Claude's workspace: put Google's build-tools 35.0.0 and platform android-34 in `/home/claude/sdk`, then `ANDROID_HOME=/home/claude/sdk bash android/build.sh OUT.apk` (same signing key, so it updates). Run the tests first. GitHub's tests use Playwright 1.56's older Chromium: a failure only there is worth repeating with that version.
 - 2026-12-24: Page view and PDF wait for the italic fonts before measuring (page breaks could land wrong in chapters with italics); the real-pages test in `pages.test.js` covers it.
 
+- 2026-12-25: looks finished for professional writers: one spelling "Fablesmith" (website too); computer toolbar on one row (Find is an icon, the Describe later button shows only with reminders: `.ph-label`); no "Page 2" line on a chapter's first page; title page with rule and author (falls back to the Settings author, `savedAuthor`); book page top `.book-head` (cover, title, author, size, Continue writing); sliders and fold-out arrows styled. Test: "Looks finished" in `app.test.js` (and the website's `fable.test.js`).
+
 ## Next
 - Work down `GAPS.md` from the top (rewritten 2026-12-07 in priority order). Next: spell check that knows vault names. The signing key stays as it is (Raven's decision).
 

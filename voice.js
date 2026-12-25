@@ -24,7 +24,7 @@
         else if (type === 'final') h.final && h.final(text);
         else if (type === 'start') h.state && h.state('on');
         else if (type === 'end') { on = false; h.state && h.state('off'); }
-        else if (type === 'error') { on = false; h.error && h.error(text === 'permission' ? 'The microphone isn\'t allowed. Allow it for FableSmith in your phone\'s settings.' : text === 'unavailable' ? 'This phone has no speech recognition set up.' : 'Listening stopped (' + text + ').'); h.state && h.state('off'); }
+        else if (type === 'error') { on = false; h.error && h.error(text === 'permission' ? 'The microphone isn\'t allowed. Allow it for Fablesmith in your phone\'s settings.' : text === 'unavailable' ? 'This phone has no speech recognition set up.' : 'Listening stopped (' + text + ').'); h.state && h.state('off'); }
       };
       AndroidApp.startDictation(lang || '');
       return;
