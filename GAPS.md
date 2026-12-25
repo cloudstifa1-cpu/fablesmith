@@ -17,9 +17,8 @@ has it.
 5. [x] Website, signed out: backups were blocked yet called saved. Fixed 2026-12-25 (Raven: a backup needs no account; Word and
    ebook files still do).
 6. [x] Opening a Word file lost pictures, underline and more. Fixed 2026-12-25; it also names what it couldn't bring.
-7. [ ] Website on phones: the Commands button covers page arrows and words at 360 px (probably `studioreader.js`).
-8. [ ] Name links guess wrong on everyday words ("Will you go?", "Mark my words"). Needs a remembered "not this one"
-   (`Links.findLinks`).
+7. [x] Website on phones: the Commands button covered page arrows and words. Fixed 2026-12-25: it is in the ⋯ menu.
+8. [x] Name links guessed wrong on everyday words. Fixed 2026-12-25: "Will you go?" is left alone, and "Not this one" is remembered.
 - [x] The same vault entry open in two windows overwrote each other. Fixed 2026-12-25 (the words not kept go to the Trash).
 
 ## 1. Safety net (do first)

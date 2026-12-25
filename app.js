@@ -1442,9 +1442,9 @@
       if (panelEditor) { await panelEditor.stop(); panelEditor = null; }
       await vaultList(panel, { panel: true, open: openInPanel, book });
     }
-    async function openInPanel(eid) {
+    async function openInPanel(eid, spot) {
       if (panelEditor) { await panelEditor.stop(); panelEditor = null; }
-      panelEditor = await entryEditor(panel, eid, { panel: true, at: id, onBack: showPanelList, onChange: reloadLinks, open: (x) => openInPanel(x), isStale: () => stale(token) });
+      panelEditor = await entryEditor(panel, eid, { panel: true, at: id, spot: typeof spot === 'string' ? spot : '', onBack: showPanelList, onChange: reloadLinks, open: (x) => openInPanel(x), isStale: () => stale(token) });
     }
     async function reloadLinks() {
       matcher = Links.build(forBook(await DB.listNoteMeta(), book));
@@ -1914,9 +1914,10 @@
         return;
       }
       ta.setSelectionRange(r.e, r.e);
-      if (wide) { openInPanel(r.id); return; }
+      const spot = Links.phrase(ta.value, r.s, r.e);
+      if (wide) { openInPanel(r.id, spot); return; }
       ta.blur();
-      entryCard(r.id, id);
+      entryCard(r.id, id, { spot, onChange: reloadLinks });
     });
 
     async function createLink() {
@@ -3232,7 +3233,7 @@
       const c = caret();
       if (!c || !c.collapsed) return;
       const r = Links.findLinks(matcher, textOf(c.d)).find((x) => c.off > x.s && c.off < x.e);
-      if (r) { ed.blur(); entryCard(r.id); }
+      if (r) { ed.blur(); entryCard(r.id, null, { spot: Links.phrase(textOf(c.d), r.s, r.e), onChange: async () => { matcher = Links.build(forBook(await DB.listNoteMeta(), book)); paintLinks(); } }); }
     });
 
     // ---- Screen ----
@@ -6197,7 +6198,16 @@
   // "sister: Mara" for links this entry made; "Kira · works at" for links made to it.
   const connText = (c) => (c.mine ? (c.label ? c.label + ': ' : '') + c.other.title : c.other.title + (c.label ? ' · ' + c.label : ''));
   // Quick card when a linked name is tapped on a phone: picture, key facts, connections.
-  async function entryCard(eid, at) {
+  // "Not this one": this spot (the name and the word beside it) stops linking to the entry, for good.
+  async function notThisOne(eid, spot, after) {
+    const n = await DB.getNote(eid);
+    if (!n) return;
+    const was = n.skip || [];
+    await DB.updateNote(eid, { skip: was.concat(spot) });
+    if (after) await after();
+    toast('“' + spot + '” no longer links to ' + n.title + '.', { label: 'Undo', fn: async () => { await DB.updateNote(eid, { skip: was }); if (after) await after(); } });
+  }
+  async function entryCard(eid, at, { spot = '', onChange = null } = {}) {
     const [n, metas] = await Promise.all([DB.getNote(eid), DB.listNoteMeta()]);
     if (!n) return;
     const facts = factsAt(n, at, at && (n.changes || []).length ? await storyOrder() : null);
@@ -6207,8 +6217,10 @@
         h('div', null, h('h2', null, n.title), h('div', { class: 'sub' }, typeOf(n.type).label + (n.aliases.length ? ' · also ' + n.aliases.join(', ') : '')))),
       facts.length ? factList(facts) : h('p', { class: 'sub' }, 'No details filled in yet.'),
       conns.length ? h('div', { class: 'conn-list' }, ...conns.map((c) => h('span', { class: 'chip static' }, connText(c)))) : null,
-      h('div', { class: 'btns' }, h('button', { class: 'btn secondary', onclick: () => done(null) }, 'Close'), h('button', { class: 'btn', onclick: () => done('open') }, 'Open entry'))], { sheet: true });
+      h('div', { class: 'btns' }, h('button', { class: 'btn secondary', onclick: () => done(null) }, 'Close'), h('button', { class: 'btn', onclick: () => done('open') }, 'Open entry')),
+      spot ? h('button', { class: 'text-btn not-this', onclick: () => done('not') }, icon('close'), 'Not this one: “' + spot + '”') : null].filter(Boolean), { sheet: true });
     if (v === 'open') nav('#/entry/' + encodeURIComponent(eid));
+    else if (v === 'not') notThisOne(eid, spot, onChange || route);
   }
 
   async function entryEditor(root, id, opts) {
@@ -6304,6 +6316,17 @@
     }
     drawConns();
     // Facts that change over time, and (beside the page) the facts as they stand in this chapter.
+    // Spots the writer said aren't this entry; tapping one links it again.
+    const skipBox = h('div', { class: 'skip-box' });
+    const drawSkips = () => {
+      const list = note.skip || [], spot = opts.spot && !list.includes(opts.spot) ? opts.spot : '';
+      const save = async (next) => { note.skip = next; await DB.updateNote(id, { skip: next }); drawSkips(); if (opts.onChange) opts.onChange(); };
+      skipBox.replaceChildren(...[
+        spot ? h('button', { class: 'text-btn not-this', onclick: () => save(list.concat(spot)) }, icon('close'), 'Not this one: “' + spot + '”') : null,
+        list.length ? h('div', { class: 'label' }, 'Not linked in (tap to link again)') : null,
+        list.length ? h('div', { class: 'chips' }, ...list.map((x) => h('button', { class: 'chip', 'aria-label': 'Link “' + x + '” again', onclick: () => save((note.skip || []).filter((y) => y !== x)) }, x + '  ✕'))) : null].filter(Boolean));
+    };
+    drawSkips();
     const changesBox = h('div', { class: 'changes' });
     const nowBox = h('div', { class: 'facts-now' });
     async function drawChanges() {
@@ -6360,6 +6383,7 @@
       h('label', { for: 'e-name' }, 'Name'), fTitle,
       h('label', { for: 'e-type' }, 'Type'), fType,
       h('label', { for: 'e-aliases' }, 'Also called (separate with commas)'), fAliases,
+      skipBox,
       h('label', { for: 'e-world' }, 'World'), fWorld,
       h('label', { for: 'e-body' }, 'Details'), fBody,
       h('div', { class: 'label' }, 'Changes over time'), changesBox,

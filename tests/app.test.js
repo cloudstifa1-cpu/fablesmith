@@ -259,11 +259,11 @@ test('AI help: own key stays in the browser; Describe later, continuity, new nam
   await page.waitForSelector('.ai-pick');
   assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.ai-pick b')].map((x) => x.textContent)), ['Iron Keep']);
   await page.click('dialog .btn:has-text("Add to vault")');
-  await page.waitForFunction(async () => (await DB.listNoteMeta()).some((m) => m.title === 'Iron Keep'));
+  await until(page, async () => (await DB.listNoteMeta()).some((m) => m.title === 'Iron Keep'));
   // Summary goes to the outline board.
   await page.click('button[aria-label="AI help"]'); await page.click('text=Summarize this chapter');
   await page.waitForSelector('dialog input'); await page.keyboard.press('Enter');
-  await page.waitForFunction(async (id) => (await DB.getChapter(id)).summary === 'Kael enters the keep and meets Mara.', id);
+  await until(page, async (id) => (await DB.getChapter(id)).summary === 'Kael enters the keep and meets Mara.', id);
   // The key is never in the synced settings or backups.
   assert.equal(await page.evaluate(async () => JSON.stringify(await DB.exportAll ? await DB.exportAll() : {}).includes('sk-ant-test')), false);
   assert.deepEqual([...new Set(sent.map((x) => x.key))], ['sk-ant-test-key-1234567890']);
@@ -699,7 +699,7 @@ test('Talk to type: spoken words, punctuation, vault names and commands (pretend
   await page.waitForFunction(() => window.__rec !== window.__oldRec && window.__recOn && document.querySelector('.voice-bar:not(.voice-reading)'));
   await page.evaluate(() => __say('stop listening'));
   await page.waitForFunction(() => !document.querySelector('.voice-bar') && !window.__recOn);
-  await page.waitForFunction(async (id) => (await DB.getChapter(id)).body.startsWith('Kael walked into Terra Max\'ia.'), ids.c);
+  await until(page, async (id) => (await DB.getChapter(id)).body.startsWith('Kael walked into Terra Max\'ia.'), ids.c);
   assert.deepEqual(problems, []);
   await ctx.close();
 });

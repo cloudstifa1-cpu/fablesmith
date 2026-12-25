@@ -1274,3 +1274,8 @@ details > summary::before { content: ''; display: inline-block; flex: 0 0 auto; 
 details[open] > summary::before { transform: rotate(45deg); }
 
 @media (max-width: 1499px) { .desk-tools .ph-words { display: none; } }
+
+/* "Not this one" on a linked name */
+.not-this { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin: 4px 12px 8px; }
+.skip-box .not-this { margin: 4px 0; }
+.skip-box .chips { display: flex; flex-wrap: wrap; gap: 6px; }

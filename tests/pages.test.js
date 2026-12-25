@@ -1,7 +1,7 @@
 /* Typing on pages that turn side to side, and paper color. */
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { serve, browser, openSite, watch } = require('./lib');
+const { serve, browser, openSite, watch, until } = require('./lib');
 
 let site, b;
 before(async () => { site = await serve(); b = await browser(); });
@@ -76,7 +76,7 @@ for (const [name, viewport] of [['phone', { width: 360, height: 740 }], ['comput
     await page.keyboard.type('!'); await page.waitForTimeout(300);
     assert.ok((await state(page)).caretIn);
     // Everything typed is saved
-    await page.waitForFunction(async (id) => { const c = await DB.getChapter(id); return /ZEBRA /.test(c.body) && /new 23!$/.test(c.body); }, ids.ch[0]);
+    await until(page, async (id) => { const c = await DB.getChapter(id); return /ZEBRA /.test(c.body) && /new 23!$/.test(c.body); }, ids.ch[0]);
     // Past the last page is the next chapter; back from its first page is this chapter's last page
     await page.click('.wf-bar button[aria-label="Next page"]');
     await page.waitForFunction(() => /short second/.test((document.querySelector('.page-text') || {}).value || '')); await page.waitForTimeout(400);
@@ -225,7 +225,7 @@ test('Side to side writing on real book pages: the same size and page breaks as 
     await page.evaluate(() => { const t = document.querySelector('.page-text'); t.setSelectionRange(t.value.length, t.value.length); });
     await page.waitForTimeout(300); await page.keyboard.press('Enter'); await page.keyboard.type('The end'); await page.waitForTimeout(400);
     assert.ok(await page.evaluate(() => { const t = document.querySelector('.page-text'), e = document.querySelector('.editor').getBoundingClientRect(), r = t.rectAt(t.selectionEnd); return r.x > e.left && r.x < e.right && r.y >= e.top - 1 && r.y + r.h <= e.bottom + 1; }));
-    await page.waitForFunction(async (id) => { const c = await DB.getChapter(id); return /\nThe end$/.test(c.body) && /ZEBRA/.test(c.body) && /\n\nParagraph 1\./.test(c.body); }, ids.ch[0]);   // blank lines are still saved
+    await until(page, async (id) => { const c = await DB.getChapter(id); return /\nThe end$/.test(c.body) && /ZEBRA/.test(c.body) && /\n\nParagraph 1\./.test(c.body); }, ids.ch[0]);   // blank lines are still saved
     // Tapping the chapter title on the page changes it
     for (let i = 0; i < 40 && !(await page.isVisible('.bk-head')); i++) { await page.click('.wf-bar button[aria-label="Previous page"]'); await page.waitForTimeout(80); }
     await page.click('.bk-head .pv-chapter'); await page.fill('dialog input', 'The River'); await page.click('dialog >> text=Save');

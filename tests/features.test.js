@@ -3,7 +3,7 @@
    editor's Word copy coming back with tracked changes and comments. */
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { serve, browser, openSite, watch } = require('./lib');
+const { serve, browser, openSite, watch, until } = require('./lib');
 
 let site, b;
 before(async () => { site = await serve(); b = await browser(); });
@@ -101,7 +101,7 @@ test('Opening a file: a text file and a Word file become books with their chapte
   await page.evaluate((b64) => { window.__writerOpenFile('Round Trip.docx', b64); }, w);
   // "You already have" (same title): make a new copy from the file
   await page.click('text=Make a new copy from the file');
-  await page.waitForFunction(async () => (await DB.listBooks()).filter((x) => x.title === 'Round Trip').length === 2);
+  await until(page, async () => (await DB.listBooks()).filter((x) => x.title === 'Round Trip').length === 2);
   const r = await page.evaluate(async () => { const bks = (await DB.listBooks()).filter((x) => x.title === 'Round Trip').sort((a, b) => b.created - a.created); const chs = await DB.bookChapters(bks[0].id); return chs.map((c) => [c.title, c.body.trim()]); });
   assert.deepEqual(r, [['Arrival', 'She came home **late**.'], ['Morning', 'The sun rose.']], 'chapters, titles and bold come back');
   assert.deepEqual(problems, []);
@@ -214,7 +214,7 @@ test('Editor copy: notes go out as Word comments; an editor\'s tracked change co
   await page.waitForSelector('text=Bring in the changes and comments');
   assert.match(await page.textContent('.sheet'), /1 suggested change/);
   await page.click('text=Bring in the changes and comments');
-  await page.waitForFunction(async (id) => /Then it rained/.test((await DB.getChapter(id)).body), ids[0]);
+  await until(page, async (id) => /Then it rained/.test((await DB.getChapter(id)).body), ids[0]);
   const r = await page.evaluate(async (id) => ({ body: (await DB.getChapter(id)).body, snaps: (await DB.listSnapshots(id)).map((s) => s.reason), books: (await DB.listBooks()).filter((x) => x.title === 'Edited Book').length }), ids[0]);
   assert.equal(r.books, 1, 'brought into your copy, not a second book');
   assert.ok(r.snaps.includes('before-editor'), 'your text before the editor\'s changes is kept in Version history');

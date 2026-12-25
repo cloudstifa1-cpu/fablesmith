@@ -27,7 +27,7 @@
 
   function toMeta(n) {
     return { id: n.id, title: n.title, type: n.type || 'note', aliases: n.aliases, preview: preview(n.body), updated: n.updated, deleted: n.deleted,
-      img: !!n.image, links: (n.links || []).map((l) => ({ to: l.to, label: l.label })), world: n.world || '' };
+      img: !!n.image, links: (n.links || []).map((l) => ({ to: l.to, label: l.label })), world: n.world || '', skip: n.skip || [] };
   }
 
   function open() {
@@ -302,6 +302,7 @@
       if ('aliases' in ch) n.aliases = cleanAliases(ch.aliases);
       if ('body' in ch) n.body = String(ch.body);
       if ('deleted' in ch) n.deleted = !!ch.deleted;
+      if ('skip' in ch) n.skip = Array.from(new Set((ch.skip || []).map((x) => String(x).slice(0, 80)))).slice(-300); // spots that aren't this entry (Links.phrase)
       if ('world' in ch) n.world = String(ch.world || '').trim();  // '' = Shared: every book can use it
       // Facts that change from a chapter on: [{ id, book, ch, label, value }]
       if ('changes' in ch) n.changes = (Array.isArray(ch.changes) ? ch.changes : []).slice(0, 300)

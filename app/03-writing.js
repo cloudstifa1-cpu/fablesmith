@@ -235,9 +235,9 @@
       if (panelEditor) { await panelEditor.stop(); panelEditor = null; }
       await vaultList(panel, { panel: true, open: openInPanel, book });
     }
-    async function openInPanel(eid) {
+    async function openInPanel(eid, spot) {
       if (panelEditor) { await panelEditor.stop(); panelEditor = null; }
-      panelEditor = await entryEditor(panel, eid, { panel: true, at: id, onBack: showPanelList, onChange: reloadLinks, open: (x) => openInPanel(x), isStale: () => stale(token) });
+      panelEditor = await entryEditor(panel, eid, { panel: true, at: id, spot: typeof spot === 'string' ? spot : '', onBack: showPanelList, onChange: reloadLinks, open: (x) => openInPanel(x), isStale: () => stale(token) });
     }
     async function reloadLinks() {
       matcher = Links.build(forBook(await DB.listNoteMeta(), book));
@@ -707,9 +707,10 @@
         return;
       }
       ta.setSelectionRange(r.e, r.e);
-      if (wide) { openInPanel(r.id); return; }
+      const spot = Links.phrase(ta.value, r.s, r.e);
+      if (wide) { openInPanel(r.id, spot); return; }
       ta.blur();
-      entryCard(r.id, id);
+      entryCard(r.id, id, { spot, onChange: reloadLinks });
     });
 
     async function createLink() {

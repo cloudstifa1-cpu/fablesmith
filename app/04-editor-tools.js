@@ -351,7 +351,7 @@
       const c = caret();
       if (!c || !c.collapsed) return;
       const r = Links.findLinks(matcher, textOf(c.d)).find((x) => c.off > x.s && c.off < x.e);
-      if (r) { ed.blur(); entryCard(r.id); }
+      if (r) { ed.blur(); entryCard(r.id, null, { spot: Links.phrase(textOf(c.d), r.s, r.e), onChange: async () => { matcher = Links.build(forBook(await DB.listNoteMeta(), book)); paintLinks(); } }); }
     });
 
     // ---- Screen ----

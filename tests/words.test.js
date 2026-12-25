@@ -196,3 +196,31 @@ test('Fablesmith\'s own Word file comes back the same', { timeout: 60000 }, asyn
   assert.equal(back.replace(/\n+/g, '\n'), body);
   await ctx.close();
 });
+
+test('Name links: everyday words at the start of a sentence are left alone, and "Not this one" is remembered', { timeout: 60000 }, async () => {
+  const { ctx, page } = await start('');
+  const linked = (names, text, skip) => page.evaluate(([names, text, skip]) => { const m = Links.build(names.map((t) => ({ id: t, title: t, skip }))); return Links.findLinks(m, text).map((r) => text.slice(r.s, r.e + 6)); }, [names, text, skip]);
+  const N = ['Will', 'Rose', 'Mark', 'Grace', 'Kael'];
+  assert.deepEqual(await linked(N, 'Will you go? Mark my words. The Roses bloomed. “Will he?” Rose the next day.\nGrace the table.'), []);
+  assert.equal((await linked(N, 'Will ran. Then Will you know left. Mark, the baker, met Rose. Rose said no. Will’s dog. Kael the Bold and two Kaels. "Will!"')).length, 9);
+  assert.deepEqual(await linked(['Will'], 'Where Will went, Will ran.', ['Will went']), ['Will ran.']);
+  await ctx.close();
+  // on a computer (panel) and a phone (card)
+  for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 800 }]) {
+    const s = await start('In spring Will grows. Will ran.');
+    await s.page.setViewportSize(viewport);
+    const nid = await s.page.evaluate(async () => (await DB.createNote({ title: 'Will', type: 'character' })).id);
+    await s.open();
+    const count = () => s.page.evaluate(() => Links.findLinks(Links.build([]), '').length + (CSS.highlights ? [...CSS.highlights.entries()].filter(([k]) => /character/.test(k)).reduce((n, [, h]) => n + h.size, 0) : 0));
+    assert.equal(await count(), 2);
+    await s.page.evaluate((q) => { const t = document.querySelector(q); t.focus(); t.setSelectionRange(12, 12); t.dispatchEvent(new MouseEvent('click', { bubbles: true })); }, BOX);
+    await s.page.click('.not-this:has-text("Will grows")');
+    await until(s.page, async (n) => ((await DB.getNote(n)).skip || []).join() === 'Will grows', nid);
+    await s.page.waitForTimeout(300); assert.equal(await count(), 1);
+    await s.open(); assert.equal(await count(), 1, 'still remembered');
+    await s.page.goto(site.base + '#/entry/' + nid); await s.page.reload(); await s.page.click('button[aria-label="Link “Will grows” again"]');
+    await until(s.page, async (n) => !(await DB.getNote(n)).skip.length, nid);
+    assert.deepEqual(s.problems, []);
+    await s.ctx.close();
+  }
+});
