@@ -344,6 +344,7 @@
   const SNAP_REASONS = {
     auto: 'Saved automatically', 'before-replace': 'Before Replace all', 'before-restore': 'Before going back to an older version',
     sync: 'From your other device', 'before-sync': 'Before syncing', 'before-move': 'Before it became an article', 'before-review': 'Before reviewing suggested changes', 'before-editor': 'Before bringing in an editor\'s copy', 'before-restore-backup': 'Before restoring a backup',
+    'other-window': 'Replaced when two windows had different words', unsaved: 'Typed just before the page closed',
   };
   async function showHistory(chId, token) {
     const ch = await DB.getChapter(chId);

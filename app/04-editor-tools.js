@@ -307,7 +307,7 @@
     });
 
     // ---- Saving, page count, links to the vault ----
-    const saver = autosave(() => DB.updateChapter(id, { body: Script.serialize(elems()) }), stateEl);
+    const saver = chapterSaver({ id, ch, stateEl, read: () => ({ body: Script.serialize(elems()) }) });
     currentFlush = () => saver.flush();
     const startWords = DB.words(ch.body);
     let todayBase = 0, dailyGoal = 0;

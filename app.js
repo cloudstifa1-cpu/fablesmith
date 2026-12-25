@@ -15,6 +15,7 @@
 
   const APP = 'Fablesmith';
   const SAVE_DELAY = 500;
+  const SAVE_MAX = 2000;
   const MAX_HITS = 300; // snippets shown in search results
 
   // ---- Icons (static markup only) ----
@@ -139,25 +140,143 @@
   }
   function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 
-  // Debounced, serialized autosave. flush() saves now; stop() saves and detaches.
-  function autosave(write, stateEl) {
-    let dirty = false, timer = null, chain = Promise.resolve();
+  // Autosave: after a short pause, and at least every SAVE_MAX while typing goes on. Saves run one at a
+  // time. flush() saves now; stop() saves and detaches. keep() describes the unsaved words, so a page that
+  // closes before the save finishes can leave them in localStorage for rescueUnsaved() to put back.
+  const RESCUE = 'writer-unsaved:';
+  let rescueNo = 0;
+  function autosave(write, stateEl, keep) {
+    let dirty = false, busy = 0, timer = null, since = 0, chain = Promise.resolve(), stashed = false;
+    const key = RESCUE + DB.uid() + ':' + (++rescueNo);
+    function stash() {
+      if (!dirty && !busy) return true;
+      if (!keep) return false;
+      try { localStorage.setItem(key, JSON.stringify({ ...keep(), at: Date.now() })); stashed = true; return true; } catch (e) { return false; }
+    }
+    function unstash() { if (stashed) { stashed = false; try { localStorage.removeItem(key); } catch (e) { /* nothing kept */ } } }
     function flush() {
-      clearTimeout(timer); timer = null;
+      clearTimeout(timer); timer = null; since = 0;
       if (!dirty) return chain;
-      dirty = false;
+      dirty = false; busy++;
       stateEl.textContent = 'Saving…';
       chain = chain.then(write)
-        .then(() => { if (!dirty) stateEl.textContent = 'Saved'; })
-        .catch((e) => { dirty = true; stateEl.textContent = 'Not saved'; console.error(e); });
+        .then(() => { busy--; if (!dirty && !busy) { stateEl.textContent = 'Saved'; unstash(); } })
+        .catch((e) => { busy--; dirty = true; stateEl.textContent = 'Not saved'; console.error(e); stash(); });
       return chain;
     }
-    function changed() { dirty = true; stateEl.textContent = 'Editing…'; clearTimeout(timer); timer = setTimeout(flush, SAVE_DELAY); }
-    const onHide = () => { if (document.visibilityState === 'hidden') flush(); };
+    function changed() {
+      dirty = true; stateEl.textContent = 'Editing…';
+      if (!since) since = Date.now();
+      clearTimeout(timer); timer = setTimeout(flush, Math.max(0, Math.min(SAVE_DELAY, since + SAVE_MAX - Date.now())));
+    }
+    const onHide = () => { if (document.visibilityState === 'hidden') { stash(); flush(); } };
+    const onLeave = () => { stash(); flush(); };
+    // Only asks "Leave this page?" when the unsaved words couldn't be kept.
+    const onUnload = (e) => { const kept = stash(); flush(); if (!kept) { e.preventDefault(); e.returnValue = ''; } };
     document.addEventListener('visibilitychange', onHide);
-    window.addEventListener('pagehide', flush);
-    function stop() { document.removeEventListener('visibilitychange', onHide); window.removeEventListener('pagehide', flush); return flush(); }
-    return { changed, flush, stop };
+    window.addEventListener('pagehide', onLeave);
+    window.addEventListener('beforeunload', onUnload);
+    function stop() {
+      const last = flush();
+      return last.then(() => {
+        document.removeEventListener('visibilitychange', onHide);
+        window.removeEventListener('pagehide', onLeave);
+        window.removeEventListener('beforeunload', onUnload);
+      });
+    }
+    return { changed, flush, stop, unsaved: () => dirty || busy > 0 };
+  }
+
+  // Saving a chapter that may also be open in another window (or changed by sync): a save only goes
+  // through when the stored words are still the ones this window started from. Otherwise the writer picks
+  // which words to keep, and the others go to Version history first.
+  // read() gives { title, body } as they are now (title is optional); after() runs once saved.
+  const chapterNews = self.BroadcastChannel ? new BroadcastChannel('writer-chapters') : null;
+  function chapterSaver({ id, ch, read, stateEl, after }) {
+    let base = ch.body || '', baseTitle = ch.title, gone = false, newsTimer = null;
+    async function write() {
+      for (;;) {
+        const now = read(), change = { body: now.body, base };
+        if (now.title != null && now.title !== baseTitle) change.title = now.title;
+        try {
+          await DB.updateChapter(id, change);
+        } catch (e) {
+          if (!e.stored) throw e;
+          const other = e.stored;
+          while (dlg.open) await new Promise((r) => setTimeout(r, 200));
+          const pick = await openDialog((done) => [
+            h('h2', null, 'This chapter was changed somewhere else'),
+            h('p', null, 'It has different words now, from another window or device. Which ones do you want in the chapter? The others are kept in Version history.'),
+            h('div', { class: 'btns' },
+              h('button', { class: 'btn secondary', onclick: () => done('other') }, 'Use the other words'),
+              h('button', { class: 'btn', onclick: () => done('mine') }, 'Keep the words here'))]);
+          if (pick === 'other') {
+            await DB.addSnapshot({ id, book_id: other.book_id, title: now.title != null ? now.title : other.title, body: read().body }, 'other-window');
+            base = other.body || ''; baseTitle = other.title;
+            if (!gone) setTimeout(route, 0);
+            toast('The words from this window are in Version history.');
+            return;
+          }
+          await DB.addSnapshot(other, 'other-window');
+          base = other.body || '';
+          toast('The other words are in Version history.');
+          continue;
+        }
+        base = now.body; if (now.title != null) baseTitle = now.title;
+        if (chapterNews) chapterNews.postMessage(id);
+        if (after) await after();
+        return;
+      }
+    }
+    const saver = autosave(write, stateEl, () => { const now = read(); return { kind: 'chapter', id, book_id: ch.book_id, title: now.title, body: now.body, base }; });
+    // Nothing unsaved here: show the newer words from the other window.
+    async function catchUp() {
+      if (gone || saver.unsaved() || dlg.open || document.visibilityState === 'hidden') return;
+      const cur = await DB.getChapter(id).catch(() => null);
+      if (!cur || gone || saver.unsaved() || dlg.open) return;
+      if ((cur.body || '') !== base || (read().title != null && cur.title !== baseTitle)) { gone = true; route(); }
+    }
+    const onNews = (e) => { if (e.data === id) { clearTimeout(newsTimer); newsTimer = setTimeout(catchUp, 1500); } };
+    if (chapterNews) chapterNews.addEventListener('message', onNews);
+    window.addEventListener('focus', catchUp);
+    document.addEventListener('visibilitychange', catchUp);
+    return { ...saver, stop() {
+      gone = true; clearTimeout(newsTimer);
+      if (chapterNews) chapterNews.removeEventListener('message', onNews);
+      window.removeEventListener('focus', catchUp);
+      document.removeEventListener('visibilitychange', catchUp);
+      return saver.stop();
+    } };
+  }
+
+  // Words a closing page couldn't finish saving go back where they belong. Runs before the first screen.
+  async function rescueUnsaved(keys) {
+    let toHistory = false;
+    for (const k of keys) {
+      try {
+        const x = JSON.parse(localStorage.getItem(k));
+        if (x && x.kind === 'chapter') {
+          const c = await DB.getChapter(x.id);
+          if (!c) { if (Date.now() - x.at < 30 * 864e5) continue; } // deleted: keep the words as long as the Trash does
+          else {
+            const change = { body: x.body, base: x.base };
+            if (x.title != null) change.title = x.title;
+            try { await DB.updateChapter(x.id, change); } catch (e) {
+              if (!e.stored) throw e;
+              await DB.addSnapshot({ id: x.id, book_id: c.book_id, title: x.title || c.title, body: x.body }, 'unsaved'); toHistory = true;
+            }
+          }
+        } else if (x && x.kind === 'note') {
+          const n = await DB.getNote(x.id);
+          if (n && (n.updated || 0) <= x.at) await DB.updateNote(x.id, x.change);
+        }
+        localStorage.removeItem(k);
+      } catch (e) { console.error(e); } // still there for the next start
+    }
+    if (toHistory) toast('Some words were not saved before the page closed. They are in that chapter\'s Version history.');
+  }
+  function unsavedKeys() {
+    try { return Object.keys(localStorage).filter((k) => k.startsWith(RESCUE)); } catch (e) { return []; }
   }
 
   function grow(ta) {
@@ -1454,11 +1573,10 @@
       if (!changeList().length) window.scrollTo(0, y0);
     }
 
-    const saver = autosave(async () => {
-      await DB.updateChapter(id, { title: fTitle.value, body: ta.value });
+    const saver = chapterSaver({ id, ch, stateEl, read: () => ({ title: fTitle.value, body: ta.value }), after: async () => {
       const t = fTitle.value.trim();
       if (article && t && t !== book.title) { book.title = t; await DB.updateBook(book.id, { title: t, quiet: true }); titleEl.textContent = t; }
-    }, stateEl);
+    } });
     currentFlush = () => saver.flush();
     fTitle.addEventListener('input', saver.changed);
     // Keep a described passage's link when it's edited right in the chapter.
@@ -2962,7 +3080,7 @@
     });
 
     // ---- Saving, page count, links to the vault ----
-    const saver = autosave(() => DB.updateChapter(id, { body: Script.serialize(elems()) }), stateEl);
+    const saver = chapterSaver({ id, ch, stateEl, read: () => ({ body: Script.serialize(elems()) }) });
     currentFlush = () => saver.flush();
     const startWords = DB.words(ch.body);
     let todayBase = 0, dailyGoal = 0;
@@ -4683,6 +4801,7 @@
   const SNAP_REASONS = {
     auto: 'Saved automatically', 'before-replace': 'Before Replace all', 'before-restore': 'Before going back to an older version',
     sync: 'From your other device', 'before-sync': 'Before syncing', 'before-move': 'Before it became an article', 'before-review': 'Before reviewing suggested changes', 'before-editor': 'Before bringing in an editor\'s copy', 'before-restore-backup': 'Before restoring a backup',
+    'other-window': 'Replaced when two windows had different words', unsaved: 'Typed just before the page closed',
   };
   async function showHistory(chId, token) {
     const ch = await DB.getChapter(chId);
@@ -6122,8 +6241,9 @@
     if (!opts.panel) grow(fBody);
     else requestAnimationFrame(() => { fBody.style.height = 'auto'; fBody.style.height = fBody.scrollHeight + 'px'; });
 
+    const entryNow = () => ({ title: fTitle.value, type: fType.value, aliases: fAliases.value.split(','), body: fBody.value });
     const changed = debounce(() => { if (opts.onChange) opts.onChange(); }, 700);
-    const saver = autosave(async () => { await DB.updateNote(id, { title: fTitle.value, type: fType.value, aliases: fAliases.value.split(','), body: fBody.value }); changed(); }, stateEl);
+    const saver = autosave(async () => { await DB.updateNote(id, entryNow()); changed(); }, stateEl, () => ({ kind: 'note', id, change: entryNow() }));
     for (const f of [fTitle, fAliases]) f.addEventListener('input', saver.changed);
     fType.addEventListener('change', () => {
       saver.changed();
@@ -6448,7 +6568,7 @@
   showLock();
   // For the website's links to its other studios (site.js): the app's own dialogs and messages.
   window.FableUI = { h, openDialog, toast, hideToast, route };
-  route();
+  { const left = unsavedKeys(); if (left.length) rescueUnsaved(left).finally(route); else route(); }
   if (self.FableAI) FableAI.finishOpenRouter().then((ok) => { if (ok) toast('AI help is connected through OpenRouter.'); }).catch((e) => toast(e.message));
   setTimeout(() => checkUpdate(false), 8000);
   if (Sync.available) {

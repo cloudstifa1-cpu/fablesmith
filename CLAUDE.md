@@ -55,9 +55,10 @@ Run `python3 .github/basic_checks.py` before pushing.
 - 2026-12-24: Page view and PDF wait for the italic fonts before measuring (page breaks could land wrong in chapters with italics); the real-pages test in `pages.test.js` covers it.
 
 - 2026-12-25: looks finished for professional writers: one spelling "Fablesmith" (website too); computer toolbar on one row (Find is an icon, the Describe later button shows only with reminders: `.ph-label`); no "Page 2" line on a chapter's first page; title page with rule and author (falls back to the Settings author, `savedAuthor`); book page top `.book-head` (cover, title, author, size, Continue writing); sliders and fold-out arrows styled. Test: "Looks finished" in `app.test.js` (and the website's `fable.test.js`).
+- 2026-12-25: writing can't be lost while saving (`autosave`, `chapterSaver`, `rescueUnsaved` in `app/01-core.js`): saves at least every 2 s (`SAVE_MAX`); a closing page leaves its unsaved words in localStorage (`writer-unsaved:…`) and the next start puts them back. `DB.updateChapter({ body, base })` refuses when the stored words aren't `base`; the writer picks and the others go to Version history. Any new chapter editor must use `chapterSaver`. Tests: `tests/saving.test.js`.
 
 ## Next
-- Work down `GAPS.md` from the top (rewritten 2026-12-07 in priority order). Next: spell check that knows vault names. The signing key stays as it is (Raven's decision).
+- Work down `GAPS.md` from the top (rewritten 2026-12-07 in priority order). Next: section 0, item 3 (restoring a backup on the website), then item 4 (pasting). The signing key stays as it is (Raven's decision).
 
 ## Saving usage (Raven, 2026-12-06)
 - **Checks before a push:** run only the test file(s) for what changed. Run the full set once at the end of a work session and before a release.

@@ -7,7 +7,23 @@ and Amazon KDP Kids' Book Creator.
 
 **How to use this file:** work from the top down. When something is built, move its line to "Done" at the
 bottom with the date. When a comparison finds something new that's missing, add it here, with which app
-has it. Nothing on this list is broken today: these are things to add.
+has it.
+
+## 0. Broken, fix first (from the 2026-12-25 evaluation, worst first)
+1. [x] Steady typing never saved, and words typed just before closing were lost. Fixed 2026-12-25.
+2. [x] Two windows on one chapter overwrote each other. Fixed 2026-12-25.
+3. [ ] Restoring a backup on the website erases newer books (`restoreBackup()` in `app/09-sync-and-start.js` makes its
+   safety copy only when `Sync.available`). Done when it can be undone, or those books go to the Trash.
+4. [ ] Pasting runs paragraphs together (Word, Google Docs, plain text; Chromium and iPhone's WebKit). Start at
+   `onBefore` / `insertFromPaste` in `rich.js`. Keep bold and italic if possible.
+5. [ ] Website, signed out: "Save a backup file" is blocked by the account box, yet says "Saved to your downloads."
+   (`gate.js` there, `download()` in `app/01-core.js`). Raven to decide: allow backups without an account?
+6. [ ] Opening a Word file loses pictures, underline, strikethrough, centering, tables, and italic when also bold,
+   without telling the writer.
+7. [ ] Website on phones: the Commands button covers page arrows and words at 360 px (probably `studioreader.js`).
+8. [ ] Name links guess wrong on everyday words ("Will you go?", "Mark my words"). Needs a remembered "not this one"
+   (`Links.findLinks`).
+- [ ] The same vault entry open in two windows: the last one saved still wins, with no warning (chapters are safe now).
 
 ## 1. Safety net (do first)
 Every feature should have an automatic check, so a change in one place can't quietly break another.
@@ -28,7 +44,7 @@ Screens checked on a computer and a phone. All six fixed 2026-12-25 (test: "Look
 3. [x] A "Page 2" line shows above the first words of chapter 1. It reads like a mistake.
 4. [x] Page view's title page has only the title, small and plain. Add the author, subtitle and a book-style layout (Vellum, Atticus).
 5. [x] The book page is bare: no cover, author or word goal at the top, and the "Continue writing" card doesn't line up with the chapter list (Scrivener, Atticus, Plottr).
-6. [ ] Sliders and fold-out arrows in the cover maker (and other panels) are the browser's plain blue ones, not FableSmith's own look.
+6. [x] Sliders and fold-out arrows in the cover maker (and other panels) are the browser's plain blue ones, not FableSmith's own look.
 
 ## 3. Writing features (most useful to writers first)
 1. [ ] Spell check that knows vault names (characters, places), and "ignore this word" that's remembered (ProWritingAid, Word).
@@ -44,6 +60,9 @@ Screens checked on a computer and a phone. All six fixed 2026-12-25 (test: "Look
 11. [ ] Writing together in real time, and comments from other people (Google Docs, Final Draft). Needs a server; the biggest job on this list.
 12. [ ] Screenplay production: call sheets, day-out-of-days, cast ID numbers, locked A pages, budgets (Movie Magic, StudioBinder).
 13. [ ] Real book pages while typing: footnotes, pictures and drop caps exactly as printed, so every page break matches Page view (Word, Atticus). Plain chapters match now.
+14. [ ] Automatic backup on the website; the phone and desktop apps have it (Google Docs saves online by itself).
+15. [ ] Underline, strikethrough, centering and tables (Word, Google Docs).
+16. [ ] Curly quotes as you type (Word, Scrivener, Atticus).
 
 ## 4. Cover maker
 1. [ ] Drag and resize each piece of text (Canva, BookBrush). Now the words follow one of four layouts.

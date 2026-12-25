@@ -194,11 +194,16 @@
     if (!v) { v = uid().slice(0, 8); await setSetting('dev:id', v); }
     return (deviceId = v);
   }
+  // changes.base: the words the caller started from. If the stored words are different now (another
+  // window, sync), nothing is written and the error carries the stored chapter as `stored`.
   async function updateChapter(id, changes) {
     const dev = 'body' in changes && !changes.noCount ? await devId() : null;
     return tx(['chapters', 'books', 'settings'], 'readwrite', async (c, b, st) => {
       const ch = await req(c.get(id));
       if (!ch) throw new Error('Chapter not found');
+      if ('base' in changes && String(ch.body || '') !== changes.base && String(ch.body || '') !== String(changes.body)) {
+        throw Object.assign(new Error('The chapter was changed somewhere else'), { stored: ch });
+      }
       if ('title' in changes) ch.title = String(changes.title);
       for (const k of ['summary', 'status', 'color']) if (k in changes) ch[k] = changes[k] == null ? '' : String(changes[k]);
       if ('scenes' in changes) ch.scenes = Array.isArray(changes.scenes) ? changes.scenes.slice(0, 500).map((x) => (self.Scenes ? Scenes.clean(x) : x)) : [];

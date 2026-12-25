@@ -260,7 +260,7 @@
   showLock();
   // For the website's links to its other studios (site.js): the app's own dialogs and messages.
   window.FableUI = { h, openDialog, toast, hideToast, route };
-  route();
+  { const left = unsavedKeys(); if (left.length) rescueUnsaved(left).finally(route); else route(); }
   if (self.FableAI) FableAI.finishOpenRouter().then((ok) => { if (ok) toast('AI help is connected through OpenRouter.'); }).catch((e) => toast(e.message));
   setTimeout(() => checkUpdate(false), 8000);
   if (Sync.available) {

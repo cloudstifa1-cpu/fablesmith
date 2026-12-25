@@ -477,8 +477,9 @@
     if (!opts.panel) grow(fBody);
     else requestAnimationFrame(() => { fBody.style.height = 'auto'; fBody.style.height = fBody.scrollHeight + 'px'; });
 
+    const entryNow = () => ({ title: fTitle.value, type: fType.value, aliases: fAliases.value.split(','), body: fBody.value });
     const changed = debounce(() => { if (opts.onChange) opts.onChange(); }, 700);
-    const saver = autosave(async () => { await DB.updateNote(id, { title: fTitle.value, type: fType.value, aliases: fAliases.value.split(','), body: fBody.value }); changed(); }, stateEl);
+    const saver = autosave(async () => { await DB.updateNote(id, entryNow()); changed(); }, stateEl, () => ({ kind: 'note', id, change: entryNow() }));
     for (const f of [fTitle, fAliases]) f.addEventListener('input', saver.changed);
     fType.addEventListener('change', () => {
       saver.changed();

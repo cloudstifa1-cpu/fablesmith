@@ -428,11 +428,10 @@
       if (!changeList().length) window.scrollTo(0, y0);
     }
 
-    const saver = autosave(async () => {
-      await DB.updateChapter(id, { title: fTitle.value, body: ta.value });
+    const saver = chapterSaver({ id, ch, stateEl, read: () => ({ title: fTitle.value, body: ta.value }), after: async () => {
       const t = fTitle.value.trim();
       if (article && t && t !== book.title) { book.title = t; await DB.updateBook(book.id, { title: t, quiet: true }); titleEl.textContent = t; }
-    }, stateEl);
+    } });
     currentFlush = () => saver.flush();
     fTitle.addEventListener('input', saver.changed);
     // Keep a described passage's link when it's edited right in the chapter.
