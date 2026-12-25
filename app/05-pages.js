@@ -59,6 +59,8 @@
       if (pending) { pending.ch = chId; pending.at = rawAt(b, from); pending = null; }
     }
 
+    // One run of words with its bold, italic, underline and strikethrough.
+    const styled = (r, t) => ['i', 'u', 's', 'b'].reduce((x, k) => (r[k] ? h(k, null, x) : x), t);
     function el(b, from, to, cont, chId) {
       if (b.kind === 'pic') {
         const p = picCache.get(String(b.name).toLowerCase());
@@ -80,6 +82,11 @@
             : h('div', { class: 'pv-pic-missing', style: 'height:' + Math.round(contentH * 0.2) + 'px' }, 'Picture not found: "' + b.name + '". Give a vault entry that name and a picture.'),
           b.caption ? h('figcaption', null, b.caption) : null);
       }
+      if (b.kind === 'row') {
+        const span = (t) => Fmt.runs(t).map((r) => styled(r, r.t));
+        return h('div', { class: 'pv-row' + (b.first ? ' first' : '') + (b.head ? ' head' : ''), style: 'grid-template-columns:repeat(' + b.group.cols + ',minmax(0,1fr))', 'data-ch': chId, 'data-at': b.at, 'data-len': b.len },
+          ...Array.from({ length: b.group.cols }, (_, i) => h('div', null, ...span(b.cells[i] || ''))));
+      }
       const tag = b.kind === 'h1' ? 'h3' : b.kind === 'h2' ? 'h4' : b.kind === 'quote' ? 'blockquote' : 'p';
       const at = rawAt(b, from);
       const n = h(tag, { class: 'pv-' + b.kind + (cont ? ' cont' : '') + (b.first ? ' first' : '') + (b.note ? ' pv-note' : ''), 'data-ch': chId, 'data-at': at, 'data-len': Math.max(0, rawAt(b, to) - at) || b.text.length });
@@ -90,7 +97,7 @@
         if (z > a) {
           const t = r.t.slice(a - p, z - p);
           const ph = /\[DESCRIBE/.test(t);
-          n.append(r.b || r.i || ph ? h(r.b ? 'b' : r.i ? 'i' : 'span', { class: ph ? 'pv-ph' : null }, r.b && r.i ? h('i', {}, t) : t) : t);
+          n.append(ph ? h('span', { class: 'pv-ph' }, styled(r, t)) : styled(r, t));
         }
         p += r.t.length;
       }
@@ -149,7 +156,7 @@
         content.append(n);
         if (fits()) { n.remove(); place(n, b, from, chId); return; }
         n.remove();
-        const splittable = b.kind === 'p' || b.kind === 'item' || b.kind === 'quote';
+        const splittable = b.kind === 'p' || b.kind === 'item' || b.kind === 'quote' || b.kind === 'center';
         if (!splittable) { if (content.childNodes.length) newPage(); place(el(b, from, len, cont, chId), b, from, chId); return; }
         const plain = b.runs.map((r) => r.t).join('');
         const cuts = [];
@@ -231,7 +238,7 @@
         let first = true, opening = !article;
         const fx = Fmt.footnotes(c.body); // footnotes: small raised numbers, the notes at the chapter's end
         for (const b of Fmt.parse(fx.body)) {
-          const blk = Object.assign({}, b, { runs: b.kind === 'break' ? [{ t: Fmt.ornament(s) }] : b.kind === 'pic' ? [{ t: ' ' }] : Fmt.runs(b.text), first: first && b.kind === 'p', opening: opening && b.kind === 'p' });
+          const blk = Object.assign({}, b, { runs: b.kind === 'break' ? [{ t: Fmt.ornament(s) }] : b.kind === 'pic' ? [{ t: ' ' }] : Fmt.runs(b.text), first: b.kind === 'row' ? b.first : first && b.kind === 'p', opening: opening && b.kind === 'p' });
           opening = false;
           first = b.kind !== 'p' && b.kind !== 'item' && b.kind !== 'quote';
           q.push(() => add(blk, c.id));

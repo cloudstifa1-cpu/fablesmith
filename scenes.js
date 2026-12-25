@@ -24,9 +24,9 @@
 
   // First words of a scene, without marks or extra spaces (used to recognise it later).
   function head(text) {
-    return String(text || '').replace(/\*\*|_|^#+ |^> /gm, '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    return String(text || '').replace(/\*\*|~~|_|^#+ |^>< |^> /gm, '').replace(/\s+/g, ' ').trim().slice(0, 60);
   }
-  const words = (t) => { const m = String(t || '').replace(/\*\*|\{[+-]{2}|[+-]{2}\}/g, ' ').match(/[A-Za-z0-9À-ɏЀ-ӿ'’-]+/g); return m ? m.length : 0; };
+  const words = (t) => { const m = String(t || '').replace(/\*\*|~~|\{[+-]{2}|[+-]{2}\}/g, ' ').match(/[A-Za-z0-9À-ɏЀ-ӿ'’-]+/g); return m ? m.length : 0; };
 
   const blank = () => ({ title: '', summary: '', status: '', pov: '', labels: '', color: '', head: '' });
   function clean(c) {

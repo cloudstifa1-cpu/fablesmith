@@ -30,7 +30,7 @@
 
   // Text the checks should skip: [DESCRIBE …] reminders and formatting marks.
   function masked(t) {
-    return t.replace(/\[DESCRIBE[^\]]*\]/g, (m) => ' '.repeat(m.length)).replace(/\*\*|(^|[^\w])_|_(?=[^\w]|$)/gm, (m) => ' '.repeat(m.length));
+    return t.replace(/\[DESCRIBE[^\]]*\]/g, (m) => ' '.repeat(m.length)).replace(/\*\*|~~|(^|[^\w])_{1,3}|_{1,3}(?=[^\w]|$)|^>< /gm, (m) => ' '.repeat(m.length));
   }
 
   function find(text, kinds) {

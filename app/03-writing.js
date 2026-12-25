@@ -57,6 +57,7 @@
     const mode = (await DB.getSetting('writeMode')) === 'revise' ? 'revise' : 'draft';
     if (stale(token)) return;
     // Show formatting (bold as bold, headings as headings) unless turned off in Options.
+    const curlyOn = (await DB.getSetting('curlyQuotes')) !== false;
     const rich = (await DB.getSetting('richText')) !== false && self.RichText && RichText.supported();
     const flipOn = rich && (await DB.getSetting('writeFlip')) || false; // type on pages that turn side to side: true = screen size, 'book' = real pages
     let side = null;
@@ -397,7 +398,7 @@
           const v = ta.value, a = Math.max(0, v.lastIndexOf('\n', ch.s - 1) + 1, ch.s - 90), b = Math.min(v.length, ch.e + 90);
           const nl = v.indexOf('\n', ch.e);
           const end = nl >= 0 && nl < b ? nl : b;
-          const plain = (s) => Fmt.accept(s).replace(/\*\*/g, '').replace(/(^|[^\w])_(?=\S)/g, '$1').replace(/(\S)_(?=[^\w]|$)/g, '$1');
+          const plain = (s) => Fmt.accept(s).replace(/\*\*|~~|^>< /gm, '').replace(/(^|[^\w])_{1,3}(?=\S)/g, '$1').replace(/(\S)_{1,3}(?=[^\w]|$)/g, '$1');
           return h('p', { class: 'review-ctx' }, (a > 0 && v[a - 1] !== '\n' ? '…' : '') + plain(v.slice(a, ch.s)),
             h(ch.ins ? 'ins' : 'del', null, plain(ch.text)), plain(v.slice(ch.e, end)) + (end < v.length && v[end] !== '\n' ? '…' : ''));
         };
@@ -464,6 +465,10 @@
     ta.addEventListener('input', (e) => {
       hit = null;
       trackDescribed();
+      if (curlyOn && !e.isComposing && /^insert(Text|CompositionText)$/.test(e.inputType) && /["']$/.test(e.data || '') && ta.selectionStart === ta.selectionEnd) {
+        const c = ta.selectionStart, q = curlyFor(ta.value, c - 1);
+        if (q) ta.setRangeText(q, c - 1, c, 'end');
+      }
       if (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph' || (e.inputType === 'insertText' && e.data == null)) continueList();
       refresh(); saver.changed();
       if (markers) markers.later();
@@ -503,16 +508,21 @@
         { label: 'Heading', icon: 'format', value: 'h1' },
         { label: 'Subheading', icon: 'format', value: 'h2' },
         { label: 'Block quote', icon: 'format', value: 'quote' },
+        { label: 'Center', sub: 'Again to put it back', icon: 'format', value: 'center' },
         { label: 'Scene break  * * *', icon: 'format', value: 'break' },
         { label: 'Footnote…', sub: 'A note at the bottom of the page in Word, and at the chapter\'s end in PDF and ebooks', icon: 'format', value: 'footnote' },
+        { label: /^\s*\|/.test(lineAt(s0)) ? 'Change this table…' : 'Table…', sub: 'Rows and columns, with borders', icon: 'format', value: 'table' },
         { label: 'Picture…', sub: 'A map, drawing or photo on its own line, with a caption', icon: 'image', value: 'picture' },
         { sep: true },
         { label: 'Bold', sub: 'Select words first', icon: 'format', value: 'bold' },
         { label: 'Italic', sub: 'Select words first', icon: 'format', value: 'italic' },
+        { label: 'Underline', sub: 'Select words first', icon: 'format', value: 'underline' },
+        { label: 'Strikethrough', sub: 'Select words first', icon: 'format', value: 'strike' },
         { label: 'Remove formatting', icon: 'trash', value: 'clear' },
       ]);
       if (!v) return;
       if (v === 'picture') { insertPicture(s0); return; }
+      if (v === 'table') { editTable(s0); return; }
       if (v === 'footnote') {
         const t = await askText({ title: 'Footnote', placeholder: 'The note', ok: 'Add footnote' });
         if (!t || !t.trim()) return;
@@ -531,6 +541,41 @@
         if (!kind) return;
       }
       applyFormat(kind, s0, e0);
+    }
+
+    const lineAt = (p) => { const v = ta.value, ls = v.lastIndexOf('\n', p - 1) + 1, le = v.indexOf('\n', ls); return v.slice(ls, le < 0 ? v.length : le); };
+    // Table: the one the cursor is in, or a new one, in boxes to fill in.
+    async function editTable(at) {
+      const v = ta.value;
+      let ls = v.lastIndexOf('\n', at - 1) + 1, le = ls;
+      const end = (p) => { const x = v.indexOf('\n', p); return x < 0 ? v.length : x; };
+      let rows = [['', '', ''], ['', '', ''], ['', '', '']], head = true;
+      const inside = Fmt.isRow(lineAt(at));
+      if (inside) {
+        while (ls > 0 && Fmt.isRow(lineAt(ls - 1))) ls = v.lastIndexOf('\n', ls - 2) + 1;
+        le = end(ls); while (le < v.length && Fmt.isRow(lineAt(le + 1))) le = end(le + 1);
+        const got = Fmt.parse(v.slice(ls, le)); head = !!got[0].head;
+        rows = got.map((b) => Array.from({ length: b.group.cols }, (_, i) => b.cells[i] || ''));
+      }
+      const res = await openDialog((done) => {
+        const box = h('div', { class: 'table-edit' });
+        const headBox = h('input', { type: 'checkbox', checked: head ? '' : null, onchange: () => { head = headBox.checked; } });
+        const draw = () => box.replaceChildren(...rows.map((r, i) => h('div', { class: 'table-row', style: 'grid-template-columns:repeat(' + r.length + ',minmax(90px,1fr))' },
+          ...r.map((c, k) => h('input', { class: 'field', value: c, 'aria-label': 'Row ' + (i + 1) + ', column ' + (k + 1), oninput: (e) => { rows[i][k] = e.target.value; } })))));
+        draw();
+        const b = (label, fn, off) => h('button', { class: 'text-btn', onclick: () => { if (off && off()) return; fn(); draw(); } }, label);
+        return [h('div', { class: 'table-box' }, h('h2', null, inside ? 'Change this table' : 'New table'), box,
+          h('div', { class: 'table-tools' }, b('Add a row', () => rows.push(rows[0].map(() => ''))), b('Add a column', () => rows.forEach((r) => r.push('')), () => rows[0].length >= 8),
+            b('Remove last row', () => rows.pop(), () => rows.length < 2), b('Remove last column', () => rows.forEach((r) => r.pop()), () => rows[0].length < 3)),
+          h('label', { class: 'table-head' }, headBox, 'The first row is a heading'),
+          h('div', { class: 'btns' }, h('button', { class: 'btn secondary', onclick: () => done(null) }, 'Cancel'), h('button', { class: 'btn', onclick: () => done(true) }, inside ? 'Save table' : 'Insert table')))];
+      }, { sheet: true });
+      if (!res) return;
+      const text = Fmt.tableLines(rows, head);
+      if (inside) { ta.value = v.slice(0, ls) + text + v.slice(le); done(ls + text.length); return; }
+      const s = ls === at ? at : end(at), ins = (ls === at ? '' : '\n') + text + (s > ls && v[s] === '\n' ? '' : '\n');
+      ta.value = v.slice(0, s) + ins + v.slice(s);
+      done(s + ins.length);
     }
 
     // Picture: pick a vault entry's picture or a new file (it becomes a vault entry), add a caption.
@@ -580,11 +625,11 @@
 
     function applyFormat(kind, s0, e0) {
       let v = ta.value;
-      if (kind === 'bold' || kind === 'italic') {
-        const mk = kind === 'bold' ? '**' : '_';
+      const mk = { bold: '**', italic: '_', underline: '__', strike: '~~' }[kind];
+      if (mk) {
         if (s0 === e0) { const w = Links.selectedWord(v, s0, e0); if (!w.text) { toast('Select some words first.'); return; } e0 = w.end; s0 = w.end - w.text.length; }
-        ta.value = v.slice(0, s0) + mk + v.slice(s0, e0) + mk + v.slice(e0);
-        done(e0 + mk.length * 2);
+        const r = Fmt.toggle(v, s0, e0, mk);
+        ta.value = r.v; done(r.e); ta.setSelectionRange(r.s, r.e);
         return;
       }
       if (kind === 'break') {
@@ -600,7 +645,7 @@
       const lines = v.slice(ls, le).split('\n');
       let n = 0;
       const out = lines.map((line) => {
-        const m = LIST_PREFIX.exec(line) || /^(#{1,2} |> ?)/.exec(line);
+        const m = LIST_PREFIX.exec(line) || /^(#{1,2} |>< ?|> ?)/.exec(line);
         const indent = (/^ */.exec(line) || [''])[0];
         const bare = m ? line.slice(m[0].length) : line.replace(/^ +/, '');
         if (kind === 'clear') return bare;
@@ -609,6 +654,7 @@
         if (kind === 'h1') return '# ' + bare;
         if (kind === 'h2') return '## ' + bare;
         if (kind === 'quote') return '> ' + bare;
+        if (kind === 'center') return /^>< ?/.test(line) || !bare.trim() ? bare : '>< ' + bare;
         if (kind === 'num') return indent + (++n) + '. ' + bare;
         if (kind === 'let') return indent + String.fromCharCode(96 + Math.min(26, ++n)) + '. ' + bare;
         if (kind.startsWith('b:')) return indent + kind.slice(2) + ' ' + bare;
@@ -1067,7 +1113,7 @@
     function findRe(flags) {
       const q = findState.q;
       if (!q) return null;
-      let src = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      let src = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/['‘’]/g, "['‘’]").replace(/["“”]/g, '["“”]'); // straight or curly, both are found
       if (findState.word) src = '(?<![\\p{L}\\p{N}_])' + src + '(?![\\p{L}\\p{N}_])';
       return new RegExp(src, 'gu' + (findState.matchCase ? '' : 'i') + (flags || ''));
     }
@@ -1598,7 +1644,7 @@
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const k = e.key.toLowerCase();
       if (k === 'l') { e.preventDefault(); createLink(); }
-      else if ((k === 'b' || k === 'i') && document.activeElement === ta) { e.preventDefault(); applyFormat(k === 'b' ? 'bold' : 'italic', ta.selectionStart, ta.selectionEnd); }
+      else if ((k === 'b' || k === 'i' || k === 'u' || (k === 'e' && !e.shiftKey)) && document.activeElement === ta) { e.preventDefault(); applyFormat({ b: 'bold', i: 'italic', u: 'underline', e: 'center' }[k], ta.selectionStart, ta.selectionEnd); }
       else if (k === 'f' && e.shiftKey) { e.preventDefault(); searchState.scope = book.id; nav('#/search'); }
       else if (k === 'f' || k === 'h') { e.preventDefault(); openFind(); }
       else if (k === 's') { e.preventDefault(); saver.flush().then(() => toast('Saved.')); }

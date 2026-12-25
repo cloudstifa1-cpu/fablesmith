@@ -2,7 +2,7 @@
    windows open on the same chapter. */
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { serve, browser, openSite, watch } = require('./lib');
+const { serve, browser, openSite, watch, until } = require('./lib');
 
 let site, b;
 before(async () => { site = await serve(); b = await browser(); });
@@ -88,7 +88,7 @@ async function clash() {
   await toEnd(s.page); await toEnd(two);
   await Promise.all([s.page.keyboard.type(' First window.'), two.waitForTimeout(200)]);
   await two.keyboard.type(' Second');
-  await s.page.waitForFunction(async (id) => /First window/.test((await DB.getChapter(id)).body), s.id);
+  await until(s.page, async (id) => /First window/.test((await DB.getChapter(id)).body), s.id);
   await two.waitForTimeout(100);
   // whichever window saved last shows the question
   let asked = null;
@@ -105,7 +105,7 @@ test('Two windows on one chapter: keep the words here, the others are in Version
   const { ctx, asked, idle, id, mine, other, problems } = await clash();
   assert.equal(await stored(asked, id), other, 'nothing is replaced before the writer answers');
   await asked.click('dialog button:has-text("Keep the words here")');
-  await asked.waitForFunction(async ([id, t]) => (await DB.getChapter(id)).body === t, [id, mine]);
+  await until(asked, async ([id, t]) => (await DB.getChapter(id)).body === t, [id, mine]);
   assert.ok((await versions(asked, id)).includes(other), 'the replaced words are kept');
   await idle.waitForFunction(([q, t]) => (document.querySelector(q) || {}).value === t, [BOX, mine], { timeout: 8000 }); // the other window catches up
   assert.deepEqual(problems, []);
@@ -128,7 +128,7 @@ test('Two windows on one chapter: an idle window shows the new words by itself, 
   await toEnd(page); await page.keyboard.type(' From one.');
   await two.waitForFunction((q) => /From one\.$/.test((document.querySelector(q) || {}).value || ''), BOX, { timeout: 8000 });
   await toEnd(two); await two.keyboard.type(' From two.');
-  await two.waitForFunction(async (id) => (await DB.getChapter(id)).body === 'Start. From one. From two.', id, { timeout: 8000 });
+  await until(two, async (id) => (await DB.getChapter(id)).body === 'Start. From one. From two.', id);
   assert.equal(await two.locator('dialog[open]').count(), 0);
   await ctx.close();
 });
@@ -169,7 +169,7 @@ test('Two windows on one vault entry: the writer picks, and the other words are 
   assert.ok(asked, 'one window asks');
   const mine = asked === two ? 'Tall. A saint.' : 'Tall. A liar.', other = asked === two ? 'Tall. A liar.' : 'Tall. A saint.';
   await asked.click('dialog button:has-text("Keep the words here")');
-  await asked.waitForFunction(async ([n, t]) => (await DB.getNote(n)).body === t, [n, mine]);
+  await until(asked, async ([n, t]) => (await DB.getNote(n)).body === t, [n, mine]);
   const trash = await asked.evaluate(async () => Promise.all((await DB.listTrash()).map(async (x) => (await DB.getNote(x.id.slice(5))).body)));
   assert.deepEqual(trash, [other]);
   assert.deepEqual(problems, []);

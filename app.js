@@ -817,6 +817,25 @@
     toast('Imported "' + doc.title + '": ' + plural(doc.chapters.length, 'chapter') + '.');
   }
 
+  // Pictures in a Word file become vault entries, like pictures added with Format → Picture.
+  async function importPictures(doc, book) {
+    if (!doc.pictures || !doc.pictures.length) return 0;
+    const taken = new Set((await DB.listNoteMeta()).map((m) => m.title.toLowerCase()));
+    let n = 0, no = 0;
+    for (const p of doc.pictures) {
+      let image = null, title;
+      try { image = await resizeImage(new Blob([p.bytes], { type: p.type }), 1800); } catch (e) { doc.missed.push('a picture that wouldn\'t open'); }
+      do { title = (doc.title || 'Word file').replace(/[\]|[]/g, ' ').trim() + ' picture ' + (++no); } while (taken.has(title.toLowerCase()));
+      for (const c of doc.chapters) {
+        c.body = image ? c.body.split(p.key).join(title) : c.body.split('\n').filter((l) => l.indexOf(p.key) < 0).join('\n');
+      }
+      if (!image) continue;
+      const e = await DB.createNote({ title, type: 'thing', body: 'A picture for the book.', world: book ? worldOf(book) : '' });
+      await DB.updateNote(e.id, { image }); taken.add(title.toLowerCase()); n++;
+    }
+    return n;
+  }
+
   // Open a document (Word, ePub, text, Markdown) as a new book.
   async function openDocument(name, bytes) {
     let doc;
@@ -840,15 +859,23 @@
     }
     // Opened from the Articles shelf: it becomes an article (one piece, no chapters).
     const asArticle = parse().kind === 'article' && doc.kind !== 'screenplay';
+    const pics = await importPictures(doc);
     const b = await DB.createBookFrom(doc.title, doc.chapters, asArticle ? 'article' : doc.kind, name);
     await addImportedEntries(doc.entries);
     replace(bookHash(b.id));
     const isBook = /\.epub$/i.test(name);
-    toast('Opened "' + b.title + '"' + (asArticle ? '' : ': ' + plural(doc.chapters.length, 'chapter')) + (fromEditor ? '. It has ' + what + ' to go through.' : '.'), isBook ? { label: 'Read it', fn: () => nav('#/ebook/' + encodeURIComponent(b.id)) } : null);
+    if (doc.missed && doc.missed.length) {
+      await openDialog((done) => [h('h2', null, 'Some things didn\'t come along'),
+        h('p', null, '"' + b.title + '" is open, but Fablesmith couldn\'t bring in: ' + doc.missed.join(', ') + '.'),
+        h('p', null, 'Your Word file is unchanged, so you can copy what you need from it.'),
+        h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(true) }, 'OK'))]);
+    }
+    toast('Opened "' + b.title + '"' + (asArticle ? '' : ': ' + plural(doc.chapters.length, 'chapter')) + (pics ? ' and ' + plural(pics, 'picture') : '') + (fromEditor ? '. It has ' + what + ' to go through.' : '.'), isBook ? { label: 'Read it', fn: () => nav('#/ebook/' + encodeURIComponent(b.id)) } : null);
   }
   // An editor sent your Word file back with tracked changes and comments: put them into your copy.
   // Each chapter is matched by its title (or place); the old text is kept in Version history.
   async function bringInEditorCopy(book, doc, what) {
+    await importPictures(doc, book);
     const mine = await DB.bookChapters(book.id);
     let theirs = doc.chapters;
     if (isArticle(book) && theirs.length > 1) {
@@ -1237,6 +1264,7 @@
     const mode = (await DB.getSetting('writeMode')) === 'revise' ? 'revise' : 'draft';
     if (stale(token)) return;
     // Show formatting (bold as bold, headings as headings) unless turned off in Options.
+    const curlyOn = (await DB.getSetting('curlyQuotes')) !== false;
     const rich = (await DB.getSetting('richText')) !== false && self.RichText && RichText.supported();
     const flipOn = rich && (await DB.getSetting('writeFlip')) || false; // type on pages that turn side to side: true = screen size, 'book' = real pages
     let side = null;
@@ -1577,7 +1605,7 @@
           const v = ta.value, a = Math.max(0, v.lastIndexOf('\n', ch.s - 1) + 1, ch.s - 90), b = Math.min(v.length, ch.e + 90);
           const nl = v.indexOf('\n', ch.e);
           const end = nl >= 0 && nl < b ? nl : b;
-          const plain = (s) => Fmt.accept(s).replace(/\*\*/g, '').replace(/(^|[^\w])_(?=\S)/g, '$1').replace(/(\S)_(?=[^\w]|$)/g, '$1');
+          const plain = (s) => Fmt.accept(s).replace(/\*\*|~~|^>< /gm, '').replace(/(^|[^\w])_{1,3}(?=\S)/g, '$1').replace(/(\S)_{1,3}(?=[^\w]|$)/g, '$1');
           return h('p', { class: 'review-ctx' }, (a > 0 && v[a - 1] !== '\n' ? '…' : '') + plain(v.slice(a, ch.s)),
             h(ch.ins ? 'ins' : 'del', null, plain(ch.text)), plain(v.slice(ch.e, end)) + (end < v.length && v[end] !== '\n' ? '…' : ''));
         };
@@ -1644,6 +1672,10 @@
     ta.addEventListener('input', (e) => {
       hit = null;
       trackDescribed();
+      if (curlyOn && !e.isComposing && /^insert(Text|CompositionText)$/.test(e.inputType) && /["']$/.test(e.data || '') && ta.selectionStart === ta.selectionEnd) {
+        const c = ta.selectionStart, q = curlyFor(ta.value, c - 1);
+        if (q) ta.setRangeText(q, c - 1, c, 'end');
+      }
       if (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph' || (e.inputType === 'insertText' && e.data == null)) continueList();
       refresh(); saver.changed();
       if (markers) markers.later();
@@ -1683,16 +1715,21 @@
         { label: 'Heading', icon: 'format', value: 'h1' },
         { label: 'Subheading', icon: 'format', value: 'h2' },
         { label: 'Block quote', icon: 'format', value: 'quote' },
+        { label: 'Center', sub: 'Again to put it back', icon: 'format', value: 'center' },
         { label: 'Scene break  * * *', icon: 'format', value: 'break' },
         { label: 'Footnote…', sub: 'A note at the bottom of the page in Word, and at the chapter\'s end in PDF and ebooks', icon: 'format', value: 'footnote' },
+        { label: /^\s*\|/.test(lineAt(s0)) ? 'Change this table…' : 'Table…', sub: 'Rows and columns, with borders', icon: 'format', value: 'table' },
         { label: 'Picture…', sub: 'A map, drawing or photo on its own line, with a caption', icon: 'image', value: 'picture' },
         { sep: true },
         { label: 'Bold', sub: 'Select words first', icon: 'format', value: 'bold' },
         { label: 'Italic', sub: 'Select words first', icon: 'format', value: 'italic' },
+        { label: 'Underline', sub: 'Select words first', icon: 'format', value: 'underline' },
+        { label: 'Strikethrough', sub: 'Select words first', icon: 'format', value: 'strike' },
         { label: 'Remove formatting', icon: 'trash', value: 'clear' },
       ]);
       if (!v) return;
       if (v === 'picture') { insertPicture(s0); return; }
+      if (v === 'table') { editTable(s0); return; }
       if (v === 'footnote') {
         const t = await askText({ title: 'Footnote', placeholder: 'The note', ok: 'Add footnote' });
         if (!t || !t.trim()) return;
@@ -1711,6 +1748,41 @@
         if (!kind) return;
       }
       applyFormat(kind, s0, e0);
+    }
+
+    const lineAt = (p) => { const v = ta.value, ls = v.lastIndexOf('\n', p - 1) + 1, le = v.indexOf('\n', ls); return v.slice(ls, le < 0 ? v.length : le); };
+    // Table: the one the cursor is in, or a new one, in boxes to fill in.
+    async function editTable(at) {
+      const v = ta.value;
+      let ls = v.lastIndexOf('\n', at - 1) + 1, le = ls;
+      const end = (p) => { const x = v.indexOf('\n', p); return x < 0 ? v.length : x; };
+      let rows = [['', '', ''], ['', '', ''], ['', '', '']], head = true;
+      const inside = Fmt.isRow(lineAt(at));
+      if (inside) {
+        while (ls > 0 && Fmt.isRow(lineAt(ls - 1))) ls = v.lastIndexOf('\n', ls - 2) + 1;
+        le = end(ls); while (le < v.length && Fmt.isRow(lineAt(le + 1))) le = end(le + 1);
+        const got = Fmt.parse(v.slice(ls, le)); head = !!got[0].head;
+        rows = got.map((b) => Array.from({ length: b.group.cols }, (_, i) => b.cells[i] || ''));
+      }
+      const res = await openDialog((done) => {
+        const box = h('div', { class: 'table-edit' });
+        const headBox = h('input', { type: 'checkbox', checked: head ? '' : null, onchange: () => { head = headBox.checked; } });
+        const draw = () => box.replaceChildren(...rows.map((r, i) => h('div', { class: 'table-row', style: 'grid-template-columns:repeat(' + r.length + ',minmax(90px,1fr))' },
+          ...r.map((c, k) => h('input', { class: 'field', value: c, 'aria-label': 'Row ' + (i + 1) + ', column ' + (k + 1), oninput: (e) => { rows[i][k] = e.target.value; } })))));
+        draw();
+        const b = (label, fn, off) => h('button', { class: 'text-btn', onclick: () => { if (off && off()) return; fn(); draw(); } }, label);
+        return [h('div', { class: 'table-box' }, h('h2', null, inside ? 'Change this table' : 'New table'), box,
+          h('div', { class: 'table-tools' }, b('Add a row', () => rows.push(rows[0].map(() => ''))), b('Add a column', () => rows.forEach((r) => r.push('')), () => rows[0].length >= 8),
+            b('Remove last row', () => rows.pop(), () => rows.length < 2), b('Remove last column', () => rows.forEach((r) => r.pop()), () => rows[0].length < 3)),
+          h('label', { class: 'table-head' }, headBox, 'The first row is a heading'),
+          h('div', { class: 'btns' }, h('button', { class: 'btn secondary', onclick: () => done(null) }, 'Cancel'), h('button', { class: 'btn', onclick: () => done(true) }, inside ? 'Save table' : 'Insert table')))];
+      }, { sheet: true });
+      if (!res) return;
+      const text = Fmt.tableLines(rows, head);
+      if (inside) { ta.value = v.slice(0, ls) + text + v.slice(le); done(ls + text.length); return; }
+      const s = ls === at ? at : end(at), ins = (ls === at ? '' : '\n') + text + (s > ls && v[s] === '\n' ? '' : '\n');
+      ta.value = v.slice(0, s) + ins + v.slice(s);
+      done(s + ins.length);
     }
 
     // Picture: pick a vault entry's picture or a new file (it becomes a vault entry), add a caption.
@@ -1760,11 +1832,11 @@
 
     function applyFormat(kind, s0, e0) {
       let v = ta.value;
-      if (kind === 'bold' || kind === 'italic') {
-        const mk = kind === 'bold' ? '**' : '_';
+      const mk = { bold: '**', italic: '_', underline: '__', strike: '~~' }[kind];
+      if (mk) {
         if (s0 === e0) { const w = Links.selectedWord(v, s0, e0); if (!w.text) { toast('Select some words first.'); return; } e0 = w.end; s0 = w.end - w.text.length; }
-        ta.value = v.slice(0, s0) + mk + v.slice(s0, e0) + mk + v.slice(e0);
-        done(e0 + mk.length * 2);
+        const r = Fmt.toggle(v, s0, e0, mk);
+        ta.value = r.v; done(r.e); ta.setSelectionRange(r.s, r.e);
         return;
       }
       if (kind === 'break') {
@@ -1780,7 +1852,7 @@
       const lines = v.slice(ls, le).split('\n');
       let n = 0;
       const out = lines.map((line) => {
-        const m = LIST_PREFIX.exec(line) || /^(#{1,2} |> ?)/.exec(line);
+        const m = LIST_PREFIX.exec(line) || /^(#{1,2} |>< ?|> ?)/.exec(line);
         const indent = (/^ */.exec(line) || [''])[0];
         const bare = m ? line.slice(m[0].length) : line.replace(/^ +/, '');
         if (kind === 'clear') return bare;
@@ -1789,6 +1861,7 @@
         if (kind === 'h1') return '# ' + bare;
         if (kind === 'h2') return '## ' + bare;
         if (kind === 'quote') return '> ' + bare;
+        if (kind === 'center') return /^>< ?/.test(line) || !bare.trim() ? bare : '>< ' + bare;
         if (kind === 'num') return indent + (++n) + '. ' + bare;
         if (kind === 'let') return indent + String.fromCharCode(96 + Math.min(26, ++n)) + '. ' + bare;
         if (kind.startsWith('b:')) return indent + kind.slice(2) + ' ' + bare;
@@ -2247,7 +2320,7 @@
     function findRe(flags) {
       const q = findState.q;
       if (!q) return null;
-      let src = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      let src = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/['‘’]/g, "['‘’]").replace(/["“”]/g, '["“”]'); // straight or curly, both are found
       if (findState.word) src = '(?<![\\p{L}\\p{N}_])' + src + '(?![\\p{L}\\p{N}_])';
       return new RegExp(src, 'gu' + (findState.matchCase ? '' : 'i') + (flags || ''));
     }
@@ -2778,7 +2851,7 @@
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const k = e.key.toLowerCase();
       if (k === 'l') { e.preventDefault(); createLink(); }
-      else if ((k === 'b' || k === 'i') && document.activeElement === ta) { e.preventDefault(); applyFormat(k === 'b' ? 'bold' : 'italic', ta.selectionStart, ta.selectionEnd); }
+      else if ((k === 'b' || k === 'i' || k === 'u' || (k === 'e' && !e.shiftKey)) && document.activeElement === ta) { e.preventDefault(); applyFormat({ b: 'bold', i: 'italic', u: 'underline', e: 'center' }[k], ta.selectionStart, ta.selectionEnd); }
       else if (k === 'f' && e.shiftKey) { e.preventDefault(); searchState.scope = book.id; nav('#/search'); }
       else if (k === 'f' || k === 'h') { e.preventDefault(); openFind(); }
       else if (k === 's') { e.preventDefault(); saver.flush().then(() => toast('Saved.')); }
@@ -2822,7 +2895,7 @@
     stop() { if (self.AndroidApp && AndroidApp.stopSpeaking) AndroidApp.stopSpeaking(); else if ('speechSynthesis' in self) speechSynthesis.cancel(); },
   };
   // What to say for a stretch of chapter text: no formatting marks or reminders.
-  const speakable = (t) => t.replace(/^\s*(\*\s*\*\s*\*|-{3,}|#)\s*$/gm, ' ').replace(Fmt.FN_RE, '').replace(/\[DESCRIBE[^\]]*\]/g, ' ').replace(/\*\*|(^|\s)_|_(?=\s|[.,;:!?]|$)/g, '$1').replace(/^\s*(#{1,2}|>|[•◦▪–➤✓☐☑\-*]|\d{1,3}[.)]|[a-zA-Z][.)])\s+/gm, '').replace(/\*\s*\*\s*\*/g, ' ').trim();
+  const speakable = (t) => t.replace(/^\s*(\*\s*\*\s*\*|-{3,}|#)\s*$/gm, ' ').replace(Fmt.FN_RE, '').replace(/\[DESCRIBE[^\]]*\]/g, ' ').replace(/^>< |^\s*\|[\s:|-]*\|\s*$/gm, '').replace(/^\s*\|(.*)\|\s*$/gm, (m, x) => x.replace(/\|/g, ', ')).replace(/~~/g, '').replace(/\*\*|(^|\s)_{1,3}|_{1,3}(?=\s|[.,;:!?]|$)/g, '$1').replace(/^\s*(#{1,2}|>|[•◦▪–➤✓☐☑\-*]|\d{1,3}[.)]|[a-zA-Z][.)])\s+/gm, '').replace(/\*\s*\*\s*\*/g, ' ').trim();
 
   // ---- Screenplay editor: one line per element, laid out like a script while you type ----
   const SP_KEYS = { scene: 'Scene', shot: 'Shot', action: 'Action', character: 'Character', paren: '(Paren)', dialogue: 'Dialogue', transition: 'Transition' };
@@ -3313,6 +3386,19 @@
 
   // ---- Formatting marks in the editor ----
   // The editor keeps one plain font (so links line up); markings are tinted.
+  // The curly mark for a straight quote just typed at `at` in v, or null to leave it.
+  function curlyFor(v, at) {
+    const q = v[at];
+    if (q !== '"' && q !== "'") return null;
+    const ls = v.lastIndexOf('\n', at - 1) + 1, before = v.slice(ls, at).replace(/^(#{1,2} |>< ?|> ?)/, '').replace(/[*_~]+$/, '');
+    const c = before.slice(-1);
+    let open = !c || /[\s(\[{|“‘]/.test(c);
+    // After a dash: closes what is open ("I—"), otherwise opens.
+    if (/[—–-]/.test(c)) open = q === '"' ? (before.match(/“/g) || []).length <= (before.match(/”/g) || []).length : /[—–]/.test(c) && !/‘[^’]*$/.test(before);
+    // A nested pair closing right after its own opening mark reads as a close: “‘…’”
+    if (c === '’' && q === '"') open = false;
+    return q === '"' ? (open ? '“' : '”') : open ? '‘' : '’';
+  }
   const LIST_PREFIX = /^( *)([•◦▪–➤✓☐☑]|[-*]|\d{1,3}[.)]|[a-zA-Z][.)]) +/;
   const BREAK_LINE = /^\s*(\*\s*\*\s*\*|-{3,})\s*$/;
 
@@ -3335,19 +3421,14 @@
       if (!line) continue;
       let m;
       if (BREAK_LINE.test(line)) { out.push({ s: at, e: at + line.length, cls: 'fm' }); continue; }
-      if ((m = /^#{1,2} /.exec(line)) || (m = /^> ?/.exec(line))) out.push({ s: at, e: at + m[0].length, cls: 'fm' });
+      if ((m = /^#{1,2} /.exec(line)) || (m = /^>< ?/.exec(line)) || (m = /^> ?/.exec(line))) out.push({ s: at, e: at + m[0].length, cls: 'fm' });
       else if ((m = LIST_PREFIX.exec(line))) out.push({ s: at + m[1].length, e: at + m[0].length, cls: 'fm fl' });
-      const re = /\*\*(?=\S)(.+?)\*\*|(^|[^\w])_(?=\S)(.+?)_(?=[^\w]|$)/g;
-      while ((m = re.exec(line))) {
-        if (m[1] != null) {
-          out.push({ s: at + m.index, e: at + m.index + 2, cls: 'fm' });
-          out.push({ s: at + m.index + 2 + m[1].length, e: at + m.index + 4 + m[1].length, cls: 'fm' });
-        } else {
-          const u = at + m.index + m[2].length;
-          out.push({ s: u, e: u + 1, cls: 'fm' });
-          out.push({ s: u + 1 + m[3].length, e: u + 2 + m[3].length, cls: 'fm' });
+      (function inside(from, to, depth) {
+        for (const x of Fmt.spans(line.slice(from, to))) {
+          out.push({ s: at + from + x.s, e: at + from + x.is, cls: 'fm' }, { s: at + from + x.ie, e: at + from + x.e, cls: 'fm' });
+          if (depth < 3) inside(from + x.is, from + x.ie, depth + 1);
         }
-      }
+      })(0, line.length, 0);
     }
     return out;
   }
@@ -3526,6 +3607,8 @@
     const richOn = (await DB.getSetting('richText')) !== false;
     if (self.RichText && RichText.supported()) items.push({ label: 'Show formatting: ' + (richOn ? 'On' : 'Off'),
       sub: richOn ? 'Bold, italics and headings look finished (turn off to see the ** and # marks)' : 'Turn on to see bold, italics and headings as they will look', icon: 'format', value: 'rich' });
+    const curly = (await DB.getSetting('curlyQuotes')) !== false;
+    items.push({ label: 'Curly quotes: ' + (curly ? 'On' : 'Off'), sub: 'Straight quotes turn into “ ” and ’ as you type, the way books print them', icon: 'format', value: 'curly' });
     const locked = !!(await DB.getSetting('lock:pin'));
     items.push({ label: 'App lock (PIN): ' + (locked ? 'On' : 'Off'), sub: 'Ask for a PIN when Fablesmith opens', icon: 'lock', value: 'lock' });
     items.push({ label: 'Cursor pad: ' + (pad ? 'On' : 'Off'), sub: 'Arrows at the bottom right for moving the cursor', icon: 'pad', value: 'pad' });
@@ -3544,6 +3627,8 @@
       else toast('Page view will ' + (s.view === 'flip' ? 'scroll up and down.' : 'turn pages side to side.'));
     } else if (v === 'setup') {
       if (await pageSetup(bookId)) route();
+    } else if (v === 'curly') {
+      await DB.setSetting('curlyQuotes', !curly); route();
     } else if (v === 'marks') {
       await DB.setSetting('pageMarkers', marks === false); route();
     } else if (v === 'lock') {
@@ -3927,6 +4012,8 @@
       if (pending) { pending.ch = chId; pending.at = rawAt(b, from); pending = null; }
     }
 
+    // One run of words with its bold, italic, underline and strikethrough.
+    const styled = (r, t) => ['i', 'u', 's', 'b'].reduce((x, k) => (r[k] ? h(k, null, x) : x), t);
     function el(b, from, to, cont, chId) {
       if (b.kind === 'pic') {
         const p = picCache.get(String(b.name).toLowerCase());
@@ -3948,6 +4035,11 @@
             : h('div', { class: 'pv-pic-missing', style: 'height:' + Math.round(contentH * 0.2) + 'px' }, 'Picture not found: "' + b.name + '". Give a vault entry that name and a picture.'),
           b.caption ? h('figcaption', null, b.caption) : null);
       }
+      if (b.kind === 'row') {
+        const span = (t) => Fmt.runs(t).map((r) => styled(r, r.t));
+        return h('div', { class: 'pv-row' + (b.first ? ' first' : '') + (b.head ? ' head' : ''), style: 'grid-template-columns:repeat(' + b.group.cols + ',minmax(0,1fr))', 'data-ch': chId, 'data-at': b.at, 'data-len': b.len },
+          ...Array.from({ length: b.group.cols }, (_, i) => h('div', null, ...span(b.cells[i] || ''))));
+      }
       const tag = b.kind === 'h1' ? 'h3' : b.kind === 'h2' ? 'h4' : b.kind === 'quote' ? 'blockquote' : 'p';
       const at = rawAt(b, from);
       const n = h(tag, { class: 'pv-' + b.kind + (cont ? ' cont' : '') + (b.first ? ' first' : '') + (b.note ? ' pv-note' : ''), 'data-ch': chId, 'data-at': at, 'data-len': Math.max(0, rawAt(b, to) - at) || b.text.length });
@@ -3958,7 +4050,7 @@
         if (z > a) {
           const t = r.t.slice(a - p, z - p);
           const ph = /\[DESCRIBE/.test(t);
-          n.append(r.b || r.i || ph ? h(r.b ? 'b' : r.i ? 'i' : 'span', { class: ph ? 'pv-ph' : null }, r.b && r.i ? h('i', {}, t) : t) : t);
+          n.append(ph ? h('span', { class: 'pv-ph' }, styled(r, t)) : styled(r, t));
         }
         p += r.t.length;
       }
@@ -4017,7 +4109,7 @@
         content.append(n);
         if (fits()) { n.remove(); place(n, b, from, chId); return; }
         n.remove();
-        const splittable = b.kind === 'p' || b.kind === 'item' || b.kind === 'quote';
+        const splittable = b.kind === 'p' || b.kind === 'item' || b.kind === 'quote' || b.kind === 'center';
         if (!splittable) { if (content.childNodes.length) newPage(); place(el(b, from, len, cont, chId), b, from, chId); return; }
         const plain = b.runs.map((r) => r.t).join('');
         const cuts = [];
@@ -4099,7 +4191,7 @@
         let first = true, opening = !article;
         const fx = Fmt.footnotes(c.body); // footnotes: small raised numbers, the notes at the chapter's end
         for (const b of Fmt.parse(fx.body)) {
-          const blk = Object.assign({}, b, { runs: b.kind === 'break' ? [{ t: Fmt.ornament(s) }] : b.kind === 'pic' ? [{ t: ' ' }] : Fmt.runs(b.text), first: first && b.kind === 'p', opening: opening && b.kind === 'p' });
+          const blk = Object.assign({}, b, { runs: b.kind === 'break' ? [{ t: Fmt.ornament(s) }] : b.kind === 'pic' ? [{ t: ' ' }] : Fmt.runs(b.text), first: b.kind === 'row' ? b.first : first && b.kind === 'p', opening: opening && b.kind === 'p' });
           opening = false;
           first = b.kind !== 'p' && b.kind !== 'item' && b.kind !== 'quote';
           q.push(() => add(blk, c.id));

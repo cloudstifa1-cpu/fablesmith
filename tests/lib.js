@@ -30,7 +30,8 @@ function serve() {
 
 let chromium;
 function browser() {
-  if (!chromium) chromium = require('playwright').chromium;
+  // BROWSER=webkit runs the checks in the iPhone's engine (npx playwright install webkit).
+  if (!chromium) chromium = require('playwright')[process.env.BROWSER || 'chromium'];
   return chromium.launch();
 }
 
@@ -57,4 +58,10 @@ function watch(page, base) {
 }
 
 
-module.exports = { ROOT, serve, browser, openSite, watch };
+// Wait until an async check in the page comes back true (page.waitForFunction doesn't wait for promises).
+async function until(page, fn, arg, ms = 8000) {
+  const end = Date.now() + ms;
+  while (!(await page.evaluate(fn, arg))) { if (Date.now() > end) throw new Error('never came true: ' + fn); await page.waitForTimeout(80); }
+}
+
+module.exports = { until, ROOT, serve, browser, openSite, watch };

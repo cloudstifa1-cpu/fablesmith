@@ -23,7 +23,7 @@
     return Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
   }
   const preview = (body) => String(body || '').replace(/^[^:\n]{1,24}:[ \t]*$/gm, '').slice(0, PREVIEW_LEN * 3).replace(/\s+/g, ' ').trim().slice(0, PREVIEW_LEN);
-  const words = (t) => { t = String(t || '').replace(/\[DESCRIBE[^\]]*\]/g, ' ').trim(); return t ? t.split(/\s+/).length : 0; };
+  const words = (t) => { t = String(t || '').replace(/\[DESCRIBE[^\]]*\]/g, ' ').replace(/^>< /gm, '').replace(/^\s*\|.*\|\s*$/gm, (m) => m.replace(/\||-{3,}/g, ' ')).trim(); return t ? t.split(/\s+/).length : 0; };
 
   function toMeta(n) {
     return { id: n.id, title: n.title, type: n.type || 'note', aliases: n.aliases, preview: preview(n.body), updated: n.updated, deleted: n.deleted,

@@ -325,6 +325,25 @@
     toast('Imported "' + doc.title + '": ' + plural(doc.chapters.length, 'chapter') + '.');
   }
 
+  // Pictures in a Word file become vault entries, like pictures added with Format → Picture.
+  async function importPictures(doc, book) {
+    if (!doc.pictures || !doc.pictures.length) return 0;
+    const taken = new Set((await DB.listNoteMeta()).map((m) => m.title.toLowerCase()));
+    let n = 0, no = 0;
+    for (const p of doc.pictures) {
+      let image = null, title;
+      try { image = await resizeImage(new Blob([p.bytes], { type: p.type }), 1800); } catch (e) { doc.missed.push('a picture that wouldn\'t open'); }
+      do { title = (doc.title || 'Word file').replace(/[\]|[]/g, ' ').trim() + ' picture ' + (++no); } while (taken.has(title.toLowerCase()));
+      for (const c of doc.chapters) {
+        c.body = image ? c.body.split(p.key).join(title) : c.body.split('\n').filter((l) => l.indexOf(p.key) < 0).join('\n');
+      }
+      if (!image) continue;
+      const e = await DB.createNote({ title, type: 'thing', body: 'A picture for the book.', world: book ? worldOf(book) : '' });
+      await DB.updateNote(e.id, { image }); taken.add(title.toLowerCase()); n++;
+    }
+    return n;
+  }
+
   // Open a document (Word, ePub, text, Markdown) as a new book.
   async function openDocument(name, bytes) {
     let doc;
@@ -348,15 +367,23 @@
     }
     // Opened from the Articles shelf: it becomes an article (one piece, no chapters).
     const asArticle = parse().kind === 'article' && doc.kind !== 'screenplay';
+    const pics = await importPictures(doc);
     const b = await DB.createBookFrom(doc.title, doc.chapters, asArticle ? 'article' : doc.kind, name);
     await addImportedEntries(doc.entries);
     replace(bookHash(b.id));
     const isBook = /\.epub$/i.test(name);
-    toast('Opened "' + b.title + '"' + (asArticle ? '' : ': ' + plural(doc.chapters.length, 'chapter')) + (fromEditor ? '. It has ' + what + ' to go through.' : '.'), isBook ? { label: 'Read it', fn: () => nav('#/ebook/' + encodeURIComponent(b.id)) } : null);
+    if (doc.missed && doc.missed.length) {
+      await openDialog((done) => [h('h2', null, 'Some things didn\'t come along'),
+        h('p', null, '"' + b.title + '" is open, but Fablesmith couldn\'t bring in: ' + doc.missed.join(', ') + '.'),
+        h('p', null, 'Your Word file is unchanged, so you can copy what you need from it.'),
+        h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(true) }, 'OK'))]);
+    }
+    toast('Opened "' + b.title + '"' + (asArticle ? '' : ': ' + plural(doc.chapters.length, 'chapter')) + (pics ? ' and ' + plural(pics, 'picture') : '') + (fromEditor ? '. It has ' + what + ' to go through.' : '.'), isBook ? { label: 'Read it', fn: () => nav('#/ebook/' + encodeURIComponent(b.id)) } : null);
   }
   // An editor sent your Word file back with tracked changes and comments: put them into your copy.
   // Each chapter is matched by its title (or place); the old text is kept in Version history.
   async function bringInEditorCopy(book, doc, what) {
+    await importPictures(doc, book);
     const mine = await DB.bookChapters(book.id);
     let theirs = doc.chapters;
     if (isArticle(book) && theirs.length > 1) {

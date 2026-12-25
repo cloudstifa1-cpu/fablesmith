@@ -57,7 +57,7 @@
   const SENT_RE = /([\uE000\uE001])([\uE100-\uEFFF])/;
   function runsXml(text) {
     return Fmt.runs(text, { track: !!review }).map((r) => {
-      const fmt = r.b || r.i ? '<w:rPr>' + (r.b ? '<w:b/>' : '') + (r.i ? '<w:i/>' : '') + '</w:rPr>' : '';
+      const fmt = r.b || r.i || r.u || r.s ? '<w:rPr>' + (r.b ? '<w:b/>' : '') + (r.i ? '<w:i/>' : '') + (r.s ? '<w:strike/>' : '') + (r.u ? '<w:u w:val="single"/>' : '') + '</w:rPr>' : '';
       const one = (t) => {
         if (!t) return '';
         // Footnote marks (made by fnTokens) become real Word footnotes.
@@ -92,7 +92,7 @@
       if (s < 0) continue;
       let e = s + n.text.length;
       // Keep the start after a line's own marking (# , > , bullets) so the line keeps its kind.
-      if (s === 0 || body[s - 1] === '\n') { const pre = /^(#{1,2}\s+|>\s?|\s*[\u2022\u25e6\u25aa\u2013\u27a4\u2713\u2610\u2611*-]\s+|\s*\w{1,3}[.)]\s+)/.exec(body.slice(s, e)); if (pre) s += pre[0].length; }
+      if (s === 0 || body[s - 1] === '\n') { const pre = /^(#{1,2}\s+|><\s?|>\s?|\s*[\u2022\u25e6\u25aa\u2013\u27a4\u2713\u2610\u2611*-]\s+|\s*\w{1,3}[.)]\s+)/.exec(body.slice(s, e)); if (pre) s += pre[0].length; }
       if (e <= s) continue;
       const cid = review.comments.length;
       review.comments.push({ id: cid, author: n.author || review.author, text: n.note, at: n.at });
@@ -115,6 +115,7 @@
     switch (b.kind) {
       case 'h1': return para('Heading2', runsXml(b.text));
       case 'h2': return para('Heading3', runsXml(b.text));
+      case 'center': return para('NoIndent', runsXml(b.text), '<w:jc w:val="center"/>');
       case 'quote': return para('Quote', runsXml(b.text));
       case 'pic': return pictureXml(b);
       case 'break': return para('SceneBreak', '<w:r><w:t xml:space="preserve">' + esc(ornamentText) + '</w:t></w:r>');
@@ -125,6 +126,27 @@
       }
       default: return para('Normal', runsXml(b.text));
     }
+  }
+
+  // The rows of one table (Fmt.parse gives a table as rows one after another).
+  function tableXml(rows, style, width) {
+    const cols = rows[0].group.cols, w = Math.floor(width * 1440 / cols);
+    const side = (k) => '<w:' + k + ' w:val="single" w:sz="4" w:space="0" w:color="auto"/>';
+    return '<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblBorders>' + ['top', 'left', 'bottom', 'right', 'insideH', 'insideV'].map(side).join('') + '</w:tblBorders><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid>' +
+      ('<w:gridCol w:w="' + w + '"/>').repeat(cols) + '</w:tblGrid>' +
+      rows.map((r) => '<w:tr>' + (r.head ? '<w:trPr><w:tblHeader/></w:trPr>' : '') + Array.from({ length: cols }, (_, i) => '<w:tc><w:tcPr><w:tcW w:w="' + w + '" w:type="dxa"/></w:tcPr>' +
+        para(style, runsXml((r.head && r.cells[i] ? '**' + r.cells[i].replace(/\*\*/g, '') + '**' : r.cells[i]) || ''), '<w:spacing w:line="240" w:lineRule="auto"/>') + '</w:tc>').join('') + '</w:tr>').join('') +
+      '</w:tbl>' + para(style, '', '<w:spacing w:line="240" w:lineRule="auto"/>');
+  }
+  // Blocks with each table's rows gathered: { kind: 'table', rows }.
+  function withTables(blocks) {
+    const out = [];
+    for (const b of blocks) {
+      if (b.kind !== 'row') out.push(b);
+      else if (b.first) out.push({ kind: 'table', rows: [b], text: '' });
+      else out[out.length - 1].rows.push(b);
+    }
+    return out;
   }
 
   const plainRun = (t) => '<w:r><w:t xml:space="preserve">' + esc(t) + '</w:t></w:r>';
@@ -168,7 +190,7 @@
       const anchor = (id, c) => '<w:p><w:pPr><w:pStyle w:val="Picture"/><w:pageBreakBefore/></w:pPr><w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="0" behindDoc="1" locked="1" layoutInCell="1" allowOverlap="1">' +
         '<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionV>' +
         '<wp:extent cx="' + W + '" cy="' + H + '"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/>' +
-        '<wp:docPr id="' + id + '" name="Picture ' + id + '" descr="' + esc(b.caption || b.name) + '"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="' + A + '" noChangeAspect="1"/></wp:cNvGraphicFramePr>' +
+        '<wp:docPr id="' + id + '" name="Picture ' + id + '" descr="' + esc(b.caption || b.name) + '" title="' + esc(Fmt.picLine(b.name, b.caption, b.size, b.over)) + '"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="' + A + '" noChangeAspect="1"/></wp:cNvGraphicFramePr>' +
         '<a:graphic xmlns:a="' + A + '"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
         '<pic:nvPicPr><pic:cNvPr id="' + id + '" name="image' + n + '"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdImg' + n + '"/>' + rect(c) + '<a:stretch><a:fillRect/></a:stretch></pic:blipFill>' +
         '<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="' + W + '" cy="' + H + '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r></w:p>';
@@ -182,7 +204,7 @@
     const k = Math.min(pageWidthIn * S.w * 914400 / p.w, boxH * 914400 / p.h);
     const cx = Math.round(p.w * k), cy = Math.round(p.h * k);
     return '<w:p><w:pPr><w:pStyle w:val="Picture"/>' + (whole ? '<w:pageBreakBefore/>' : '') + '</w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="' + cx + '" cy="' + cy + '"/>' +
-      '<wp:docPr id="' + n + '" name="Picture ' + n + '" descr="' + esc(b.caption || b.name) + '"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="' + A + '" noChangeAspect="1"/></wp:cNvGraphicFramePr>' +
+      '<wp:docPr id="' + n + '" name="Picture ' + n + '" descr="' + esc(b.caption || b.name) + '" title="' + esc(Fmt.picLine(b.name, b.caption, b.size, b.over)) + '"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="' + A + '" noChangeAspect="1"/></wp:cNvGraphicFramePr>' +
       '<a:graphic xmlns:a="' + A + '"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
       '<pic:nvPicPr><pic:cNvPr id="' + n + '" name="image' + n + '"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdImg' + n + '"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>' +
       '<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="' + cx + '" cy="' + cy + '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>' +
@@ -228,7 +250,8 @@
       if (!article && s.theme === 'fantasy') body += para('ChapterOrnament', plainRun('❦'), label ? '' : newPage);
       if (!article) body += para('Heading1', runsXml(c.title || 'Chapter ' + (i + 1)), label || s.theme === 'fantasy' ? '' : newPage);
       let afterBreak = true, opening = !article;
-      for (const b of Fmt.parse(fnTokens(markNotes(c.body, review && review.notes && review.notes.get(c.id))), { track: !!review })) {
+      for (const b of withTables(Fmt.parse(fnTokens(markNotes(c.body, review && review.notes && review.notes.get(c.id))), { track: !!review }))) {
+        if (b.kind === 'table') { body += tableXml(b.rows, 'NoIndent', p.w - 2 * s.margin); afterBreak = true; opening = false; continue; }
         // First paragraph after a heading or scene break is not indented (book convention).
         const fancy = opening && b.kind === 'p' && !review ? openingXml(b, s) : null;
         body += fancy || (b.kind === 'p' && afterBreak ? para('NoIndent', runsXml(b.text)) : blockXml(b));
@@ -397,7 +420,9 @@
       if (article) { if (i > 0 && c.title) body += para('MsCenter', runsXml(c.title), '<w:keepNext/>'); }
       else body += para('MsChapter', runsXml(c.title || 'Chapter ' + (i + 1)), '<w:pageBreakBefore/>');
       let afterBreak = true;
-      for (const b of Fmt.parse(fnTokens(c.body))) {
+      for (const b of withTables(Fmt.parse(fnTokens(c.body)))) {
+        if (b.kind === 'table') { body += tableXml(b.rows, 'Plain', 6.5); afterBreak = true; continue; }
+        if (b.kind === 'center') { body += para('MsCenter', runsXml(b.text)); continue; }
         if (b.kind === 'break') { body += para('MsCenter', plainRun('#')); afterBreak = true; continue; }
         if (b.kind === 'pic') { body += para('MsCenter', plainRun('[Picture: ' + b.name + (b.caption ? ' — ' + b.caption : '') + ']')); continue; }
         const text = b.kind === 'item' ? b.mark + ' ' + b.text : b.text.replace(/\[DESCRIBE[^\]]*\]/g, '').trim();

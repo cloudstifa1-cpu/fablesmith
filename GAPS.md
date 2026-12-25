@@ -13,12 +13,10 @@ has it.
 1. [x] Steady typing never saved, and words typed just before closing were lost. Fixed 2026-12-25.
 2. [x] Two windows on one chapter overwrote each other. Fixed 2026-12-25.
 3. [x] Restoring a backup on the website erased newer books. Fixed 2026-12-25: they go to the Trash, newer words to Version history.
-4. [ ] Pasting runs paragraphs together (Word, Google Docs, plain text; Chromium and iPhone's WebKit). Start at
-   `onBefore` / `insertFromPaste` in `rich.js`. Keep bold and italic if possible.
+4. [x] Pasting ran paragraphs together. Fixed 2026-12-25 (checked in Chromium and the iPhone's WebKit); bold, lists and tables come too.
 5. [x] Website, signed out: backups were blocked yet called saved. Fixed 2026-12-25 (Raven: a backup needs no account; Word and
    ebook files still do).
-6. [ ] Opening a Word file loses pictures, underline, strikethrough, centering, tables, and italic when also bold,
-   without telling the writer.
+6. [x] Opening a Word file lost pictures, underline and more. Fixed 2026-12-25; it also names what it couldn't bring.
 7. [ ] Website on phones: the Commands button covers page arrows and words at 360 px (probably `studioreader.js`).
 8. [ ] Name links guess wrong on everyday words ("Will you go?", "Mark my words"). Needs a remembered "not this one"
    (`Links.findLinks`).
@@ -61,8 +59,8 @@ Screens checked on a computer and a phone. All six fixed 2026-12-25 (test: "Look
 13. [ ] Real book pages while typing: footnotes, pictures and drop caps exactly as printed, so every page break matches Page view (Word, Atticus). Plain chapters match now.
 14. [ ] Automatic online backup on the website, for people with an account; the phone and desktop apps have it (Google Docs saves online by itself).
     Uses the site's storage: ask Raven before building it (Raven, 2026-12-25).
-15. [ ] Underline, strikethrough, centering and tables (Word, Google Docs).
-16. [ ] Curly quotes as you type (Word, Scrivener, Atticus).
+15. [x] (2026-12-25) Underline, strikethrough, centering and tables (Word, Google Docs).
+16. [x] (2026-12-25) Curly quotes as you type (Word, Scrivener, Atticus).
 
 ## 4. Cover maker
 1. [ ] Drag and resize each piece of text (Canva, BookBrush). Now the words follow one of four layouts.

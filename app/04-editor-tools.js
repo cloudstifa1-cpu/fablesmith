@@ -14,7 +14,7 @@
     stop() { if (self.AndroidApp && AndroidApp.stopSpeaking) AndroidApp.stopSpeaking(); else if ('speechSynthesis' in self) speechSynthesis.cancel(); },
   };
   // What to say for a stretch of chapter text: no formatting marks or reminders.
-  const speakable = (t) => t.replace(/^\s*(\*\s*\*\s*\*|-{3,}|#)\s*$/gm, ' ').replace(Fmt.FN_RE, '').replace(/\[DESCRIBE[^\]]*\]/g, ' ').replace(/\*\*|(^|\s)_|_(?=\s|[.,;:!?]|$)/g, '$1').replace(/^\s*(#{1,2}|>|[•◦▪–➤✓☐☑\-*]|\d{1,3}[.)]|[a-zA-Z][.)])\s+/gm, '').replace(/\*\s*\*\s*\*/g, ' ').trim();
+  const speakable = (t) => t.replace(/^\s*(\*\s*\*\s*\*|-{3,}|#)\s*$/gm, ' ').replace(Fmt.FN_RE, '').replace(/\[DESCRIBE[^\]]*\]/g, ' ').replace(/^>< |^\s*\|[\s:|-]*\|\s*$/gm, '').replace(/^\s*\|(.*)\|\s*$/gm, (m, x) => x.replace(/\|/g, ', ')).replace(/~~/g, '').replace(/\*\*|(^|\s)_{1,3}|_{1,3}(?=\s|[.,;:!?]|$)/g, '$1').replace(/^\s*(#{1,2}|>|[•◦▪–➤✓☐☑\-*]|\d{1,3}[.)]|[a-zA-Z][.)])\s+/gm, '').replace(/\*\s*\*\s*\*/g, ' ').trim();
 
   // ---- Screenplay editor: one line per element, laid out like a script while you type ----
   const SP_KEYS = { scene: 'Scene', shot: 'Shot', action: 'Action', character: 'Character', paren: '(Paren)', dialogue: 'Dialogue', transition: 'Transition' };
@@ -505,6 +505,19 @@
 
   // ---- Formatting marks in the editor ----
   // The editor keeps one plain font (so links line up); markings are tinted.
+  // The curly mark for a straight quote just typed at `at` in v, or null to leave it.
+  function curlyFor(v, at) {
+    const q = v[at];
+    if (q !== '"' && q !== "'") return null;
+    const ls = v.lastIndexOf('\n', at - 1) + 1, before = v.slice(ls, at).replace(/^(#{1,2} |>< ?|> ?)/, '').replace(/[*_~]+$/, '');
+    const c = before.slice(-1);
+    let open = !c || /[\s(\[{|“‘]/.test(c);
+    // After a dash: closes what is open ("I—"), otherwise opens.
+    if (/[—–-]/.test(c)) open = q === '"' ? (before.match(/“/g) || []).length <= (before.match(/”/g) || []).length : /[—–]/.test(c) && !/‘[^’]*$/.test(before);
+    // A nested pair closing right after its own opening mark reads as a close: “‘…’”
+    if (c === '’' && q === '"') open = false;
+    return q === '"' ? (open ? '“' : '”') : open ? '‘' : '’';
+  }
   const LIST_PREFIX = /^( *)([•◦▪–➤✓☐☑]|[-*]|\d{1,3}[.)]|[a-zA-Z][.)]) +/;
   const BREAK_LINE = /^\s*(\*\s*\*\s*\*|-{3,})\s*$/;
 
@@ -527,19 +540,14 @@
       if (!line) continue;
       let m;
       if (BREAK_LINE.test(line)) { out.push({ s: at, e: at + line.length, cls: 'fm' }); continue; }
-      if ((m = /^#{1,2} /.exec(line)) || (m = /^> ?/.exec(line))) out.push({ s: at, e: at + m[0].length, cls: 'fm' });
+      if ((m = /^#{1,2} /.exec(line)) || (m = /^>< ?/.exec(line)) || (m = /^> ?/.exec(line))) out.push({ s: at, e: at + m[0].length, cls: 'fm' });
       else if ((m = LIST_PREFIX.exec(line))) out.push({ s: at + m[1].length, e: at + m[0].length, cls: 'fm fl' });
-      const re = /\*\*(?=\S)(.+?)\*\*|(^|[^\w])_(?=\S)(.+?)_(?=[^\w]|$)/g;
-      while ((m = re.exec(line))) {
-        if (m[1] != null) {
-          out.push({ s: at + m.index, e: at + m.index + 2, cls: 'fm' });
-          out.push({ s: at + m.index + 2 + m[1].length, e: at + m.index + 4 + m[1].length, cls: 'fm' });
-        } else {
-          const u = at + m.index + m[2].length;
-          out.push({ s: u, e: u + 1, cls: 'fm' });
-          out.push({ s: u + 1 + m[3].length, e: u + 2 + m[3].length, cls: 'fm' });
+      (function inside(from, to, depth) {
+        for (const x of Fmt.spans(line.slice(from, to))) {
+          out.push({ s: at + from + x.s, e: at + from + x.is, cls: 'fm' }, { s: at + from + x.ie, e: at + from + x.e, cls: 'fm' });
+          if (depth < 3) inside(from + x.is, from + x.ie, depth + 1);
         }
-      }
+      })(0, line.length, 0);
     }
     return out;
   }
@@ -718,6 +726,8 @@
     const richOn = (await DB.getSetting('richText')) !== false;
     if (self.RichText && RichText.supported()) items.push({ label: 'Show formatting: ' + (richOn ? 'On' : 'Off'),
       sub: richOn ? 'Bold, italics and headings look finished (turn off to see the ** and # marks)' : 'Turn on to see bold, italics and headings as they will look', icon: 'format', value: 'rich' });
+    const curly = (await DB.getSetting('curlyQuotes')) !== false;
+    items.push({ label: 'Curly quotes: ' + (curly ? 'On' : 'Off'), sub: 'Straight quotes turn into “ ” and ’ as you type, the way books print them', icon: 'format', value: 'curly' });
     const locked = !!(await DB.getSetting('lock:pin'));
     items.push({ label: 'App lock (PIN): ' + (locked ? 'On' : 'Off'), sub: 'Ask for a PIN when Fablesmith opens', icon: 'lock', value: 'lock' });
     items.push({ label: 'Cursor pad: ' + (pad ? 'On' : 'Off'), sub: 'Arrows at the bottom right for moving the cursor', icon: 'pad', value: 'pad' });
@@ -736,6 +746,8 @@
       else toast('Page view will ' + (s.view === 'flip' ? 'scroll up and down.' : 'turn pages side to side.'));
     } else if (v === 'setup') {
       if (await pageSetup(bookId)) route();
+    } else if (v === 'curly') {
+      await DB.setSetting('curlyQuotes', !curly); route();
     } else if (v === 'marks') {
       await DB.setSetting('pageMarkers', marks === false); route();
     } else if (v === 'lock') {

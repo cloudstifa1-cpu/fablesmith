@@ -355,6 +355,13 @@ main.pages-main { max-width: none; padding-bottom: 72px; }
 .pv-h2 { font-weight: 700 !important; font-style: italic; }
 .pv-quote { margin: 0 .5in !important; font-style: italic; }
 .pv-break { text-align: center; }
+.pv-center { text-align: center; text-indent: 0; margin-bottom: .5em !important; }
+.pv-row { display: grid; border: 1px solid currentColor; border-top: 0; text-indent: 0; line-height: 1.35; }
+.pv-content .pv-row.first { border-top: 1px solid currentColor; margin-top: .5em; }
+.pv-row.head { font-weight: 700; }
+.pv-row > div { padding: .25em .5em; border-left: 1px solid currentColor; overflow-wrap: anywhere; }
+.pv-row > div:first-child { border-left: 0; }
+.pv-row + :not(.pv-row) { margin-top: .5em !important; }
 .pv-item { position: relative; }
 .pv-mark { position: absolute; margin-left: -.3in; }
 .pv-ph { color: #8a6514; background: #f6ecd2; }
@@ -879,6 +886,17 @@ dialog.sheet > .review-box .btns { margin: 8px 0 0; }
 .rich-ed .rb-pic .rb-picimg[data-size="page"], .rich-ed .rb-pic .rb-picimg[data-size="edge"], .rich-ed .rb-pic .rb-picimg[data-size="spread"] { max-height: 460px; }
 .rich-ed .rb-brk { text-align: center; letter-spacing: .3em; color: var(--accent); }
 .rich-ed .rb-raw { }
+.rich-ed .rb-center { text-align: center; }
+.rich-ed .rb-row { background: color-mix(in srgb, var(--accent) 12%, transparent); border-left: 3px solid var(--accent); padding-left: .5em; }
+.table-edit { overflow-x: auto; margin: .5em 0; }
+.table-box { padding: 4px 16px 12px; }
+.table-box h2 { margin-top: 8px; }
+.table-box label.table-head { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.table-box label.table-head input { width: 22px; height: 22px; margin: 0; padding: 0; flex: 0 0 auto; accent-color: var(--accent); }
+.rich-ed .rb-row.rb-rowline { font-size: .5em; line-height: 1.2; min-height: 0; }
+.table-row { display: grid; gap: 6px; margin-bottom: 6px; }
+.table-row .field { margin: 0; min-width: 0; }
+.table-tools { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 /* Colored ranges are drawn with highlights (they never change the text). */
 ::highlight(fs-lk) { text-decoration: underline 1.5px; text-underline-offset: 3px; color: var(--link); }
 ::highlight(fs-lk-character) { color: #b8730a; } ::highlight(fs-lk-place) { color: #0d8a72; } ::highlight(fs-lk-thing) { color: #7b4fc9; }

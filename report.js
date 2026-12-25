@@ -13,9 +13,10 @@
       .replace(/\{--[\s\S]*?--\}/g, (m) => ' '.repeat(m.length))
       .replace(/\{\+\+|\+\+\}/g, '   ')
       .replace(/\[(?:DESCRIBE|PICTURE)[^\]]*\]|\[\^[^\]]*\]/gi, (m) => ' '.repeat(m.length))
-      .replace(/\*\*/g, '  ')
-      .replace(/(^|[^\w])_(?=\S)|(\S)_(?=[^\w]|$)/g, (m) => m.replace('_', ' '))
-      .replace(/^(#{1,2} |> ?)/gm, (m) => ' '.repeat(m.length))
+      .replace(/\*\*|~~/g, '  ')
+      .replace(/(^|[^\w])_{1,3}(?=\S)|(\S)_{1,3}(?=[^\w]|$)/g, (m) => m.replace(/_/g, ' '))
+      .replace(/^\s*\|.*\|\s*$/gm, (m) => m.replace(/\||-{3,}/g, (x) => ' '.repeat(x.length)))
+      .replace(/^(#{1,2} |>< ?|> ?)/gm, (m) => ' '.repeat(m.length))
       .replace(/^\s*(\*\s*\*\s*\*|-{3,}|#)\s*$/gm, (m) => ' '.repeat(m.length));
   }
 

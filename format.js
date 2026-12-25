@@ -17,6 +17,7 @@
   const BULLET_RE = new RegExp('^( *)([' + BULLETS + ']|[-*])\\s+(.*)$');
   const NUM_RE = /^( *)(\d{1,3}|[a-zA-Z])([.)])\s+(.*)$/;
   const HEAD_RE = /^(#{1,2})\s+(.*)$/;
+  const CENTER_RE = /^><\s?(.*)$/;
   const QUOTE_RE = /^>\s?(.*)$/;
   const BREAK_RE = /^\s*(\*\s*\*\s*\*|-{3,}|#)\s*$/;
 
@@ -95,15 +96,24 @@
   function parse(body, opts) {
     if (!(opts && opts.track) && hasChanges(body)) body = accept(body);
     const out = [];
-    let pos = 0;
+    let pos = 0, prevLine = '';
     for (const line of String(body || '').split('\n')) {
       const at = pos;
       pos += line.length + 1;
-      if (!line.trim()) continue;
+      if (!line.trim()) { prevLine = ''; continue; }
       let m;
+      if (!isRow(line)) prevLine = '';
       if (BREAK_RE.test(line)) { out.push({ kind: 'break', text: '', at }); continue; }
       if ((m = PIC_RE.exec(line))) { const ps = picParts(m[2]); out.push({ kind: 'pic', name: m[1].trim(), caption: ps.caption, text: ps.caption, size: ps.size, over: ps.over, at }); continue; }
       if ((m = HEAD_RE.exec(line))) { out.push({ kind: m[1].length === 1 ? 'h1' : 'h2', text: m[2].trim(), at: at + m[1].length + 1 }); continue; }
+      if (ROW_LINE_RE.test(line)) { const r = out[out.length - 1]; if (r && r.kind === 'row' && r.first) r.head = true; else if (r && r.kind === 'row') { /* a line inside the table */ } continue; }
+      if (ROW_RE.test(line)) {
+        const prev = out[out.length - 1], cells = cellsOf(line), more = prev && prev.kind === 'row' && prevLine === 'row';
+        const b = { kind: 'row', cells, text: cells.join(' \u2003'), at, len: line.length, first: !more, group: more ? prev.group : { cols: 0 } };
+        b.group.cols = Math.max(b.group.cols, cells.length);
+        out.push(b); prevLine = 'row'; continue;
+      }
+      if ((m = CENTER_RE.exec(line))) { if (m[1].trim()) out.push({ kind: 'center', text: m[1].trim(), at: at + line.length - m[1].trimStart().length }); continue; }
       if ((m = QUOTE_RE.exec(line))) { out.push({ kind: 'quote', text: m[1].trim(), at: at + line.indexOf(m[1]) }); continue; }
       if ((m = BULLET_RE.exec(line))) {
         const mark = m[2] === '-' || m[2] === '*' ? '•' : m[2];
@@ -119,7 +129,7 @@
     return out;
   }
 
-  // Inline runs: [{ t, b, i }] from **bold** and _italic_. With { track: true }, suggested changes
+  // Inline runs: [{ t, b, i, u, s }] from **bold**, _italic_, __underline__ and ~~crossed out~~. With { track: true }, suggested changes
   // stay in, marked ins/del (for the Word export); otherwise they read as accepted.
   function runs(text, opts) {
     text = String(text || '');
@@ -138,24 +148,118 @@
     if (last < text.length) out.push(...plainRuns(text.slice(last)));
     return out;
   }
-  function plainRuns(text) {
-    const out = [];
-    const re = /\*\*(.+?)\*\*|(^|[^\w])_(.+?)_(?=[^\w]|$)/g;
-    let last = 0, m;
+  // The marks inside a line: **bold**, _italic_, __underline__, ~~crossed out~~. One place finds them for
+  // the writing page, Page view and every export. Returns [{ s, e, mk, is, ie }] (outer marks only;
+  // look inside is..ie again for marks within marks).
+  const SPAN_RE = /\*\*(?=\S)(.+?)\*\*|~~(?=[^\s~])(.+?)~~|(^|[^\w])__(?=[^\s_]|_[^\s_])(.+?)__(?=[^\w]|$)|(^|[^\w])_(?=[^\s_])(.+?)_(?=[^\w]|$)/g;
+  function spans(text) {
+    const out = [], re = new RegExp(SPAN_RE.source, 'g');
+    let m;
     while ((m = re.exec(text))) {
-      if (m[1] != null) {
-        if (m.index > last) out.push({ t: text.slice(last, m.index) });
-        const bi = /^_(.+)_$/.exec(m[1]); // **_bold italic_**
-        out.push(bi ? { t: bi[1], b: true, i: true } : { t: m[1], b: true });
-      } else {
-        const s = m.index + m[2].length;
-        if (s > last) out.push({ t: text.slice(last, s) });
-        out.push({ t: m[3], i: true });
-      }
-      last = re.lastIndex;
+      const mk = m[1] != null ? '**' : m[2] != null ? '~~' : m[4] != null ? '__' : '_';
+      const s = m.index + (m[3] || m[5] || '').length, e = m.index + m[0].length;
+      out.push({ s, e, mk, is: s + mk.length, ie: e - mk.length });
     }
-    if (last < text.length) out.push({ t: text.slice(last) });
     return out;
+  }
+  const FLAG = { '**': 'b', _: 'i', __: 'u', '~~': 's' };
+  function plainRuns(text, on, depth) {
+    const out = [], d = depth || 0;
+    const put = (t) => { if (t) out.push(Object.assign({ t }, on)); };
+    let last = 0;
+    if (d < 4) for (const x of spans(text)) {
+      put(text.slice(last, x.s));
+      out.push(...plainRuns(text.slice(x.is, x.ie), Object.assign({}, on, { [FLAG[x.mk]]: true }), d + 1));
+      last = x.e;
+    }
+    put(text.slice(last));
+    return out;
+  }
+  // The other way: pieces [{ t, b, i, u, s, ins, del }] (from Word, or pasted) -> text with marks.
+  // Marks never touch a space on the inside, and neighbors with the same look share one pair.
+  function marked(segs) {
+    const list = [];
+    for (const g of segs) {
+      const x = Object.assign({}, g, { t: String(g.t).replace(/\n/g, ' ') });
+      if (x.t) list.push(x);
+    }
+    const same = (a, b) => a && b && ['b', 'i', 'u', 's'].every((k) => !a[k] === !b[k]);
+    list.forEach((x, n) => { if (!x.t.trim() && same(list[n - 1], list[n + 1])) for (const k of ['b', 'i', 'u', 's']) x[k] = list[n - 1][k]; });
+    const word = (c) => !!c && /\w/.test(c);
+    const emit = (l, keys, before, after) => {
+      if (!keys.length) return l.map((x) => x.t).join('');
+      const [mk, k] = keys[0];
+      let out = '';
+      for (let n = 0; n < l.length;) {
+        let z = n; while (z < l.length && !l[z][k] === !l[n][k]) z++;
+        const part = l.slice(n, z);
+        const prev = n ? l[n - 1].t.slice(-1) : before, next = z < l.length ? l[z].t[0] : after;
+        const inner = emit(part, keys.slice(1), l[n][k] ? '' : prev, l[n][k] ? '' : next);
+        const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(inner);
+        // _ and __ only work at the edge of a word.
+        const ok = l[n][k] && m[2] && !(mk[0] === '_' && ((!m[1] && word(prev)) || (!m[3] && word(next))));
+        out += ok ? m[1] + mk + m[2] + mk + m[3] : inner;
+        n = z;
+      }
+      return out;
+    };
+    const KEYS = [['**', 'b'], ['~~', 's'], ['__', 'u'], ['_', 'i']];
+    let out = '';
+    for (let n = 0; n < list.length;) {
+      const mode = list[n].ins ? 'ins' : list[n].del ? 'del' : '';
+      let z = n; while (z < list.length && (list[z].ins ? 'ins' : list[z].del ? 'del' : '') === mode) z++;
+      const t = emit(list.slice(n, z), KEYS, mode ? '' : n ? list[n - 1].t.slice(-1) : '', mode ? '' : z < list.length ? list[z].t[0] : '');
+      out += mode === 'ins' ? '{++' + t + '++}' : mode === 'del' ? '{--' + t + '--}' : t;
+      n = z;
+    }
+    return out;
+  }
+  // Put a mark around the selected words, or take it off again. Each line gets its own pair.
+  // Returns { v, s, e }: the new text and selection.
+  const LINE_START = /^(#{1,2} |>< ?|> ?| *(?:[•◦▪–➤✓☐☑]|[-*]|\d{1,3}[.)]|[a-zA-Z][.)]) +)/;
+  function toggle(v, s, e, mk) {
+    const n = mk.length, bits = [];
+    let at = s;
+    for (const line of v.slice(s, e).split('\n')) {
+      let a = at, b = at + line.length;
+      at = b + 1;
+      if (a === 0 || v[a - 1] === '\n') { const m = LINE_START.exec(line); if (m) a += m[0].length; }
+      while (a < b && /\s/.test(v[a])) a++;
+      while (b > a && /\s/.test(v[b - 1])) b--;
+      // Down to the words themselves: any marks around them are looked at below.
+      const inner = /^[*_~]*([\s\S]*?)[*_~]*$/.exec(v.slice(a, b))[1];
+      if (!inner) continue;
+      a += v.slice(a, b).indexOf(inner); b = a + inner.length;
+      bits.push([a, b, /[*_~]*$/.exec(v.slice(0, a))[0], /^[*_~]*/.exec(v.slice(b))[0]]);
+    }
+    if (!bits.length) return { v, s, e };
+    // '_' and '__' share a character: 1 = italic, 2 = underline, 3 = both.
+    const count = (t) => t.split(mk[0]).length - 1;
+    const has = (t) => (mk === '_' ? count(t) % 2 === 1 : count(t) >= 2);
+    const state = bits.map(([, , l, r]) => has(l) && has(r));
+    const off = state.every(Boolean), edits = []; // [place, characters to take out, characters to put in]
+    bits.forEach(([a, b, l, r], k) => {
+      if (off) edits.push([a - l.length + l.lastIndexOf(mk), n, ''], [b + r.indexOf(mk), n, '']);
+      else if (!state[k]) edits.push([a, 0, mk], [b, 0, mk]);
+    });
+    let out = '', last = 0;
+    for (const [p, del, ins] of edits) { out += v.slice(last, p) + ins; last = p + del; }
+    out += v.slice(last);
+    // Where the selection ends up: inside the new marks.
+    const map = (q, start) => { let d = 0; for (const [p, del, ins] of edits) { if (p < q || (p === q && start)) d += ins.length - Math.min(del, Math.max(0, q - p)); } return q + d; };
+    return { v: out, s: map(s, true), e: map(e, false) };
+  }
+
+  // ---- Tables: each row is a line, | like | this |. A | --- | --- | line under the first row makes it a heading row. ----
+  const ROW_RE = /^\s*\|(.*\|.*)\|\s*$/, ROW_LINE_RE = /^\s*\|(\s*:?-{3,}:?\s*\|)+\s*$/;
+  const isRow = (line) => ROW_RE.test(line) || ROW_LINE_RE.test(line);
+  const cellsOf = (line) => { const m = ROW_RE.exec(line); return m ? m[1].split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|')) : null; };
+  const rowLine = (cells) => '| ' + cells.map((c) => String(c == null ? '' : c).replace(/\s+/g, ' ').trim().replace(/\|/g, '\\|')).join(' | ') + ' |';
+  function tableLines(rows, head) {
+    const cols = Math.max(2, ...rows.map((r) => r.length));
+    const out = rows.map((r) => rowLine(Array.from({ length: cols }, (_, i) => r[i] || '')));
+    if (head && out.length) out.splice(1, 0, '|' + ' --- |'.repeat(cols));
+    return out.join('\n');
   }
 
   // ---- Page setup ----
@@ -273,5 +377,5 @@
     return Math.max(1, Math.floor(contentPt / (s.size * 1.15 * s.spacing)));
   }
 
-  self.Fmt = { FN_RE, footnotes, SUP, PIC_RE, PIC_SIZES, OVER, picSize, picParts, picLine, THEMES, ORNAMENTS, ORNAMENT_LABELS, LABELS, chapterLabel, ornament, chapterNumbers, opening, numberWord, roman, BULLETS, parse, runs, hasChanges, accept, reject, CHANGE_RE, PAGES, FONTS, SPACING, DEFAULTS, settings, linesPerPage, gutterFor, estimatePages, details, copyrightLines, backMatter };
+  self.Fmt = { spans, marked, toggle, isRow, cellsOf, tableLines, FN_RE, footnotes, SUP, PIC_RE, PIC_SIZES, OVER, picSize, picParts, picLine, THEMES, ORNAMENTS, ORNAMENT_LABELS, LABELS, chapterLabel, ornament, chapterNumbers, opening, numberWord, roman, BULLETS, parse, runs, hasChanges, accept, reject, CHANGE_RE, PAGES, FONTS, SPACING, DEFAULTS, settings, linesPerPage, gutterFor, estimatePages, details, copyrightLines, backMatter };
 })();

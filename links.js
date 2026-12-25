@@ -21,6 +21,7 @@
   };
   const PH_RE = /\[DESCRIBE[^\]]*\]/g;
 
+  const keyOf = (t) => t.toLowerCase().replace(/’/g, "'");
   function escRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
 
   // entries: [{ id, title, aliases, deleted }] (metadata is enough).
@@ -44,7 +45,7 @@
     const types = Object.create(null);
     const terms = new Set();
     const add = (t, base, id) => {
-      const k = t.toLowerCase();
+      const k = keyOf(t);
       (lookup[k] = lookup[k] || []).push({ t, base, id });
       terms.add(t);
     };
@@ -62,7 +63,7 @@
     for (const k in lookup) lookup[k].sort((a, b) => (a.t === a.base ? 0 : 1) - (b.t === b.base ? 0 : 1));
     const sorted = Array.from(terms).sort((a, b) => b.length - a.length);
     const re = sorted.length
-      ? new RegExp('(^|[^A-Za-z0-9_])(' + sorted.map(escRe).join('|') + ')(?![A-Za-z0-9_])', 'gi')
+      ? new RegExp('(^|[^A-Za-z0-9_])(' + sorted.map((t) => escRe(t).replace(/['’]/g, "['’]")).join('|') + ')(?![A-Za-z0-9_])', 'gi')
       : null;
     return { re, lookup, types };
   }
@@ -70,9 +71,9 @@
   // Entry id for a word as written, applying the case rule (short names must
   // match capitals exactly); null if none.
   function resolve(matcher, word) {
-    const list = matcher.lookup[word.toLowerCase()] || [];
+    const list = matcher.lookup[keyOf(word)] || [];
     for (const it of list) {
-      if (it.base.length > CASE_SENSITIVE_MAX || it.t === word) return it.id;
+      if (it.base.length > CASE_SENSITIVE_MAX || it.t.replace(/’/g, "'") === word.replace(/’/g, "'")) return it.id;
     }
     return null;
   }

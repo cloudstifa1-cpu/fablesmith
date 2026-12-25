@@ -15,6 +15,8 @@
       let t = xesc(r.t);
       if (/\[DESCRIBE/.test(r.t)) t = '<span class="todo">' + t + '</span>';
       if (r.i) t = '<i>' + t + '</i>';
+      if (r.u) t = '<u>' + t + '</u>';
+      if (r.s) t = '<s>' + t + '</s>';
       return r.b ? '<b>' + t + '</b>' : t;
     }).join('');
   }
@@ -29,10 +31,19 @@
     // Footnotes: [^text] becomes a numbered link to a note at the end of the chapter (pop-up notes in most readers).
     const fx = [];
     body = String(body || '').replace(Fmt.FN_RE, (m, t) => { fx.push(t.trim()); return '\uE000' + fx.length + '\uE001'; });
-    let html = '', first = true, opening = true;
+    let html = '', first = true, opening = true, rows = null;
+    const endTable = () => { if (rows) html += '</table>\n'; rows = null; };
     for (const b of Fmt.parse(body)) {
+      if (b.kind !== 'row' || b.first) endTable();
+      if (b.kind === 'row') {
+        if (!rows) { rows = true; html += '<table class="tb">\n'; }
+        const cell = b.head ? 'th' : 'td';
+        html += '<tr>' + Array.from({ length: b.group.cols }, (_, i) => '<' + cell + '>' + inline(b.cells[i] || '') + '</' + cell + '>').join('') + '</tr>\n';
+        first = true; opening = false; continue;
+      }
       if (b.kind === 'h1') html += '<h2>' + inline(b.text) + '</h2>\n';
       else if (b.kind === 'h2') html += '<h3>' + inline(b.text) + '</h3>\n';
+      else if (b.kind === 'center') html += '<p class="ctr">' + inline(b.text) + '</p>\n';
       else if (b.kind === 'quote') html += '<blockquote><p>' + inline(b.text) + '</p></blockquote>\n';
       else if (b.kind === 'pic') {
         const href = picRef(b.name);
@@ -54,6 +65,7 @@
       first = b.kind !== 'p' && b.kind !== 'item' && b.kind !== 'quote';
       opening = false;
     }
+    endTable();
     html = html.replace(/\uE000(\d+)\uE001/g, (m, n) => '<a epub:type="noteref" class="noteref" href="#fn-' + n + '" id="fnref-' + n + '"><sup>' + n + '</sup></a>');
     if (fx.length) html += '<section class="notes" epub:type="footnotes"><h2>Notes</h2>\n' + fx.map((t, i) => '<aside epub:type="footnote" id="fn-' + (i + 1) + '"><p><a href="#fnref-' + (i + 1) + '">' + (i + 1) + '.</a> ' + inline(t) + '</p></aside>').join('\n') + '</section>\n';
     return wrap('<section epub:type="chapter" class="t-' + d.theme + '"><h1>' + (d.label ? '<span class="chlabel">' + xesc(d.label) + '</span>' : '') + xesc(title) + '</h1>\n' + html + '</section>');
@@ -64,6 +76,7 @@
     'h2 { font-size: 1.15em; margin: 1.5em 0 .5em; } h3 { font-size: 1em; font-style: italic; margin: 1.2em 0 .4em; }\n' +
     'p { margin: 0; text-indent: 1.5em; text-align: justify; } p.first, p.li, p.break { text-indent: 0; }\n' +
     'p.break { text-align: center; margin: 1em 0; } p.li { margin-left: 1.5em; } p.lv1 { margin-left: 3em; } p.lv2 { margin-left: 4.5em; }\n' +
+    'p.ctr { text-align: center; text-indent: 0; } table.tb { border-collapse: collapse; width: 100%; margin: 1em 0; } table.tb td, table.tb th { border: 1px solid; padding: .3em .5em; text-align: left; vertical-align: top; }\n' +
     'blockquote { margin: 1em 2em; font-style: italic; } blockquote p { text-indent: 0; }\n' +
     '.todo { color: #8a6514; } .title { text-align: center; margin-top: 30%; } .title h1 { page-break-before: auto; font-size: 2em; } .title p { text-align: center; text-indent: 0; }\n' +
     '.subtitle { font-style: italic; } .author { margin-top: 2em; } .front p { text-indent: 0; text-align: center; }\n' +
@@ -167,16 +180,16 @@
       entries.set(name, { method, csize, local });
       p += 46 + nlen + xlen + clen;
     }
-    async function read(name) {
+    async function raw(name) {
       const e = entries.get(name);
       if (!e) return null;
       const start = e.local + 30 + dv.getUint16(e.local + 26, true) + dv.getUint16(e.local + 28, true);
       const data = bytes.subarray(start, start + e.csize);
-      if (e.method === 0) return new TextDecoder().decode(data);
-      const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
-      return await new Response(stream).text();
+      if (e.method === 0) return data;
+      return new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
     }
-    return { names: [...entries.keys()], read };
+    const read = async (name) => { const d = await raw(name); return d && new TextDecoder().decode(d); };
+    return { names: [...entries.keys()], read, bytes: raw };
   }
 
   // ---------- Documents in ----------
@@ -193,7 +206,7 @@
       else if (!markdown && CH_LINE.test(line) && line.trim().length < 60) title = line.trim();
       if (title != null) { cur = { title, lines: [] }; chapters.push(cur); continue; }
       if (markdown) {
-        line = line.replace(/^##\s+/, '# ').replace(/^###+\s+/, '## ').replace(/(^|[^*])\*(?!\*)([^*\n]+)\*(?!\*)/g, '$1_$2_');
+        line = line.replace(/^##\s+/, '# ').replace(/^###+\s+/, '## ').replace(/(^|[^\w])__(?=\S)(.+?)__(?=[^\w]|$)/g, '$1**$2**').replace(/(^|[^*])\*(?!\*)([^*\n]+)\*(?!\*)/g, '$1_$2_');
       }
       if (!cur) { cur = { title: '', lines: [] }; chapters.push(cur); }
       cur.lines.push(line);
@@ -202,7 +215,9 @@
       .filter((c) => c.title || c.body);
   }
 
-  // Word: Heading 1 starts a chapter; Heading 2/3 become headings; lists, bold and italic are kept.
+  // Word: Heading 1 starts a chapter; Heading 2/3 become headings; lists, tables, pictures, footnotes,
+  // centering, bold, italic, underline and strikethrough are kept. `missed` names what couldn't come along.
+  // Pictures: { key, caption, bytes, type } with a [PICTURE: key] line in the text; the app names and stores them.
   async function fromDocx(bytes) {
     const z = await unzip(bytes);
     const xml = await z.read('word/document.xml');
@@ -224,74 +239,175 @@
         if (text) comments.set(attr(c, 'id'), { author: attr(c, 'author') || 'Editor', note: text, at: isNaN(when) ? Date.now() : when });
       }
     }
+    const missed = new Set(), pictures = [];
+    const parseXml = async (name) => { const t = await z.read(name); return t ? new DOMParser().parseFromString(t, 'application/xml') : null; };
+    const rels = new Map();
+    const rd = await parseXml('word/_rels/document.xml.rels');
+    if (rd) for (const x of rd.getElementsByTagName('Relationship')) rels.set(x.getAttribute('Id'), x.getAttribute('Target'));
+    // Footnotes and endnotes: id -> words.
+    const noteTexts = { footnote: new Map(), endnote: new Map() };
+    for (const kind of ['footnote', 'endnote']) {
+      const nd = await parseXml('word/' + kind + 's.xml');
+      if (nd) for (const f of nd.getElementsByTagNameNS(W, kind)) {
+        if (/separator/i.test(attr(f, 'type') || '')) continue;
+        const t = Array.from(f.getElementsByTagNameNS(W, 't')).map((x) => x.textContent).join('').replace(/\s+/g, ' ').trim();
+        if (t) noteTexts[kind].set(attr(f, 'id'), t.replace(/\]/g, ')'));
+      }
+    }
+    // Lists: which ones are numbered, and with what (1. a. A. i.).
+    const listFmt = new Map(), counts = new Map();
+    const nx = await parseXml('word/numbering.xml');
+    if (nx) {
+      const abs = new Map();
+      for (const a of nx.getElementsByTagNameNS(W, 'abstractNum')) {
+        const lv = new Map();
+        for (const l of a.getElementsByTagNameNS(W, 'lvl')) lv.set(attr(l, 'ilvl') || '0', [attr(l.getElementsByTagNameNS(W, 'numFmt')[0], 'val') || 'bullet', parseInt(attr(l.getElementsByTagNameNS(W, 'start')[0], 'val') || '1', 10)]);
+        abs.set(attr(a, 'abstractNumId'), lv);
+      }
+      for (const x of nx.getElementsByTagNameNS(W, 'num')) listFmt.set(attr(x, 'numId'), abs.get(attr(x.getElementsByTagNameNS(W, 'abstractNumId')[0], 'val')) || new Map());
+    }
+    function listMark(numPr) {
+      const id = attr(numPr && numPr.getElementsByTagNameNS(W, 'numId')[0], 'val'), lv = attr(numPr && numPr.getElementsByTagNameNS(W, 'ilvl')[0], 'val') || '0';
+      const [fmt, start] = (listFmt.get(id) && listFmt.get(id).get(lv)) || ['bullet', 1];
+      const pad = '  '.repeat(Math.min(4, +lv || 0));
+      for (const k of counts.keys()) { const [a, b] = k.split(':'); if (a === id && +b > +lv) counts.delete(k); } // a deeper list starts over
+      if (fmt === 'bullet' || fmt === 'none') return pad + '• ';
+      const key = id + ':' + lv, n = counts.has(key) ? counts.get(key) + 1 : start;
+      counts.set(key, n);
+      return pad + (/Letter$/.test(fmt) && n <= 26 ? String.fromCharCode((/^upper/.test(fmt) ? 64 : 96) + n) : n) + '. ';
+    }
+    const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+    const localAll = (el, name) => Array.from(el.getElementsByTagName('*')).filter((x) => x.localName === name);
+    // A picture in a paragraph -> its [PICTURE: ] line. Ones Fablesmith wrote carry their own line.
+    const picLines = [];
+    function picture(el) {
+      const pr = localAll(el, 'docPr')[0], own = pr && pr.getAttribute('title');
+      if (own && Fmt.PIC_RE.test(own)) { if (picLines[picLines.length - 1] !== own) picLines.push(own); return; }
+      const blip = localAll(el, 'blip')[0] || localAll(el, 'imagedata')[0];
+      if (!blip) { missed.add(localAll(el, 'chart').length ? 'charts' : 'drawings and shapes'); return; }
+      const target = rels.get(blip.getAttributeNS(REL, 'embed') || blip.getAttributeNS(REL, 'id'));
+      const ext = (/\.(png|jpe?g|gif|webp|bmp)$/i.exec(target || '') || [])[1];
+      if (!ext) { missed.add('pictures in a format browsers can\'t show'); return; }
+      const key = '@@pic' + (pictures.length + 1) + '@';
+      pictures.push({ key, path: target.startsWith('/') ? target.slice(1) : 'word/' + target.replace(/^\.\//, ''), type: 'image/' + ext.toLowerCase().replace('jpg', 'jpeg') });
+      picLines.push('[PICTURE: ' + key + ']');
+    }
     const open = new Map(); // comment id -> { text, para } while its range is open
     const done = [];        // { id, text, chapter }
     let changes = 0, paraNo = 0;
-    const runText = (r, mode) => {
-      const rPr = r.getElementsByTagNameNS(W, 'rPr')[0];
-      const on = (tag) => { const e = rPr && rPr.getElementsByTagNameNS(W, tag)[0]; return !!e && attr(e, 'val') !== '0' && attr(e, 'val') !== 'false'; };
+    const runSeg = (r, mode) => {
+      const rPr = Array.from(r.childNodes).find((x) => x.localName === 'rPr');
+      const on = (tag) => { const e = rPr && rPr.getElementsByTagNameNS(W, tag)[0]; const v = e && attr(e, 'val'); return !!e && v !== '0' && v !== 'false' && v !== 'none'; };
       let t = '';
       for (const k of r.childNodes) {
-        if (k.localName === 't' || (k.localName === 'delText' && mode === 'del')) t += k.textContent;
-        else if (k.localName === 'tab') t += '\t';
-        else if (k.localName === 'br' || k.localName === 'cr') t += ' ';
+        const n = k.localName;
+        if (n === 't' || (n === 'delText' && mode === 'del')) t += k.textContent;
+        else if (n === 'tab') t += '\t';
+        else if (n === 'noBreakHyphen') t += '-';
+        else if (n === 'br' || n === 'cr') t += ' ';
+        else if (n === 'footnoteReference' || n === 'endnoteReference') { const f = noteTexts[n.replace('Reference', '')].get(attr(k, 'id')); if (f) t += '[^' + f + ']'; }
+        else if (n === 'drawing' || n === 'pict' || n === 'object') { if (localAll(k, 'txbxContent').length) missed.add('text boxes'); else picture(k); }
+        else if (n === 'AlternateContent') { if (localAll(k, 'txbxContent').length) missed.add('text boxes'); else picture(k); }
       }
-      if (!t) return '';
-      if (t.trim() && on('b')) t = t.replace(/^(\s*)(.*?)(\s*)$/, '$1**$2**$3');
-      else if (t.trim() && on('i')) t = t.replace(/^(\s*)(.*?)(\s*)$/, '$1_$2_$3');
-      if (mode === 'ins') t = '{++' + t + '++}';
-      else if (mode === 'del') t = '{--' + t + '--}';
-      return t;
+      return t ? { t, b: on('b'), i: on('i'), u: on('u'), s: on('strike') || on('dstrike'), ins: mode === 'ins', del: mode === 'del' } : null;
     };
     const walk = (node, mode, add) => {
       for (const k of node.childNodes) {
         if (k.nodeType !== 1) continue;
         const n = k.localName;
         if (n === 'pPr' || n === 'rPr') continue;
-        if (n === 'r') { const t = runText(k, mode); if (t) add(t); }
+        if (n === 'r') { const g = runSeg(k, mode); if (g) add(g); }
+        else if (n === 'hyperlink') walk(k, mode, (g) => add(Object.assign(g, { u: false }))); // a link's own underline isn't the writer's
+        else if (n === 'oMath' || n === 'oMathPara') missed.add('equations');
         else if (n === 'ins' || n === 'moveTo') walk(k, 'ins', add);
         else if (n === 'del' || n === 'moveFrom') walk(k, 'del', add);
-        else if (n === 'commentRangeStart') open.set(attr(k, 'id'), { text: '', para: paraNo });
-        else if (n === 'commentRangeEnd') { const o = open.get(attr(k, 'id')); if (o) { done.push({ id: attr(k, 'id'), text: o.text, chapter: cur }); open.delete(attr(k, 'id')); } }
+        else if (n === 'commentRangeStart') open.set(attr(k, 'id'), { segs: [], para: paraNo });
+        else if (n === 'commentRangeEnd') { const o = open.get(attr(k, 'id')); if (o) { done.push({ id: attr(k, 'id'), text: Fmt.marked(o.segs), chapter: cur }); open.delete(attr(k, 'id')); } }
         else walk(k, mode, add);
       }
     };
-    const tidy = (s) => s.replace(/\*\*\*\*/g, '').replace(/\+\+\}\{\+\+/g, '').replace(/--\}\{--/g, '');
-    const paras = Array.from(doc.getElementsByTagNameNS(W, 'p')).filter((p) => !p.parentNode || p.parentNode.localName !== 'txbxContent');
-    for (const p of paras) {
-      paraNo++;
-      const pPr = p.getElementsByTagNameNS(W, 'pPr')[0];
-      const style = (attr(pPr && pPr.getElementsByTagNameNS(W, 'pStyle')[0], 'val') || '').toLowerCase();
-      const isList = (pPr && pPr.getElementsByTagNameNS(W, 'numPr').length > 0) || /^list/.test(style);
-      let text = '';
+    const plainTitle = (t) => Fmt.runs(Fmt.accept(t)).map((x) => x.t).join('').replace(/\[\^[^\]]*\]/g, '').trim();
+    const words = (p) => {
+      const segs = [];
       // A comment's words: kept from the paragraph it starts in.
-      walk(p, null, (t) => { text += t; for (const o of open.values()) if (o.para === paraNo) o.text += t; });
+      walk(p, null, (g) => { segs.push(g); for (const o of open.values()) if (o.para === paraNo) o.segs.push(Object.assign({}, g)); });
+      return Fmt.marked(segs);
+    };
+    const within = (el, name) => { for (let n = el.parentNode; n && n.nodeType === 1; n = n.parentNode) if (n.localName === name) return n; return null; };
+    const chapter = () => { if (!cur) { cur = { title: '', lines: [] }; chapters.push(cur); } for (const d of done) if (d.chapter == null) d.chapter = cur; return cur; };
+    const takePics = () => { for (const l of picLines.splice(0)) { const L = chapter().lines; if (L[L.length - 1] !== l) L.push(l); } };
+    const kidsOf = (el, name) => Array.from(el.childNodes).flatMap((x) => (x.localName === name ? [x] : /^(sdt|sdtContent|customXml)$/.test(x.localName) ? kidsOf(x, name) : []));
+    function table(tbl) {
+      const rows = kidsOf(tbl, 'tr').map((tr) => {
+        const cells = [];
+        for (const tc of kidsOf(tr, 'tc')) {
+          const pr = kidsOf(tc, 'tcPr')[0], vm = pr && pr.getElementsByTagNameNS(W, 'vMerge')[0];
+          const text = Array.from(tc.getElementsByTagNameNS(W, 'p')).map((p) => { paraNo++; const t = words(p); changes += (t.match(/\{\+\+|\{--/g) || []).length; return t.trim(); }).filter(Boolean).join(' ');
+          cells.push(vm && attr(vm, 'val') !== 'restart' ? '' : text);
+          for (let k = parseInt(attr(pr && pr.getElementsByTagNameNS(W, 'gridSpan')[0], 'val') || '1', 10); k > 1; k--) cells.push('');
+        }
+        return cells;
+      }).filter((c) => c.length);
+      if (!rows.length) return;
+      const L = chapter().lines;
+      if (Math.max(...rows.map((c) => c.length)) < 2) L.push(...rows.map((c) => c[0]).filter(Boolean));
+      else {
+        const first = kidsOf(tbl, 'tr')[0], head = !!first.getElementsByTagNameNS(W, 'tblHeader').length;
+        if (head) rows[0] = rows[0].map((c) => c.replace(/^\*\*(.*)\*\*$/, '$1')); // a heading row is bold already
+        if (Fmt.isRow(L[L.length - 1] || '')) L.push('');
+        L.push(...Fmt.tableLines(rows, head).split('\n'), '');
+      }
+      takePics();
+    }
+    const items = Array.from(doc.getElementsByTagName('*')).filter((x) => x.namespaceURI === W && (x.localName === 'p' || x.localName === 'tbl') && !within(x, 'tbl') && !within(x, 'txbxContent'));
+    for (const p of items) {
+      if (p.localName === 'tbl') { table(p); continue; }
+      paraNo++;
+      const pPr = kidsOf(p, 'pPr')[0];
+      const style = (attr(pPr && pPr.getElementsByTagNameNS(W, 'pStyle')[0], 'val') || '').toLowerCase();
+      const numPr = pPr && pPr.getElementsByTagNameNS(W, 'numPr')[0];
+      const isList = !!numPr || /^list/.test(style);
+      const centered = attr(pPr && pPr.getElementsByTagNameNS(W, 'jc')[0], 'val') === 'center';
+      let text = words(p);
       changes += (text.match(/\{\+\+|\{--/g) || []).length;
-      text = tidy(text);
-      if (style === 'title' && !titleOf) { titleOf = Fmt.accept(text).replace(/\*\*|_/g, '').trim(); continue; }
-      if (/^heading1$|^heading 1$|^h1$/.test(style)) { cur = { title: Fmt.accept(text).replace(/\*\*|_/g, '').trim(), lines: [] }; chapters.push(cur); for (const d of done) if (d.chapter == null) d.chapter = cur; continue; }
-      if (!cur) { cur = { title: '', lines: [] }; chapters.push(cur); }
-      for (const d of done) if (d.chapter == null) d.chapter = cur;
+      if (style === 'title' && !titleOf) { titleOf = plainTitle(text); continue; }
+      if (/^heading1$|^heading 1$|^h1$/.test(style)) { cur = { title: plainTitle(text), lines: [] }; chapters.push(cur); for (const d of done) if (d.chapter == null) d.chapter = cur; takePics(); continue; }
+      chapter();
+      const hadPic = picLines.length;
+      takePics();
+      if (hadPic && !text.trim()) continue;
+      const last = cur.lines[cur.lines.length - 1] || '';
+      if (style === 'caption' && Fmt.PIC_RE.test(last)) { // the words under a picture
+        const b = Fmt.parse(last)[0];
+        if (!b.caption && text.trim()) cur.lines[cur.lines.length - 1] = Fmt.picLine(b.name, plainTitle(text), b.size, b.over);
+        continue;
+      }
+      const own = isList && !numPr && /^\s*([•◦▪–➤✓☐☑]|\w{1,3}[.)])\t(.*)$/.exec(text); // a list item Fablesmith wrote: its mark, a tab, the words
       if (/^heading2$/.test(style)) text = '# ' + text.trim();
       else if (/^heading[3-6]$/.test(style)) text = '## ' + text.trim();
-      else if (isList && text.trim()) text = '• ' + text.trim().replace(/^[•\-–]\s*/, '');
+      else if (own) text = '  '.repeat(Math.max(0, Math.min(4, Math.round((parseInt(attr(pPr.getElementsByTagNameNS(W, 'ind')[0], 'left') || '720', 10) - 720) / 360)))) + own[1] + ' ' + own[2].trim();
+      else if (isList && text.trim()) text = listMark(numPr) + text.trim().replace(/^[•\-–]\s*/, '');
+      else if (style === 'quote' && text.trim()) text = '> ' + text.trim();
+      else if (centered && text.trim() && !/^\s*(\*\s*\*\s*\*|#|-{3,})\s*$/.test(text)) text = '>< ' + text.trim();
       cur.lines.push(text.replace(/^\t+/, ''));
       // A comment on just a point (no words) goes on that whole paragraph.
       for (const d of done) if (!d.para && d.chapter === cur) { d.para = text; }
     }
+    if (doc.getElementsByTagNameNS(W, 'txbxContent').length) missed.add('text boxes');
+    for (const x of pictures) { x.bytes = await z.bytes(x.path); if (!x.bytes) missed.add('some pictures'); }
     const out = chapters.map((c) => {
       const body = c.lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
       const notes = [];
       for (const d of done) {
         const cm = comments.get(d.id);
         if (!cm || d.chapter !== c) continue;
-        let anchor = tidy(d.text).trim();
-        if (!anchor || body.indexOf(anchor) < 0) anchor = String(d.para || '').replace(/^(#{1,2}\s+|•\s+)/, '').trim();
+        let anchor = d.text.trim();
+        if (!anchor || body.indexOf(anchor) < 0) anchor = String(d.para || '').replace(/^(#{1,2}\s+|•\s+|>[<]?\s+)/, '').trim();
         notes.push({ id: Math.random().toString(36).slice(2) + Date.now().toString(36), text: anchor, note: cm.note, author: cm.author, at: cm.at });
       }
       return { title: c.title, body, notes };
     }).filter((c) => c.title || c.body);
-    return { title: titleOf, chapters: out, review: { changes, comments: done.filter((d) => comments.has(d.id)).length } };
+    return { title: titleOf, chapters: out, review: { changes, comments: done.filter((d) => comments.has(d.id)).length }, pictures: pictures.filter((x) => x.bytes), missed: Array.from(missed) };
   }
 
   // ePub: chapters in reading order; headings, lists, quotes, bold and italic are kept.

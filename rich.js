@@ -1,6 +1,6 @@
 // Show formatting: a page that shows bold as bold, italics as italics, headings as headings and
 // quotes as quotes, the way Word does, while the chapter is still saved as plain text with marks
-// (**bold**, _italic_, # Heading, ## Subheading, > quote). The marks are hidden, not removed.
+// (**bold**, _italic_, __underline__, ~~crossed out~~, >< centered, | table | row |, # Heading, ## Subheading, > quote). The marks are hidden, not removed.
 //
 // RichText.create(attrs) returns a contenteditable element that behaves like a <textarea> for the
 // rest of the app: value, selectionStart, selectionEnd, setSelectionRange, setRangeText, focus.
@@ -14,9 +14,9 @@
   'use strict';
 
   const BREAK = /^\s*(\*\s*\*\s*\*|-{3,})\s*$/;
-  const INLINE = /\*\*(?=\S)(.+?)\*\*|(^|[^\w])_(?=\S)(.+?)_(?=[^\w]|$)/g;
-  const MARK = { B: 2, I: 1 };
-  const MARKTXT = { B: '**', I: '_' };
+  const MARK = { B: 2, I: 1, U: 2, S: 2 };
+  const MARKTXT = { B: '**', I: '_', U: '__', S: '~~' };
+  const TAGOF = { '**': 'b', _: 'i', __: 'u', '~~': 's' };
 
   const supported = () => !!(self.CSS && CSS.highlights && self.Highlight);
 
@@ -27,6 +27,8 @@
     let m;
     if ((m = /^## /.exec(line))) return { kind: 'h2', pre: m[0] };
     if ((m = /^# /.exec(line))) return { kind: 'h1', pre: m[0] };
+    if (self.Fmt && Fmt.isRow(line)) return { kind: 'row', pre: '' };
+    if ((m = /^>< ?/.exec(line))) return { kind: 'center', pre: m[0] };
     if ((m = /^> ?/.exec(line))) return { kind: 'quote', pre: m[0] };
     if (/^( *)([•◦▪–➤✓☐☑]|[-*]|\d{1,3}[.)]|[a-zA-Z][.)]) +/.test(line)) return { kind: 'li', pre: '' };
     return { kind: 'p', pre: '' };
@@ -36,30 +38,19 @@
   function closesAt(v, p) {
     const ls = v.lastIndexOf('\n', p - 1) + 1;
     let le = v.indexOf('\n', ls); if (le < 0) le = v.length;
-    const line = v.slice(ls, le), re = new RegExp(INLINE.source, 'g');
-    let m;
-    while ((m = re.exec(line))) if (ls + m.index + m[0].length === p) return m[1] != null ? '**' : '_';
-    return '';
+    const x = Fmt.spans(v.slice(ls, le)).find((x) => ls + x.e === p);
+    return x ? x.mk : '';
   }
 
-  // Inline text -> DOM nodes (bold and italic, one inside the other at most once).
+  // Inline text -> DOM nodes (bold, italic, underline and crossed out, one inside the other).
   function inline(text, parent, depth) {
     if (!text) return;
-    if (depth > 1) { parent.append(text); return; }
-    const re = new RegExp(INLINE.source, 'g');
-    let last = 0, m;
-    while ((m = re.exec(text))) {
-      if (m[1] != null) {
-        if (m.index > last) parent.append(text.slice(last, m.index));
-        const b = document.createElement('b'); inline(m[1], b, depth + 1); parent.append(b);
-        last = m.index + m[0].length;
-      } else {
-        const at = m.index + m[2].length;
-        if (at > last) parent.append(text.slice(last, at));
-        const i = document.createElement('i'); inline(m[3], i, depth + 1); parent.append(i);
-        last = at + m[3].length + 2;
-        re.lastIndex = last;
-      }
+    if (depth > 3) { parent.append(text); return; }
+    let last = 0;
+    for (const x of Fmt.spans(text)) {
+      if (x.s > last) parent.append(text.slice(last, x.s));
+      const n = document.createElement(TAGOF[x.mk]); inline(text.slice(x.is, x.ie), n, depth + 1); parent.append(n);
+      last = x.e;
     }
     if (last < text.length) parent.append(text.slice(last));
   }
@@ -105,6 +96,7 @@
     const el = document.createElement('div');
     el.className = 'rb rb-' + k.kind;
     if (k.pre) el.dataset.pre = k.pre;
+    if (k.kind === 'row' && !/[^|\s:-]/.test(line)) el.className += ' rb-rowline'; // the line under a heading row
     if (k.kind === 'li') { const sp = /^ */.exec(line)[0].length; if (sp) el.style.paddingLeft = (sp * 0.5) + 'em'; }
     const body = line.slice(k.pre.length);
     if (k.kind === 'raw' || k.kind === 'brk') { if (body) el.append(body); } else inline(body, el, 0);
@@ -165,6 +157,81 @@
     if (res) return res;
     if (lastText) return [lastText, lastText.data.length];
     return [b, 0];
+  }
+
+  // Copied formatting (HTML from Word, Google Docs, a web page) -> our plain text with marks, one line
+  // for each paragraph. { text, pictures: true when a picture had to be left out }
+  const BLOCKS = /^(P|DIV|H[1-6]|LI|UL|OL|BLOCKQUOTE|TABLE|TBODY|THEAD|TFOOT|TR|SECTION|ARTICLE|HEADER|FOOTER|PRE|DL|DT|DD|FIGURE|FIGCAPTION|MAIN|ASIDE|ADDRESS|HR|CENTER)$/;
+  function fromHtml(html) {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const lines = [];
+    let segs = [], pre = '', pictures = false;
+    const end = (force) => {
+      const raw = Fmt.marked(segs).replace(/[ \t\u00a0]+/g, ' ').trim();
+      if (raw) lines.push(pre + raw); else if (force || segs.some((x) => /\u00a0/.test(x.t))) lines.push('');
+      segs = [];
+    };
+    const look = (el, on) => {
+      const n = el.nodeName, st = el.style, o = Object.assign({}, on);
+      if (n === 'B' || n === 'STRONG') o.b = true;
+      if (n === 'I' || n === 'EM' || n === 'CITE') o.i = true;
+      if (n === 'U' || n === 'INS') o.u = true;
+      if (n === 'S' || n === 'STRIKE' || n === 'DEL') o.s = true;
+      if (st.fontWeight) o.b = st.fontWeight === 'bold' || st.fontWeight === 'bolder' || +st.fontWeight >= 600;
+      if (st.fontStyle) o.i = /italic|oblique/.test(st.fontStyle);
+      const deco = (st.textDecorationLine || '') + ' ' + (st.textDecoration || '');
+      if (/underline/.test(deco) && n !== 'A') o.u = true;
+      if (/line-through/.test(deco)) o.s = true;
+      if (/^pre/.test(st.whiteSpace) || n === 'PRE') o.pre = true;
+      if (n === 'A') o.link = true;
+      if (o.link) o.u = false;
+      return o;
+    };
+    const cellText = (td) => { const keep = [segs, lines.length, pre]; segs = []; pre = ''; walkKids(td, {}, 0); end(); const out = lines.splice(keep[1]).filter(Boolean).join(' '); segs = keep[0]; pre = keep[2]; return out; };
+    function walkKids(el, on, deep) { for (const k of Array.from(el.childNodes)) walk(k, on, deep); }
+    function walk(x, on, deep) {
+      if (x.nodeType === 3) {
+        const parts = on.pre ? x.data.replace(/\r\n?/g, '\n').split('\n') : [x.data.replace(/[ \t\r\n\f]+/g, ' ')];
+        parts.forEach((t, i) => { if (i) end(true); if (t && (t !== ' ' || segs.length)) segs.push(Object.assign({}, on, { t })); });
+        return;
+      }
+      if (x.nodeType !== 1) return;
+      const n = x.nodeName;
+      if (/^(STYLE|SCRIPT|HEAD|TITLE|META|LINK|TEMPLATE|XML)$/.test(n) || /^O:P$/i.test(n) && !x.textContent.replace(/\s/g, '')) { if (/^O:P$/i.test(n) && /\u00a0/.test(x.textContent)) segs.push({ t: '\u00a0' }); return; }
+      if (/mso-list:\s*Ignore/i.test(x.getAttribute('style') || '')) return; // Word's own bullet or number, handled below
+      if (n === 'IMG') { if (!x.closest('.rb-pic')) pictures = true; return; }
+      if (n === 'BR') { end(true); return; }
+      const st = look(x, on);
+      if (!BLOCKS.test(n)) { walkKids(x, st, deep); return; }
+      if (segs.length) end();
+      if (n === 'HR') { lines.push('* * *'); return; }
+      if (n === 'TABLE') {
+        const rows = Array.from(x.rows).map((tr) => Array.from(tr.cells).map(cellText));
+        if (rows.some((r) => r.length > 1)) lines.push(...Fmt.tableLines(rows, !!x.querySelector('thead th, tr:first-child th')).split('\n'));
+        else rows.forEach((r) => lines.push(r[0] || ''));
+        return;
+      }
+      const was = pre, cls = x.className || '';
+      const kid = x.parentNode;
+      if (x.dataset.pre) pre = x.dataset.pre; // copied from Fablesmith itself
+      else if (n === 'H1') { pre = '# '; st.b = false; }
+      else if (/^H[2-6]$/.test(n)) { pre = '## '; st.b = false; }
+      else if (n === 'BLOCKQUOTE') pre = '> ';
+      else if (n === 'LI') {
+        const num = kid && kid.nodeName === 'OL';
+        pre = '  '.repeat(Math.max(0, deep - 1)) + (num ? (Array.from(kid.children).filter((c) => c.nodeName === 'LI').indexOf(x) + (+kid.getAttribute('start') || 1)) + '. ' : '• ');
+      } else if (/MsoListParagraph/.test(cls) || /mso-list:\s*l\d/i.test(x.getAttribute('style') || '')) {
+        const mark = Array.from(x.querySelectorAll('span')).find((q) => /mso-list:\s*Ignore/i.test(q.getAttribute('style') || ''));
+        const num = mark && /(\d{1,3}|[a-zA-Z])[.)]/.exec(mark.textContent), lv = /level(\d)/.exec(x.getAttribute('style') || '');
+        pre = '  '.repeat(lv ? lv[1] - 1 : 0) + (num ? num[0] + ' ' : '• ');
+      } else if (!pre && (x.style.textAlign === 'center' || x.align === 'center' || n === 'CENTER')) pre = '>< ';
+      walkKids(x, st, deep + (n === 'UL' || n === 'OL' ? 1 : 0));
+      if (segs.length) end();
+      pre = was;
+    }
+    walkKids(doc.body, {}, 0);
+    end();
+    return { text: lines.join('\n').replace(/\n{3,}/g, '\n\n').replace(/^\n+|\n+$/g, ''), pictures };
   }
 
   function create(attrs) {
@@ -306,7 +373,7 @@
       if (!b) return;
       // Just typed the closing ** or _: wait for the next letter, so it doesn't land inside the bold.
       const c0 = readSel();
-      if (c0 && c0.s === c0.e) { const v = getValue(); if (v.slice(c0.s - 2, c0.s) === '**' || v[c0.s - 1] === '_') return; }
+      if (c0 && c0.s === c0.e) { const v = getValue(); if (/\*\*$|_$|~~$/.test(v.slice(Math.max(0, c0.s - 2), c0.s))) return; }
       const fresh = block(serBlock(b));
       if (fresh.className === b.className && fresh.innerHTML === b.innerHTML && (fresh.dataset.pre || '') === (b.dataset.pre || '')) return;
       const c = readSel() || current();
@@ -321,14 +388,17 @@
       if (t === 'historyUndo' || t === 'historyRedo') return; // handled by the app's own history
       if (/^format/.test(t)) {
         e.preventDefault();
-        const mk = t === 'formatBold' ? '**' : t === 'formatItalic' ? '_' : null;
+        const mk = { formatBold: '**', formatItalic: '_', formatUnderline: '__', formatStrikeThrough: '~~' }[t];
         if (!mk) return;
         const c = current();
-        const v = getValue();
-        const sel = v.slice(c.s, c.e);
-        if (sel.startsWith(mk) && sel.endsWith(mk) && sel.length >= mk.length * 2) { root.setRangeText(sel.slice(mk.length, sel.length - mk.length), c.s, c.e, 'select'); }
-        else if (v.slice(c.s - mk.length, c.s) === mk && v.slice(c.e, c.e + mk.length) === mk) { root.setRangeText(sel, c.s - mk.length, c.e + mk.length, 'select'); }
-        else { root.setRangeText(mk + sel + mk, c.s, c.e, 'end'); if (!sel) setSel(c.s + mk.length, c.s + mk.length); else setSel(c.s + mk.length, c.e + mk.length); }
+        if (c.s === c.e) { root.setRangeText(mk + mk, c.s, c.e, 'end'); setSel(c.s + mk.length, c.s + mk.length); }
+        else {
+          const v = getValue(), r = Fmt.toggle(v, c.s, c.e, mk);
+          let p = 0, q = 0;
+          while (p < v.length && v[p] === r.v[p]) p++;
+          while (q < Math.min(v.length, r.v.length) - p && v[v.length - 1 - q] === r.v[r.v.length - 1 - q]) q++;
+          root.setRangeText(r.v.slice(p, r.v.length - q), p, v.length - q, 'end'); setSel(r.s, r.e);
+        }
         fire(t);
         return;
       }
@@ -346,11 +416,8 @@
         else if (s === en) {
           // Inside bold or italics: end them on this line and start them again on the next.
           let le = v.indexOf('\n', ls); if (le < 0) le = v.length;
-          const line = v.slice(ls, le), rel = s - ls, re = new RegExp(INLINE.source, 'g');
-          let m;
-          while ((m = re.exec(line))) {
-            const mk = m[1] != null ? '**' : '_';
-            const ms = m[1] != null ? m.index : m.index + m[2].length, me = m.index + m[0].length;
+          const line = v.slice(ls, le), rel = s - ls;
+          for (const { mk, s: ms, e: me } of Fmt.spans(line)) {
             const cs = ms + mk.length, ce = me - mk.length;
             if (rel < cs || rel > ce) continue;
             if (rel === ce) s = en = ls + me;
@@ -359,6 +426,8 @@
             break;
           }
         }
+      } else if (t === 'insertText' && e.data && e.data.indexOf('\n') >= 0) {
+        text = e.data.replace(/\r\n?/g, '\n'); // a phone keyboard's clipboard
       } else if (t === 'insertFromPaste' || t === 'insertFromDrop' || t === 'insertReplacementText' && multi) {
         const dt = e.dataTransfer;
         text = (dt && dt.getData('text/plain')) || e.data || '';
@@ -383,6 +452,24 @@
       fire(t, text || null);
     };
     document.addEventListener('beforeinput', onBefore);
+    // Pasting: read the clipboard here (browsers hand it over differently, and some join the paragraphs),
+    // turn Word's and Google Docs' formatting into marks, and send it on as one change.
+    root.addEventListener('paste', (e) => {
+      const cd = e.clipboardData;
+      if (!cd) return;
+      const html = cd.getData('text/html'), plain = cd.getData('text/plain').replace(/\r\n?/g, '\n');
+      const from = html ? fromHtml(html) : { text: '', pictures: false };
+      let text = from.text || plain;
+      const picture = from.pictures || (!text && Array.from(cd.items || []).some((x) => /^image\//.test(x.type)));
+      if (!text && !picture) return;
+      e.preventDefault();
+      if (picture && self.FableUI) FableUI.toast('Pictures don\'t come in by pasting. Use Format → Picture to put one in.');
+      if (!text) return;
+      // Into the middle of a line: the first pasted line joins it, so it can't also be a heading.
+      const c = readSel() || current();
+      if (c.s > 0 && getValue()[c.s - 1] !== '\n') text = text.replace(/^(#{1,2} |>< |> )/, '');
+      root.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertFromPaste', data: text, bubbles: true, cancelable: true }));
+    });
     root.addEventListener('input', (e) => {
       if (e.isComposing || e.inputType === 'insertCompositionText') return;
       if (e.inputType && /^(insertText|deleteContent|deleteWord|insertReplacementText)/.test(e.inputType)) settle();
@@ -524,5 +611,5 @@
     return root;
   }
 
-  self.RichText = { create, supported, kindOf, setPictures };
+  self.RichText = { fromHtml, create, supported, kindOf, setPictures };
 })();
