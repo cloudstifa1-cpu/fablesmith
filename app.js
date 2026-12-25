@@ -187,71 +187,98 @@
     return { changed, flush, stop, unsaved: () => dirty || busy > 0 };
   }
 
-  // Saving a chapter that may also be open in another window (or changed by sync): a save only goes
+  // Saving something that may also be open in another window (or changed by sync): a save only goes
   // through when the stored words are still the ones this window started from. Otherwise the writer picks
-  // which words to keep, and the others go to Version history first.
-  // read() gives { title, body } as they are now (title is optional); after() runs once saved.
-  const chapterNews = self.BroadcastChannel ? new BroadcastChannel('writer-chapters') : null;
-  function chapterSaver({ id, ch, read, stateEl, after }) {
-    let base = ch.body || '', baseTitle = ch.title, gone = false, newsTimer = null;
+  // which words to keep, and the others are put aside first (never thrown away).
+  //   what, place   for the question: 'chapter', 'Version history'
+  //   save()        writes; throws an error with `stored` when the stored words are not ours
+  //   aside(which, stored)  puts 'mine' or 'other' aside and starts from the stored words
+  //   isNew(cur)    true when the stored words changed since this window read them
+  const saveNews = self.BroadcastChannel ? new BroadcastChannel('writer-chapters') : null;
+  function clashSaver({ id, what, place, save, aside, load, isNew, stateEl, keep, after }) {
+    let gone = false, newsTimer = null;
     async function write() {
       for (;;) {
-        const now = read(), change = { body: now.body, base };
-        if (now.title != null && now.title !== baseTitle) change.title = now.title;
-        try {
-          await DB.updateChapter(id, change);
-        } catch (e) {
+        try { await save(); } catch (e) {
           if (!e.stored) throw e;
-          const other = e.stored;
           while (dlg.open) await new Promise((r) => setTimeout(r, 200));
           const pick = await openDialog((done) => [
-            h('h2', null, 'This chapter was changed somewhere else'),
-            h('p', null, 'It has different words now, from another window or device. Which ones do you want in the chapter? The others are kept in Version history.'),
+            h('h2', null, 'This ' + what + ' was changed somewhere else'),
+            h('p', null, 'It has different words now, from another window or device. Which ones do you want to use? The others are kept in ' + place + '.'),
             h('div', { class: 'btns' },
               h('button', { class: 'btn secondary', onclick: () => done('other') }, 'Use the other words'),
               h('button', { class: 'btn', onclick: () => done('mine') }, 'Keep the words here'))]);
           if (pick === 'other') {
-            await DB.addSnapshot({ id, book_id: other.book_id, title: now.title != null ? now.title : other.title, body: read().body }, 'other-window');
-            base = other.body || ''; baseTitle = other.title;
+            await aside('mine', e.stored);
             if (!gone) setTimeout(route, 0);
-            toast('The words from this window are in Version history.');
+            toast('The words from this window are in ' + place + '.');
             return;
           }
-          await DB.addSnapshot(other, 'other-window');
-          base = other.body || '';
-          toast('The other words are in Version history.');
+          await aside('other', e.stored);
+          toast('The other words are in ' + place + '.');
           continue;
         }
-        base = now.body; if (now.title != null) baseTitle = now.title;
-        if (chapterNews) chapterNews.postMessage(id);
+        if (saveNews) saveNews.postMessage(id);
         if (after) await after();
         return;
       }
     }
-    const saver = autosave(write, stateEl, () => { const now = read(); return { kind: 'chapter', id, book_id: ch.book_id, title: now.title, body: now.body, base }; });
+    const saver = autosave(write, stateEl, keep);
     // Nothing unsaved here: show the newer words from the other window.
     async function catchUp() {
       if (gone || saver.unsaved() || dlg.open || document.visibilityState === 'hidden') return;
-      const cur = await DB.getChapter(id).catch(() => null);
+      const cur = await load().catch(() => null);
       if (!cur || gone || saver.unsaved() || dlg.open) return;
-      if ((cur.body || '') !== base || (read().title != null && cur.title !== baseTitle)) { gone = true; route(); }
+      if (isNew(cur)) { gone = true; route(); }
     }
     const onNews = (e) => { if (e.data === id) { clearTimeout(newsTimer); newsTimer = setTimeout(catchUp, 1500); } };
-    if (chapterNews) chapterNews.addEventListener('message', onNews);
+    if (saveNews) saveNews.addEventListener('message', onNews);
     window.addEventListener('focus', catchUp);
     document.addEventListener('visibilitychange', catchUp);
     return { ...saver, stop() {
       gone = true; clearTimeout(newsTimer);
-      if (chapterNews) chapterNews.removeEventListener('message', onNews);
+      if (saveNews) saveNews.removeEventListener('message', onNews);
       window.removeEventListener('focus', catchUp);
       document.removeEventListener('visibilitychange', catchUp);
       return saver.stop();
     } };
   }
+  // read() gives { title, body } as they are now (title is optional); after() runs once saved.
+  function chapterSaver({ id, ch, read, stateEl, after }) {
+    let base = ch.body || '', baseTitle = ch.title;
+    return clashSaver({ id, what: 'chapter', place: 'Version history', stateEl, after,
+      load: () => DB.getChapter(id),
+      isNew: (cur) => (cur.body || '') !== base || (read().title != null && cur.title !== baseTitle),
+      keep: () => { const now = read(); return { kind: 'chapter', id, title: now.title, body: now.body, base }; },
+      save: async () => {
+        const now = read(), change = { body: now.body, base };
+        if (now.title != null && now.title !== baseTitle) change.title = now.title;
+        await DB.updateChapter(id, change);
+        base = now.body; if (now.title != null) baseTitle = now.title;
+      },
+      aside: async (which, other) => {
+        const now = read();
+        await DB.addSnapshot(which === 'other' ? other : { id, book_id: other.book_id, title: now.title != null ? now.title : other.title, body: now.body }, 'other-window');
+        base = other.body || ''; if (which === 'mine') baseTitle = other.title;
+      } });
+  }
+  // A vault entry has no Version history, so the words not kept become an entry in the Trash.
+  function entrySaver({ id, note, read, stateEl, after }) {
+    let base = DB.noteKey(note);
+    return clashSaver({ id, what: 'entry', place: 'the Trash', stateEl, after,
+      load: () => DB.getNote(id),
+      isNew: (cur) => DB.noteKey(cur) !== base,
+      keep: () => ({ kind: 'note', id, change: read(), base }),
+      save: async () => { base = DB.noteKey(await DB.updateNote(id, { ...read(), base })); },
+      aside: async (which, other) => {
+        await DB.trashNoteCopy(which === 'other' ? other : { ...other, ...read() }, 'the other words');
+        base = DB.noteKey(other);
+      } });
+  }
 
   // Words a closing page couldn't finish saving go back where they belong. Runs before the first screen.
   async function rescueUnsaved(keys) {
-    let toHistory = false;
+    let toHistory = false, toTrash = false;
     for (const k of keys) {
       try {
         const x = JSON.parse(localStorage.getItem(k));
@@ -268,12 +295,16 @@
           }
         } else if (x && x.kind === 'note') {
           const n = await DB.getNote(x.id);
-          if (n && (n.updated || 0) <= x.at) await DB.updateNote(x.id, x.change);
+          if (n) try { await DB.updateNote(x.id, { ...x.change, base: x.base }); } catch (e) {
+            if (!e.stored) throw e;
+            await DB.trashNoteCopy({ ...n, ...x.change }, 'not saved in time'); toTrash = true;
+          }
         }
         localStorage.removeItem(k);
       } catch (e) { console.error(e); } // still there for the next start
     }
     if (toHistory) toast('Some words were not saved before the page closed. They are in that chapter\'s Version history.');
+    else if (toTrash) toast('Some words were not saved before the page closed. They are in the Trash.');
   }
   function unsavedKeys() {
     try { return Object.keys(localStorage).filter((k) => k.startsWith(RESCUE)); } catch (e) { return []; }
@@ -287,8 +318,10 @@
     window.scrollTo(0, y);
   }
 
+  // Returns false when the website held the file back (its free-account box, gate.js). `backup`: the
+  // writer's own backup, which never needs an account.
   // Save a file: the phone's "Save to" screen inside the Android app, a download in a browser.
-  function download(name, data, type) {
+  function download(name, data, type, { backup = false } = {}) {
     if (self.AndroidApp) {
       if (typeof data === 'string') AndroidApp.saveFile(name, type, data);
       else {
@@ -296,15 +329,18 @@
         for (let i = 0; i < data.length; i += 0x8000) bin += String.fromCharCode.apply(null, data.subarray(i, i + 0x8000));
         AndroidApp.saveFileBase64(name, type, btoa(bin));
       }
-      return;
+      return true;
     }
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([data], { type }));
     a.download = name;
+    if (backup) a.dataset.backup = '1';
     document.body.append(a);
     a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    if (a.dataset.held) return false;
     toast('Saved to your downloads.');
+    return true;
   }
   function pickFile(accept) {
     return new Promise((resolve) => {
@@ -901,8 +937,7 @@
       }
       if (kind === 'review') {
         const author = Fmt.details(book).author || (await DB.getSetting('authorName')) || 'Author';
-        download(safeName(book.title) + ' - for review.docx', Docx.build(book, chapters, { review: { author, notes }, pics: await loadPictures(book, chapters) }), DOCX);
-        toast('Made a copy for review. When it comes back with changes, open it in Fablesmith and choose "Bring in the changes and comments".');
+        if (download(safeName(book.title) + ' - for review.docx', Docx.build(book, chapters, { review: { author, notes }, pics: await loadPictures(book, chapters) }), DOCX)) toast('Made a copy for review. When it comes back with changes, open it in Fablesmith and choose "Bring in the changes and comments".');
       } else download(safeName(book.title) + '.docx', Docx.build(book, chapters, { pics: await loadPictures(book, chapters) }), DOCX);
     } else {
       let out = book.title + '\n';
@@ -6243,7 +6278,7 @@
 
     const entryNow = () => ({ title: fTitle.value, type: fType.value, aliases: fAliases.value.split(','), body: fBody.value });
     const changed = debounce(() => { if (opts.onChange) opts.onChange(); }, 700);
-    const saver = autosave(async () => { await DB.updateNote(id, entryNow()); changed(); }, stateEl, () => ({ kind: 'note', id, change: entryNow() }));
+    const saver = entrySaver({ id, note, stateEl, read: entryNow, after: changed });
     for (const f of [fTitle, fAliases]) f.addEventListener('input', saver.changed);
     fType.addEventListener('change', () => {
       saver.changed();
@@ -6364,7 +6399,7 @@
     const manual = [
       h('button', { class: 'btn secondary', onclick: async () => {
         const d = await DB.exportAll();
-        download('Fablesmith backup ' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify(d), 'application/json');
+        download('Fablesmith backup ' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify(d), 'application/json', { backup: true });
       } }, icon('download'), 'Save a backup file'),
       h('button', { class: 'btn secondary', onclick: restoreBackup }, icon('upload'), 'Restore a backup'),
     ];
@@ -6434,11 +6469,16 @@
     if (!f) return;
     let d;
     try { d = JSON.parse(await f.text()); } catch (e) { toast('That file is not a backup from this app.'); return; }
-    const ok = await confirmBox({ title: 'Restore this backup?', message: 'Everything in the app is replaced with the backup.' + (Sync.available ? ' A backup of what is here now is saved first.' : ''), ok: 'Restore', danger: true });
+    const inIt = new Set(Array.isArray(d && d.books) ? d.books.map((b) => b.id) : []);
+    const extra = (await DB.listBooks()).filter((b) => !inIt.has(b.id)).map((b) => '"' + b.title + '"');
+    const ok = await confirmBox({ title: 'Restore this backup?', message: 'Your books go back to how they were in the backup.' +
+      (extra.length ? ' Not in the backup, so moved to the Trash: ' + extra.slice(0, 5).join(', ') + (extra.length > 5 ? ' and ' + (extra.length - 5) + ' more' : '') + '.' : '') +
+      ' Nothing is lost: newer chapters and vault entries go to the Trash for ' + DB.TRASH_DAYS + ' days, and newer words in a chapter go to its Version history.' +
+      (Sync.available ? ' A backup of what is here now is saved first.' : ''), ok: 'Restore', danger: true });
     if (!ok) return;
     try { if (Sync.available) await Sync.autoBackup(true); } catch (e) { /* still restore */ }
     try { await DB.importAll(d); } catch (e) { toast(e.message); return; }
-    toast('Backup restored.');
+    toast('Backup restored.' + (extra.length ? ' ' + plural(extra.length, 'newer book') + ' moved to the Trash.' : ''));
     replace('#/');
   }
 

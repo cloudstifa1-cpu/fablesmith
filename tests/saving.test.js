@@ -155,3 +155,54 @@ test('Vault entry: words typed just before a reload are kept', { timeout: 60000 
   assert.deepEqual(problems, []);
   await ctx.close();
 });
+
+test('Two windows on one vault entry: the writer picks, and the other words are in the Trash', { timeout: 60000 }, async () => {
+  const { ctx, page, problems } = await start('Start.');
+  const n = await page.evaluate(async () => { const n = await DB.createNote({ title: 'Mara', type: 'character', body: 'Tall.' }); return n.id || n; });
+  const two = await ctx.newPage();
+  const openEntry = async (p) => { await p.goto(site.base + '#/entry/' + encodeURIComponent(n)); await p.reload(); await p.waitForSelector('#e-body'); await p.waitForTimeout(400); };
+  await openEntry(page); await openEntry(two);
+  const type = async (p, t) => { await p.evaluate(() => { const e = document.querySelector('#e-body'); e.focus(); e.setSelectionRange(e.value.length, e.value.length); }); await p.keyboard.type(t); };
+  await type(page, ' A liar.'); await type(two, ' A saint.');
+  let asked = null;
+  for (let i = 0; i < 50 && !asked; i++) { for (const p of [page, two]) if (await p.locator('dialog[open]:has-text("entry was changed somewhere else")').count()) asked = p; await two.waitForTimeout(100); }
+  assert.ok(asked, 'one window asks');
+  const mine = asked === two ? 'Tall. A saint.' : 'Tall. A liar.', other = asked === two ? 'Tall. A liar.' : 'Tall. A saint.';
+  await asked.click('dialog button:has-text("Keep the words here")');
+  await asked.waitForFunction(async ([n, t]) => (await DB.getNote(n)).body === t, [n, mine]);
+  const trash = await asked.evaluate(async () => Promise.all((await DB.listTrash()).map(async (x) => (await DB.getNote(x.id.slice(5))).body)));
+  assert.deepEqual(trash, [other]);
+  assert.deepEqual(problems, []);
+  await ctx.close();
+});
+
+test('Restoring a backup loses nothing: newer books, chapters and entries go to the Trash, newer words to Version history', { timeout: 60000 }, async () => {
+  const { ctx, page, problems, id } = await start('Old words.');
+  await page.goto(site.base + '#/sync'); await page.waitForSelector('button:has-text("Save a backup file")');
+  const [d] = await Promise.all([page.waitForEvent('download'), page.click('button:has-text("Save a backup file")')]);
+  const file = await d.path();
+  await page.evaluate(async (id) => {
+    await DB.updateChapter(id, { body: 'Newer words.' });
+    const c = await DB.getChapter(id); const extra = await DB.createChapter(c.book_id); await DB.updateChapter(extra.id, { title: 'Extra', body: 'Extra chapter.' });
+    const b = await DB.createBook('Newer Book'); const B = b.id || b; const ch = (await DB.listChapters(B))[0] || await DB.createChapter(B);
+    await DB.updateChapter(ch.id, { body: 'Do not lose me.' });
+    await DB.createNote({ title: 'New Person', type: 'character', body: 'x' });
+  }, id);
+  const [pick] = await Promise.all([page.waitForEvent('filechooser'), page.click('button:has-text("Restore a backup")')]);
+  await pick.setFiles(file);
+  await page.waitForSelector('dialog[open]');
+  assert.match(await page.textContent('dialog'), /moved to the Trash: "Newer Book"/, 'the warning names the book');
+  await page.click('dialog button:has-text("Restore")');
+  await page.waitForFunction(() => /Backup restored/.test(document.body.textContent));
+  assert.equal(await stored(page, id), 'Old words.');
+  assert.ok((await versions(page, id)).includes('Newer words.'));
+  const back = await page.evaluate(async () => {
+    const t = await DB.listTrash(); const names = t.map((x) => x.title).sort();
+    const r = await DB.restoreTrash(t.find((x) => x.title === 'Newer Book').id);
+    return { names, body: (await DB.getChapter((await DB.listChapters(r.id))[0].id)).body };
+  });
+  assert.deepEqual(back.names, ['Extra', 'New Person', 'Newer Book']);
+  assert.equal(back.body, 'Do not lose me.', 'the newer book comes back whole');
+  assert.deepEqual(problems, []);
+  await ctx.close();
+});

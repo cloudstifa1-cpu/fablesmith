@@ -12,18 +12,17 @@ has it.
 ## 0. Broken, fix first (from the 2026-12-25 evaluation, worst first)
 1. [x] Steady typing never saved, and words typed just before closing were lost. Fixed 2026-12-25.
 2. [x] Two windows on one chapter overwrote each other. Fixed 2026-12-25.
-3. [ ] Restoring a backup on the website erases newer books (`restoreBackup()` in `app/09-sync-and-start.js` makes its
-   safety copy only when `Sync.available`). Done when it can be undone, or those books go to the Trash.
+3. [x] Restoring a backup on the website erased newer books. Fixed 2026-12-25: they go to the Trash, newer words to Version history.
 4. [ ] Pasting runs paragraphs together (Word, Google Docs, plain text; Chromium and iPhone's WebKit). Start at
    `onBefore` / `insertFromPaste` in `rich.js`. Keep bold and italic if possible.
-5. [ ] Website, signed out: "Save a backup file" is blocked by the account box, yet says "Saved to your downloads."
-   (`gate.js` there, `download()` in `app/01-core.js`). Raven to decide: allow backups without an account?
+5. [x] Website, signed out: backups were blocked yet called saved. Fixed 2026-12-25 (Raven: a backup needs no account; Word and
+   ebook files still do).
 6. [ ] Opening a Word file loses pictures, underline, strikethrough, centering, tables, and italic when also bold,
    without telling the writer.
 7. [ ] Website on phones: the Commands button covers page arrows and words at 360 px (probably `studioreader.js`).
 8. [ ] Name links guess wrong on everyday words ("Will you go?", "Mark my words"). Needs a remembered "not this one"
    (`Links.findLinks`).
-- [ ] The same vault entry open in two windows: the last one saved still wins, with no warning (chapters are safe now).
+- [x] The same vault entry open in two windows overwrote each other. Fixed 2026-12-25 (the words not kept go to the Trash).
 
 ## 1. Safety net (do first)
 Every feature should have an automatic check, so a change in one place can't quietly break another.
@@ -60,7 +59,8 @@ Screens checked on a computer and a phone. All six fixed 2026-12-25 (test: "Look
 11. [ ] Writing together in real time, and comments from other people (Google Docs, Final Draft). Needs a server; the biggest job on this list.
 12. [ ] Screenplay production: call sheets, day-out-of-days, cast ID numbers, locked A pages, budgets (Movie Magic, StudioBinder).
 13. [ ] Real book pages while typing: footnotes, pictures and drop caps exactly as printed, so every page break matches Page view (Word, Atticus). Plain chapters match now.
-14. [ ] Automatic backup on the website; the phone and desktop apps have it (Google Docs saves online by itself).
+14. [ ] Automatic online backup on the website, for people with an account; the phone and desktop apps have it (Google Docs saves online by itself).
+    Uses the site's storage: ask Raven before building it (Raven, 2026-12-25).
 15. [ ] Underline, strikethrough, centering and tables (Word, Google Docs).
 16. [ ] Curly quotes as you type (Word, Scrivener, Atticus).
 

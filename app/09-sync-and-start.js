@@ -56,7 +56,7 @@
     const manual = [
       h('button', { class: 'btn secondary', onclick: async () => {
         const d = await DB.exportAll();
-        download('Fablesmith backup ' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify(d), 'application/json');
+        download('Fablesmith backup ' + new Date().toISOString().slice(0, 10) + '.json', JSON.stringify(d), 'application/json', { backup: true });
       } }, icon('download'), 'Save a backup file'),
       h('button', { class: 'btn secondary', onclick: restoreBackup }, icon('upload'), 'Restore a backup'),
     ];
@@ -126,11 +126,16 @@
     if (!f) return;
     let d;
     try { d = JSON.parse(await f.text()); } catch (e) { toast('That file is not a backup from this app.'); return; }
-    const ok = await confirmBox({ title: 'Restore this backup?', message: 'Everything in the app is replaced with the backup.' + (Sync.available ? ' A backup of what is here now is saved first.' : ''), ok: 'Restore', danger: true });
+    const inIt = new Set(Array.isArray(d && d.books) ? d.books.map((b) => b.id) : []);
+    const extra = (await DB.listBooks()).filter((b) => !inIt.has(b.id)).map((b) => '"' + b.title + '"');
+    const ok = await confirmBox({ title: 'Restore this backup?', message: 'Your books go back to how they were in the backup.' +
+      (extra.length ? ' Not in the backup, so moved to the Trash: ' + extra.slice(0, 5).join(', ') + (extra.length > 5 ? ' and ' + (extra.length - 5) + ' more' : '') + '.' : '') +
+      ' Nothing is lost: newer chapters and vault entries go to the Trash for ' + DB.TRASH_DAYS + ' days, and newer words in a chapter go to its Version history.' +
+      (Sync.available ? ' A backup of what is here now is saved first.' : ''), ok: 'Restore', danger: true });
     if (!ok) return;
     try { if (Sync.available) await Sync.autoBackup(true); } catch (e) { /* still restore */ }
     try { await DB.importAll(d); } catch (e) { toast(e.message); return; }
-    toast('Backup restored.');
+    toast('Backup restored.' + (extra.length ? ' ' + plural(extra.length, 'newer book') + ' moved to the Trash.' : ''));
     replace('#/');
   }
 

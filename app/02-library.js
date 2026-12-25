@@ -445,8 +445,7 @@
       }
       if (kind === 'review') {
         const author = Fmt.details(book).author || (await DB.getSetting('authorName')) || 'Author';
-        download(safeName(book.title) + ' - for review.docx', Docx.build(book, chapters, { review: { author, notes }, pics: await loadPictures(book, chapters) }), DOCX);
-        toast('Made a copy for review. When it comes back with changes, open it in Fablesmith and choose "Bring in the changes and comments".');
+        if (download(safeName(book.title) + ' - for review.docx', Docx.build(book, chapters, { review: { author, notes }, pics: await loadPictures(book, chapters) }), DOCX)) toast('Made a copy for review. When it comes back with changes, open it in Fablesmith and choose "Bring in the changes and comments".');
       } else download(safeName(book.title) + '.docx', Docx.build(book, chapters, { pics: await loadPictures(book, chapters) }), DOCX);
     } else {
       let out = book.title + '\n';

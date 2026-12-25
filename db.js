@@ -280,10 +280,23 @@
     return n;
   }
   async function getNote(id) { return (await tx('notes', 'readonly', (s) => req(s.get(id)))) || null; }
+  // The words of an entry, to tell whether another window or sync changed them (ch.base below).
+  const noteKey = (n) => JSON.stringify([n.title, n.type || 'note', n.aliases || [], n.body || '']);
+  // Keeps a second set of words for an entry, in the Trash.
+  function noteCopy(n, why, at) {
+    const y = Object.assign({}, n, { id: uid(), title: clean(n.title, 'Untitled') + ' (' + why + ')', updated: at, deleted: true });
+    y.aliases = cleanAliases(n.aliases); return y;
+  }
+  async function trashNoteCopy(n, why) {
+    const y = noteCopy(n, why, Date.now());
+    await tx(['notes', 'meta'], 'readwrite', (a, m) => { a.put(y); m.put(toMeta(y)); });
+    return y;
+  }
   async function updateNote(id, ch) {
     return tx(['notes', 'meta'], 'readwrite', async (a, m) => {
       const n = await req(a.get(id));
       if (!n) throw new Error('Entry not found');
+      const was = 'base' in ch ? structuredClone(n) : null;
       if ('title' in ch) n.title = clean(ch.title, n.title);
       if ('type' in ch) n.type = ch.type || 'note';
       if ('aliases' in ch) n.aliases = cleanAliases(ch.aliases);
@@ -296,6 +309,7 @@
         .map((c) => ({ id: String(c.id || uid()), book: String(c.book || ''), ch: String(c.ch), label: String(c.label).trim().slice(0, 28), value: String(c.value || '').trim().slice(0, 500) }));
       if ('image' in ch) n.image = ch.image || null;   // a small picture, as a data: address
       if ('links' in ch) n.links = (ch.links || []).filter((l) => l && l.to && l.to !== id).map((l) => ({ to: l.to, label: String(l.label || '').trim() }));
+      if (was && noteKey(was) !== ch.base && noteKey(was) !== noteKey(n)) throw Object.assign(new Error('The entry was changed somewhere else'), { stored: was });
       n.updated = Date.now();
       a.put(n); m.put(toMeta(n));
       return n;
@@ -414,11 +428,15 @@
     }
     // Everything restored counts as changed now, so a synced device takes the restored version too.
     // This device's own settings (look, sync, lock) stay as they are.
+    // Nothing is thrown away: what isn't in the backup goes to the Trash, and words the backup replaces
+    // go to Version history (chapters) or the Trash (vault entries).
     const now = Date.now();
     const own = (k) => self.Sync && Sync.LOCAL_KEY.test(k);
-    await tx(['books', 'chapters', 'notes', 'meta', 'settings', 'gone'], 'readwrite', async (b, c, n, m, s, g) => {
-      const keep = (await req(s.getAll())).filter((x) => own(x.key));
-      const before = { books: await req(b.getAllKeys()), chapters: await req(c.getAllKeys()), notes: await req(n.getAllKeys()) };
+    await tx(['books', 'chapters', 'notes', 'meta', 'settings', 'gone', 'trash', 'snapshots'], 'readwrite', async (b, c, n, m, s, g, t, sn) => {
+      const inBackup = new Set((d.settings || []).map((x) => x.key));
+      const keep = (await req(s.getAll())).filter((x) => own(x.key) || !inBackup.has(x.key));
+      const old = { books: await req(b.getAll()), chapters: await req(c.getAll()), notes: await req(n.getAll()) };
+      const before = { books: old.books.map((x) => x.id), chapters: old.chapters.map((x) => x.id), notes: old.notes.map((x) => x.id) };
       b.clear(); c.clear(); n.clear(); m.clear(); s.clear();
       d.books.forEach((x) => b.put(Object.assign({}, x, { updated: now })));
       d.chapters.forEach((x) => c.put(Object.assign({}, x, { updated: now })));
@@ -427,7 +445,21 @@
       keep.forEach((x) => s.put(x));
       // What was here but isn't in the backup counts as deleted.
       const has = { books: new Set(d.books.map((x) => x.id)), chapters: new Set(d.chapters.map((x) => x.id)), notes: new Set(d.notes.map((x) => x.id)) };
-      for (const k of Object.keys(before)) for (const id of before[k]) if (!has[k].has(id)) g.put({ id, store: k, at: now });
+      for (const k of Object.keys(before)) for (const id of before[k]) if (k !== 'notes' && !has[k].has(id)) g.put({ id, store: k, at: now });
+      for (const book of old.books) if (!has.books.has(book.id)) {
+        t.put({ id: uid(), kind: 'book', title: book.title, deletedAt: now, data: { book, chapters: old.chapters.filter((x) => x.book_id === book.id && !has.chapters.has(x.id)) } });
+      }
+      const books = new Map(d.books.map((x) => [x.id, x])), chapters = new Map(d.chapters.map((x) => [x.id, x])), notes = new Map(d.notes.map((x) => [x.id, x]));
+      for (const ch of old.chapters) {
+        const x = chapters.get(ch.id);
+        if (!x) { if (books.has(ch.book_id)) t.put({ id: uid(), kind: 'chapter', title: ch.title || 'Untitled chapter', bookTitle: books.get(ch.book_id).title, deletedAt: now, data: { chapter: ch } }); }
+        else if (ch.body && ch.body !== x.body) sn.put({ id: uid(), chapter_id: ch.id, book_id: ch.book_id, at: now, title: ch.title || '', body: ch.body, words: words(ch.body), reason: 'before-restore-backup' });
+      }
+      for (const e of old.notes) {
+        const x = notes.get(e.id);
+        const y = !x ? (e.deleted ? e : Object.assign({}, e, { deleted: true, updated: now })) : !e.deleted && noteKey(e) !== noteKey(x) ? noteCopy(e, 'before the restore', now) : null;
+        if (y) { n.put(y); m.put(toMeta(y)); }
+      }
       for (const k of Object.keys(has)) for (const id of has[k]) g.delete(id);
     });
   }
@@ -435,7 +467,7 @@
   self.DB = {
     words, createBook, createBookFrom, getBook, listBooks, updateBook, deleteBook,
     listChapters, getChapter, createChapter, updateChapter, deleteChapter, moveChapter, reorderChapters, bookChapters, eachChapter,
-    createNote, getNote, updateNote, listNoteMeta, eachNote,
+    createNote, getNote, updateNote, noteKey, trashNoteCopy, listNoteMeta, eachNote,
     getSetting, setSetting, exportAll, importAll,
     listTrash, restoreTrash, purgeTrash, emptyTrash, TRASH_DAYS,
     addSnapshot, listSnapshots, settingsWithPrefix, getSnapshot, lastSnapshotAt, uid, tx, req, toMeta, wordsByDay, dayKey,
