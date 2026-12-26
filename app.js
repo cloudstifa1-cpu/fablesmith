@@ -1269,8 +1269,10 @@
     const flipOn = rich && (await DB.getSetting('writeFlip')) || false; // type on pages that turn side to side: true = screen size, 'book' = real pages
     let side = null;
     if (stale(token)) return;
+    const ownSpell = (await DB.getSetting('spellCheck')) !== false; // Fablesmith's own spell check (it knows the vault); off = the browser's
+    let speller = null, wrong = [], typedAt = false;
     const taAttrs = { class: 'page-text', placeholder: mode === 'draft' ? 'Start writing. Messy is fine — nothing gets corrected in Draft mode.' : 'Start writing…',
-      spellcheck: mode === 'revise' ? 'true' : 'false', autocorrect: mode === 'revise' ? 'on' : 'off', 'aria-label': 'Chapter text' };
+      spellcheck: mode === 'revise' && !ownSpell ? 'true' : 'false', autocorrect: mode === 'revise' ? 'on' : 'off', 'aria-label': 'Chapter text' };
     const ta = rich ? RichText.create(taAttrs) : h('textarea', taAttrs);
     // Where a stretch of text is on screen (search hits, Describe later reminders).
     const spot = (sel) => {
@@ -1449,7 +1451,36 @@
     async function reloadLinks() {
       matcher = Links.build(forBook(await DB.listNoteMeta(), book));
       if (!stale(token)) paint();
+      if (speller) await startSpelling(); // the names it knows changed too
     }
+    // ---- Spelling ----
+    async function startSpelling() {
+      let next = null;
+      if (mode === 'revise' && (await DB.getSetting('spellCheck')) !== false) try { const s = await makeSpeller(book); if (!s.foreign(ta.value)) next = s; } catch (e) { console.error(e); }
+      if (stale(token)) return;
+      speller = next;
+      ta.setAttribute('spellcheck', String(mode === 'revise' && !speller)); // another language, or no word list: the browser's own
+      paint();
+    }
+    const follow = (from, to) => {
+      const re = wordRe(from), go = (recs) => { for (const r of recs) if (r.text) r.text = r.text.replace(re, () => to); };
+      if (described.length) { go(described); saveDescribed(); }
+      if (notes.length) { go(notes); saveNotes(); }
+    };
+    const spellHost = {
+      id, book, speller: () => speller, flush: () => saver.flush(), text: () => ta.value, keep: () => snapNow('before-replace'),
+      set: (text, from, to) => { follow(from, to); ta.value = text; hit = null; refresh(); saver.changed(); if (markers) markers.later(); },
+      swap: (x, to) => {
+        const v = ta.value, y = window.scrollY;
+        if (v.slice(x.s, x.e) !== x.w) return;
+        for (const [list, save] of [[dRanges, saveDescribed], [nRanges, saveNotes]]) for (const d of list) if (x.s >= d.s && x.e <= d.e) { d.rec.text = v.slice(d.s, x.s) + to + v.slice(x.e, d.e); save(); }
+        ta.value = v.slice(0, x.s) + to + v.slice(x.e);
+        hit = null; refresh(); saver.changed(); if (markers) markers.later();
+        ta.setSelectionRange(x.s + to.length, x.s + to.length); window.scrollTo(0, y);
+      },
+      show: (x) => { hit = { s: x.s, e: x.e }; paint(); const m = spot('mark.hit'); if (m) m.scrollIntoView({ block: 'center' }); setTimeout(() => { if (!stale(token) && !findBar) { hit = null; paint(); } }, 2500); },
+      reload: async () => { await reloadLinks(); if (!speller) await startSpelling(); },
+    };
     // Entries mentioned in this chapter (computer layout).
     const showInChapter = debounce(async () => {
       if (!wide) return;
@@ -1476,6 +1507,8 @@
       while ((m = fnRe.exec(t))) marks.push({ s: m.index, e: m.index + m[0].length, cls: 'fn' });
       for (const f of formatMarks(t)) marks.push(f);
       if (checks) for (const x of Revise.find(t, checks.kinds)) marks.push({ s: x.s, e: x.e, cls: 'rv rv-' + x.kind });
+      wrong = speller ? speller.find(t, typedAt && ta.selectionStart === ta.selectionEnd ? ta.selectionEnd : -1) : [];
+      for (const x of wrong) marks.push({ s: x.s, e: x.e, cls: 'sw' });
       // Described passages: a different underline, around (not over) links and markings inside them.
       dRanges = [];
       for (const rec of described) {
@@ -1905,6 +1938,8 @@
       const p = ta.selectionStart;
       const ph = reminderAt(p);
       if (ph) { describeNow(ph); return; }
+      const bad = wrong.find((x) => p > x.s && p < x.e && ta.value.slice(x.s, x.e) === x.w);
+      if (bad) { ta.blur(); spellCard(spellHost, bad); return; }
       const r = ranges.find((x) => p > x.s && p < x.e);
       if (!r) {
         const d = dRanges.find((x) => p > x.s && p < x.e);
@@ -2747,6 +2782,7 @@
         { label: 'Typewriter scrolling: ' + (typewriter ? 'On' : 'Off'), sub: 'Keeps the line you are typing in the same spot', icon: 'scroll', value: 'typewriter' },
         { label: sprint ? 'Stop the writing sprint' : 'Writing sprint', sub: 'A timer, and how many words you write before it rings', icon: 'timer', value: 'sprint' },
         { label: reader ? 'Stop reading aloud' : 'Read aloud from the cursor', sub: 'Hear your words in the device\'s voice. Great for catching mistakes.', icon: 'speaker', value: 'read' },
+        { label: 'Spelling…', sub: 'Go through the misspelled words, here or in the whole book', icon: 'check', value: 'spell' },
         { label: 'Revision checks' + (checks ? ': On' : ''), sub: 'Repeated words, filter words, adverbs, passive voice, long sentences', icon: 'check', value: 'checks' },
         { label: 'Version history', sub: 'Earlier versions of this chapter, saved automatically', icon: 'undo', value: 'history' },
       ];
@@ -2774,6 +2810,7 @@
       else if (v === 'sprint') startSprint();
       else if (v === 'read') readAloud();
       else if (v === 'checks') toggleChecks();
+      else if (v === 'spell') spellList(spellHost);
       else if (v === 'history') { await saver.flush(); await snapNow('auto'); nav('#/history/' + encodeURIComponent(id)); }
       else if (v === 'options') optionsMenu(book.id);
     }
@@ -2836,6 +2873,11 @@
     }
     writeReturn = null;
     if (mode === 'revise' && (await DB.getSetting('revise:on'))) openChecks();
+    if (mode === 'revise' && ownSpell) startSpelling();
+    ta.addEventListener('beforeinput', () => { typedAt = true; });
+    const typedDone = () => { if (typedAt) { typedAt = false; if (speller) paint(); } };
+    ta.addEventListener('blur', typedDone); ta.addEventListener('pointerdown', typedDone);
+    ta.addEventListener('keyup', (e) => { if (/^Arrow|^Page|^Home|^End/.test(e.key)) typedDone(); });
     if (await DB.getSetting('focus:on')) setFocus(true, true);
     updateNotesPanel();
     if (await padOn()) (side ? side.bar : view).append(cursorPad(ta));
@@ -2849,6 +2891,7 @@
 
     // Keyboard shortcuts (computers).
     const onKey = (e) => {
+      if (e.key === 'F7' && !document.querySelector('dialog[open]')) { e.preventDefault(); spellList(spellHost); return; } // like Word
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const k = e.key.toLowerCase();
       if (k === 'l') { e.preventDefault(); createLink(); }
@@ -2909,7 +2952,9 @@
     const mode = (await DB.getSetting('writeMode')) === 'revise' ? 'revise' : 'draft';
     if (stale(token)) return;
     const stateEl = h('span', { class: 'save-state' });
-    const ed = h('div', { class: 'sp-editor', contenteditable: 'true', spellcheck: mode === 'revise' ? 'true' : 'false', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Screenplay' });
+    const ownSpell = (await DB.getSetting('spellCheck')) !== false && !!(self.CSS && CSS.highlights && self.Highlight);
+    let speller = null, wrong = [], typed = false;
+    const ed = h('div', { class: 'sp-editor', contenteditable: 'true', spellcheck: mode === 'revise' && !ownSpell ? 'true' : 'false', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Screenplay' });
     const typeBtns = {};
     const keepSel = (e) => e.preventDefault();
     const bar = h('div', { class: 'toolbar sp-bar' }, ...Object.keys(SP_KEYS).map((t) => (typeBtns[t] = h('button', { class: 'tool sp-type', onmousedown: keepSel, onpointerdown: keepSel, onclick: () => (t === 'shot' ? shotSheet() : setType(t)), title: t === 'shot' ? 'Pick a camera shot' : Script.LABEL[t] }, SP_KEYS[t]))),
@@ -3218,7 +3263,37 @@
         }
       }
       for (const k in sets) CSS.highlights.set('lk-' + k, new Highlight(...sets[k]));
+      wrong = [];
+      const c = typed && caret(), marks = [];
+      if (speller) for (const d of blocks()) {
+        const n = d.firstChild;
+        if (!n || n.nodeType !== 3) continue;
+        for (const x of speller.find(textOf(d), c && c.d === d && c.collapsed ? c.off : -1)) {
+          if (x.e > n.data.length) continue;
+          const rg = new Range(); rg.setStart(n, x.s); rg.setEnd(n, x.e); marks.push(rg); wrong.push({ ...x, d });
+        }
+      }
+      CSS.highlights.set('fs-sw', new Highlight(...marks));
     }, 250);
+    // Spelling, the same cards and list as in books. The text is the lines joined, one for each element.
+    const spellHost = {
+      id, book, speller: () => speller, flush: () => saver.flush(),
+      keep: () => DB.addSnapshot({ id, book_id: ch.book_id, title: ch.title, body: Script.serialize(elems()) }, 'before-replace'),
+      text: () => blocks().map((d) => textOf(d).replace(/\n/g, ' ')).join('\n'),
+      set: (text) => { const L = text.split('\n'), B = blocks(); record(); B.forEach((d, i) => { if (L[i] !== textOf(d).replace(/\n/g, ' ')) d.textContent = L[i]; }); changed(); },
+      swap: (x, to) => { record(); const t = textOf(x.d); x.d.textContent = t.slice(0, x.s) + to + t.slice(x.e); changed(); setCaret(blocks().indexOf(x.d), x.s + to.length); },
+      show: (x) => { let i = 0, at = 0; for (const d of blocks()) { const n = textOf(d).length; if (x.s <= at + n) { d.scrollIntoView({ block: 'center' }); setCaret(i, x.s - at); return; } at += n + 1; i++; } },
+      reload: async () => {
+        matcher = Links.build(forBook(await DB.listNoteMeta(), book));
+        speller = null;
+        const on = (await DB.getSetting('spellCheck')) !== false && ownSpell;
+        if (mode === 'revise' && on) try { const s = await makeSpeller(book); if (!s.foreign(spellHost.text())) speller = s; } catch (e) { console.error(e); }
+        ed.setAttribute('spellcheck', String(mode === 'revise' && !speller));
+        if (!stale(token)) paintLinks();
+      },
+    };
+    ed.addEventListener('input', () => { typed = true; });
+    for (const k of ['pointerdown', 'blur']) ed.addEventListener(k, () => { if (typed) { typed = false; paintLinks(); } });
     function changed() { saver.changed(); counts(); paintLinks(); updateBar(); urBtns(); }
     const trayLater = debounce(renderTray, 120);
     function updateBar() {
@@ -3232,6 +3307,8 @@
     ed.addEventListener('click', () => {
       const c = caret();
       if (!c || !c.collapsed) return;
+      const bad = wrong.find((x) => x.d === c.d && c.off > x.s && c.off < x.e && textOf(c.d).slice(x.s, x.e) === x.w);
+      if (bad) { ed.blur(); spellCard(spellHost, bad); return; }
       const r = Links.findLinks(matcher, textOf(c.d)).find((x) => c.off > x.s && c.off < x.e);
       if (r) { ed.blur(); entryCard(r.id, null, { spot: Links.phrase(textOf(c.d), r.s, r.e), onChange: async () => { matcher = Links.build(forBook(await DB.listNoteMeta(), book)); paintLinks(); } }); }
     });
@@ -3242,11 +3319,13 @@
         { label: 'How screenplay typing works', icon: 'film', value: 'help' },
         { label: 'Page view', sub: 'Standard screenplay pages', icon: 'pages', value: 'pages' },
         { label: 'Add characters and places to the vault', icon: 'vault', value: 'vault' },
+        { label: 'Spelling…', sub: 'Go through the misspelled words', icon: 'check', value: 'spell' },
         { label: 'Title page details', icon: 'edit', value: 'details' },
         { label: 'Version history', icon: 'undo', value: 'history' },
         { label: mode === 'draft' ? 'Switch to Revise mode (spell check on)' : 'Switch to Draft mode (no corrections)', icon: 'pencil', value: 'mode' },
         { sep: true }, { label: 'Options', icon: 'setup', value: 'options' }]);
       if (v === 'help') help();
+      else if (v === 'spell') spellList(spellHost);
       else if (v === 'pages') { await saver.flush(); nav('#/pages/' + encodeURIComponent(book.id)); }
       else if (v === 'vault') { await saver.flush(); await scriptToVault(book.id); matcher = Links.build(forBook(await DB.listNoteMeta(), book)); paintLinks(); }
       else if (v === 'details') bookDetails(book.id, true);
@@ -3290,6 +3369,7 @@
     if (!els.length || (els.length === 1 && /^FADE IN:?$/i.test(els[0].text))) { els = els.concat([{ t: 'scene', text: '' }]); startAt = els.length - 1; }
     render(els.map((e) => ({ t: e.t, text: e.text })));
     urBtns(); counts(); paintLinks(); placeTray(); renderTray();
+    if (mode === 'revise' && ownSpell) spellHost.reload();
     if (pendingFind && pendingFind.s != null) {
       let k = 0; els.forEach((e, j) => { if (e.at != null && e.at <= pendingFind.s) k = j; });
       setCaret(k, 0); pendingFind = null;
@@ -3387,6 +3467,140 @@
 
   // ---- Formatting marks in the editor ----
   // The editor keeps one plain font (so links line up); markings are tinted.
+  // ---- Spelling (spell.js): knows the vault's names, and the words the writer said are right ----
+  const spellUK = async () => { const v = await DB.getSetting('spellUK'); return v == null ? /^en-(GB|AU|NZ|IE|ZA|IN|CA)/i.test(navigator.language || '') : !!v; };
+  async function makeSpeller(book) {
+    await Spell.load();
+    const names = forBook(await DB.listNoteMeta(), book).filter((m) => !m.deleted).flatMap((m) => [m.title, ...(m.aliases || [])]);
+    return Spell.create({ names: names.concat(book.title || ''), mine: (await DB.getSetting('spell:words')) || [], uk: await spellUK() });
+  }
+  async function spellRight(word) {
+    const list = (await DB.getSetting('spell:words')) || [];
+    if (!list.includes(word)) await DB.setSetting('spell:words', list.concat(word).slice(-5000));
+  }
+  const wordRe = (w) => new RegExp('(?<![A-Za-z\\u00c0-\\u024f])' + w.replace(/['’]/g, "['’]") + '(?![A-Za-z\\u00c0-\\u024f])', 'g');
+  function spliceWords(text, spots, to) {
+    let out = '', at = 0;
+    for (const x of spots) { out += text.slice(at, x.s) + to; at = x.e; }
+    return out + text.slice(at);
+  }
+  // A marked word was tapped. host: { id, book, speller(), text(), set(text, word, to), show(s, e), reload(), swap(x, to) }
+  async function spellCard(host, x) {
+    const tips = host.speller().suggest(x.w, 4);
+    const v = await actionSheet('“' + x.w + '”', [
+      ...tips.map((t) => ({ label: t, sub: t === tips[0] ? 'Change it to this' : null, icon: 'check', value: 'to:' + t })),
+      ...(tips.length ? [] : [{ label: 'No close match found', sub: 'Tap the word on the page to fix it by hand', icon: 'pencil', value: 'none' }]),
+      { sep: true },
+      { label: 'It’s spelled right', sub: 'Never mark it again, in any book', icon: 'check', value: 'right' },
+      ...(/^[^a-z]/.test(x.w) ? [{ label: 'It’s a name: add it to the vault', icon: 'vault', value: 'vault' }] : []),
+      { label: 'All spelling…', sub: 'Go through the chapter or the whole book', icon: 'list', value: 'all' }]);
+    if (!v) return;
+    if (v.startsWith('to:')) host.swap(x, v.slice(3));
+    else if (v === 'right') { await spellRight(x.w); await host.reload(); toast('“' + x.w + '” won’t be marked again.'); }
+    else if (v === 'vault') {
+      const type = await pickType(x.w);
+      if (!type) return;
+      await DB.createNote({ title: x.w, type, body: TYPES[type].template, world: worldOf(host.book) });
+      await host.reload(); toast('“' + x.w + '” is in the vault.');
+    } else if (v === 'all') spellList(host);
+  }
+  // Every misspelled word at once: this chapter, or the whole book.
+  async function spellList(host) {
+    let speller = host.speller();
+    if (!speller) { try { speller = await makeSpeller(host.book); } catch (e) { toast('Spelling could not load. Try again when you are online.'); return; } }
+    await host.flush();
+    let whole = false, drawing = 0;
+    const kept = new Set(); // chapters already put in Version history
+    const pick = await openDialog((done) => {
+      const box = h('div', { class: 'spell-list' }), head = h('p', { class: 'spell-head', role: 'status' }), foot = h('div', { class: 'spell-foot' });
+      const scope = h('div', { class: 'seg', role: 'group', 'aria-label': 'Where to look' });
+      let lastUndo = null;
+      async function draw() {
+        const turn = ++drawing;
+        scope.replaceChildren(...[[false, 'This chapter'], [true, 'Whole book']].map(([v, l]) => h('button', { class: v === whole ? 'on' : null, 'aria-pressed': String(v === whole), onclick: () => { whole = v; draw(); } }, l)));
+        const texts = [{ id: host.id, text: host.text() }];
+        if (whole) for (const c of await DB.bookChapters(host.book.id)) if (c.id !== host.id && !c.part) texts.push({ id: c.id, text: c.body || '' });
+        if (turn !== drawing) return;
+        if (speller.foreign(texts.map((t) => t.text).join('\n'))) {
+          head.textContent = 'This doesn’t look like English, so Fablesmith leaves its spelling alone.'; box.replaceChildren(); foot.replaceChildren(); return;
+        }
+        const words = new Map();
+        for (const t of texts) for (const x of speller.find(t.text)) { const g = words.get(x.w) || { w: x.w, n: 0, here: null }; g.n++; if (t.id === host.id && !g.here) g.here = x; words.set(x.w, g); }
+        const list = [...words.values()].sort((a, b) => b.n - a.n || a.w.localeCompare(b.w));
+        head.textContent = list.length ? plural(list.length, 'word') + ' to look at' + (list.length > 200 ? '. Here are the first 200.' : '.') : 'No spelling mistakes found.';
+        box.replaceChildren();
+        await drawFoot();
+        for (const g of list.slice(0, 200)) {
+          if (turn !== drawing || !box.isConnected) return;
+          box.append(row(g));
+          await new Promise((r) => setTimeout(r, 0)); // finding matches takes a moment for each word
+        }
+      }
+      function row(g) {
+        const el = h('div', { class: 'spell-row' });
+        const label = '“' + g.w + '”' + (g.n > 1 ? ' × ' + g.n : '');
+        el.append(g.here ? h('button', { class: 'spell-word', title: 'Show it on the page', onclick: () => done(g.here) }, label) : h('span', { class: 'spell-word' }, label),
+          h('div', { class: 'spell-tips' }, ...speller.suggest(g.w, 3).map((t) => h('button', { class: 'chip', 'aria-label': 'Change ' + g.w + ' to ' + t, onclick: () => change(el, g, t) }, t)),
+            h('button', { class: 'text-btn', 'aria-label': g.w + ' is right', onclick: async () => { await spellRight(g.w); speller = await makeSpeller(host.book); el.replaceChildren(h('span', { class: 'spell-done' }, '“' + g.w + '” is right. It won’t be marked again.')); drawFoot(); } }, 'It’s right')));
+        return el;
+      }
+      async function change(el, g, to) {
+        if (el.dataset.busy) return;
+        el.dataset.busy = '1';
+        const back = []; let n = 0;
+        const spots = speller.find(host.text()).filter((x) => x.w === g.w);
+        if (spots.length) {
+          const old = host.text(); n += spots.length;
+          if (!kept.has(host.id)) { kept.add(host.id); await host.keep(); }
+          const now = spliceWords(old, spots, to);
+          host.set(now, g.w, to); back.push(async () => { if (host.text() !== now) return false; host.set(old, to, g.w); return true; });
+          await host.flush();
+        }
+        if (whole) for (const c of await DB.bookChapters(host.book.id)) {
+          if (c.id === host.id || c.part) continue;
+          const old = c.body || '', at = speller.find(old).filter((x) => x.w === g.w);
+          if (!at.length) continue;
+          if (!kept.has(c.id)) { kept.add(c.id); await DB.addSnapshot(c, 'before-replace'); }
+          const now = spliceWords(old, at, to);
+          try { await DB.updateChapter(c.id, { body: now, base: old, noCount: true }); } catch (e) { if (!e.stored) throw e; continue; } // being written in another window: leave it
+          await followWords(c.id, g.w, to); n += at.length;
+          back.push(async () => { try { await DB.updateChapter(c.id, { body: old, base: now, noCount: true }); } catch (e) { return false; } await followWords(c.id, to, g.w); return true; });
+        }
+        if (lastUndo) lastUndo.remove();
+        const said = h('span', { class: 'spell-done', role: 'status' }, '“' + g.w + '” is now “' + to + '”' + (n > 1 ? ' in ' + n + ' places.' : '.'));
+        lastUndo = h('button', { class: 'text-btn', onclick: async () => {
+          let all = true; for (const f of back) all = (await f()) && all;
+          await host.flush();
+          if (all) el.replaceWith(row(g)); else said.textContent = 'Some of it changed since. Version history has the words from before.';
+        } }, 'Undo');
+        el.replaceChildren(said, lastUndo);
+      }
+      async function drawFoot() {
+        const mine = (await DB.getSetting('spell:words')) || [], uk = await spellUK(), on = (await DB.getSetting('spellCheck')) !== false;
+        const again = async () => { speller = await makeSpeller(host.book); draw(); };
+        foot.replaceChildren(...[
+          mine.length ? h('details', null, h('summary', null, 'Words you said are right (' + mine.length + ')'), h('div', { class: 'chips' }, ...mine.slice().sort((a, b) => a.localeCompare(b)).map((w) => h('button', { class: 'chip', 'aria-label': 'Check ' + w + ' again', onclick: async () => { await DB.setSetting('spell:words', mine.filter((x) => x !== w)); again(); } }, w + '  ✕')))) : null,
+          h('button', { class: 'text-btn', onclick: async () => { await DB.setSetting('spellUK', !uk); again(); } }, 'Spelling: ' + (uk ? 'British' : 'American') + ' (tap to change)'),
+          h('button', { class: 'text-btn', onclick: async () => { await DB.setSetting('spellCheck', !on); drawFoot(); } }, 'Underline mistakes in Revise mode: ' + (on ? 'On' : 'Off, the browser does it'))].filter(Boolean));
+      }
+      draw();
+      return [h('div', { class: 'spell-box' }, h('h2', null, 'Spelling'), scope, head, box, foot, h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(null) }, 'Done')))];
+    }, { sheet: true });
+    drawing++;
+    await host.reload();
+    if (pick) host.show(pick);
+  }
+  // Notes and Describe later passages find their place by their words, so they follow a changed word.
+  async function followWords(chapterId, from, to) {
+    for (const k of ['desc:', 'notes:']) {
+      const recs = await DB.getSetting(k + chapterId);
+      if (!Array.isArray(recs) || !recs.length) continue;
+      let hit = false;
+      for (const r of recs) if (r.text) { const t = r.text.replace(wordRe(from), () => to); if (t !== r.text) { r.text = t; hit = true; } }
+      if (hit) await DB.setSetting(k + chapterId, recs);
+    }
+  }
+
   // The curly mark for a straight quote just typed at `at` in v, or null to leave it.
   function curlyFor(v, at) {
     const q = v[at];

@@ -43,7 +43,7 @@ Screens checked on a computer and a phone. All six fixed 2026-12-25 (test: "Look
 6. [x] Sliders and fold-out arrows in the cover maker (and other panels) are the browser's plain blue ones, not FableSmith's own look.
 
 ## 3. Writing features (most useful to writers first)
-1. [ ] Spell check that knows vault names (characters, places), and "ignore this word" that's remembered (ProWritingAid, Word).
+1. [x] (2026-12-26) Spell check that knows vault names (characters, places), and "ignore this word" that's remembered (ProWritingAid, Word).
 2. [ ] AI that works without the writer's own key (Sudowrite, Novelcrafter). Could use the website's free Cloudflare AI allowance; warn Raven about any cost before building.
 3. [ ] Grammar and style checking while typing (ProWritingAid, Grammarly, Word Editor).
 4. [ ] AI that drafts a scene from its scene card or beat (Sudowrite Story Engine, Novelcrafter).

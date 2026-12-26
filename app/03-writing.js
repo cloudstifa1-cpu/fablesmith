@@ -62,8 +62,10 @@
     const flipOn = rich && (await DB.getSetting('writeFlip')) || false; // type on pages that turn side to side: true = screen size, 'book' = real pages
     let side = null;
     if (stale(token)) return;
+    const ownSpell = (await DB.getSetting('spellCheck')) !== false; // Fablesmith's own spell check (it knows the vault); off = the browser's
+    let speller = null, wrong = [], typedAt = false;
     const taAttrs = { class: 'page-text', placeholder: mode === 'draft' ? 'Start writing. Messy is fine — nothing gets corrected in Draft mode.' : 'Start writing…',
-      spellcheck: mode === 'revise' ? 'true' : 'false', autocorrect: mode === 'revise' ? 'on' : 'off', 'aria-label': 'Chapter text' };
+      spellcheck: mode === 'revise' && !ownSpell ? 'true' : 'false', autocorrect: mode === 'revise' ? 'on' : 'off', 'aria-label': 'Chapter text' };
     const ta = rich ? RichText.create(taAttrs) : h('textarea', taAttrs);
     // Where a stretch of text is on screen (search hits, Describe later reminders).
     const spot = (sel) => {
@@ -242,7 +244,36 @@
     async function reloadLinks() {
       matcher = Links.build(forBook(await DB.listNoteMeta(), book));
       if (!stale(token)) paint();
+      if (speller) await startSpelling(); // the names it knows changed too
     }
+    // ---- Spelling ----
+    async function startSpelling() {
+      let next = null;
+      if (mode === 'revise' && (await DB.getSetting('spellCheck')) !== false) try { const s = await makeSpeller(book); if (!s.foreign(ta.value)) next = s; } catch (e) { console.error(e); }
+      if (stale(token)) return;
+      speller = next;
+      ta.setAttribute('spellcheck', String(mode === 'revise' && !speller)); // another language, or no word list: the browser's own
+      paint();
+    }
+    const follow = (from, to) => {
+      const re = wordRe(from), go = (recs) => { for (const r of recs) if (r.text) r.text = r.text.replace(re, () => to); };
+      if (described.length) { go(described); saveDescribed(); }
+      if (notes.length) { go(notes); saveNotes(); }
+    };
+    const spellHost = {
+      id, book, speller: () => speller, flush: () => saver.flush(), text: () => ta.value, keep: () => snapNow('before-replace'),
+      set: (text, from, to) => { follow(from, to); ta.value = text; hit = null; refresh(); saver.changed(); if (markers) markers.later(); },
+      swap: (x, to) => {
+        const v = ta.value, y = window.scrollY;
+        if (v.slice(x.s, x.e) !== x.w) return;
+        for (const [list, save] of [[dRanges, saveDescribed], [nRanges, saveNotes]]) for (const d of list) if (x.s >= d.s && x.e <= d.e) { d.rec.text = v.slice(d.s, x.s) + to + v.slice(x.e, d.e); save(); }
+        ta.value = v.slice(0, x.s) + to + v.slice(x.e);
+        hit = null; refresh(); saver.changed(); if (markers) markers.later();
+        ta.setSelectionRange(x.s + to.length, x.s + to.length); window.scrollTo(0, y);
+      },
+      show: (x) => { hit = { s: x.s, e: x.e }; paint(); const m = spot('mark.hit'); if (m) m.scrollIntoView({ block: 'center' }); setTimeout(() => { if (!stale(token) && !findBar) { hit = null; paint(); } }, 2500); },
+      reload: async () => { await reloadLinks(); if (!speller) await startSpelling(); },
+    };
     // Entries mentioned in this chapter (computer layout).
     const showInChapter = debounce(async () => {
       if (!wide) return;
@@ -269,6 +300,8 @@
       while ((m = fnRe.exec(t))) marks.push({ s: m.index, e: m.index + m[0].length, cls: 'fn' });
       for (const f of formatMarks(t)) marks.push(f);
       if (checks) for (const x of Revise.find(t, checks.kinds)) marks.push({ s: x.s, e: x.e, cls: 'rv rv-' + x.kind });
+      wrong = speller ? speller.find(t, typedAt && ta.selectionStart === ta.selectionEnd ? ta.selectionEnd : -1) : [];
+      for (const x of wrong) marks.push({ s: x.s, e: x.e, cls: 'sw' });
       // Described passages: a different underline, around (not over) links and markings inside them.
       dRanges = [];
       for (const rec of described) {
@@ -698,6 +731,8 @@
       const p = ta.selectionStart;
       const ph = reminderAt(p);
       if (ph) { describeNow(ph); return; }
+      const bad = wrong.find((x) => p > x.s && p < x.e && ta.value.slice(x.s, x.e) === x.w);
+      if (bad) { ta.blur(); spellCard(spellHost, bad); return; }
       const r = ranges.find((x) => p > x.s && p < x.e);
       if (!r) {
         const d = dRanges.find((x) => p > x.s && p < x.e);
@@ -1540,6 +1575,7 @@
         { label: 'Typewriter scrolling: ' + (typewriter ? 'On' : 'Off'), sub: 'Keeps the line you are typing in the same spot', icon: 'scroll', value: 'typewriter' },
         { label: sprint ? 'Stop the writing sprint' : 'Writing sprint', sub: 'A timer, and how many words you write before it rings', icon: 'timer', value: 'sprint' },
         { label: reader ? 'Stop reading aloud' : 'Read aloud from the cursor', sub: 'Hear your words in the device\'s voice. Great for catching mistakes.', icon: 'speaker', value: 'read' },
+        { label: 'Spelling…', sub: 'Go through the misspelled words, here or in the whole book', icon: 'check', value: 'spell' },
         { label: 'Revision checks' + (checks ? ': On' : ''), sub: 'Repeated words, filter words, adverbs, passive voice, long sentences', icon: 'check', value: 'checks' },
         { label: 'Version history', sub: 'Earlier versions of this chapter, saved automatically', icon: 'undo', value: 'history' },
       ];
@@ -1567,6 +1603,7 @@
       else if (v === 'sprint') startSprint();
       else if (v === 'read') readAloud();
       else if (v === 'checks') toggleChecks();
+      else if (v === 'spell') spellList(spellHost);
       else if (v === 'history') { await saver.flush(); await snapNow('auto'); nav('#/history/' + encodeURIComponent(id)); }
       else if (v === 'options') optionsMenu(book.id);
     }
@@ -1629,6 +1666,11 @@
     }
     writeReturn = null;
     if (mode === 'revise' && (await DB.getSetting('revise:on'))) openChecks();
+    if (mode === 'revise' && ownSpell) startSpelling();
+    ta.addEventListener('beforeinput', () => { typedAt = true; });
+    const typedDone = () => { if (typedAt) { typedAt = false; if (speller) paint(); } };
+    ta.addEventListener('blur', typedDone); ta.addEventListener('pointerdown', typedDone);
+    ta.addEventListener('keyup', (e) => { if (/^Arrow|^Page|^Home|^End/.test(e.key)) typedDone(); });
     if (await DB.getSetting('focus:on')) setFocus(true, true);
     updateNotesPanel();
     if (await padOn()) (side ? side.bar : view).append(cursorPad(ta));
@@ -1642,6 +1684,7 @@
 
     // Keyboard shortcuts (computers).
     const onKey = (e) => {
+      if (e.key === 'F7' && !document.querySelector('dialog[open]')) { e.preventDefault(); spellList(spellHost); return; } // like Word
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const k = e.key.toLowerCase();
       if (k === 'l') { e.preventDefault(); createLink(); }
