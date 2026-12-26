@@ -141,6 +141,7 @@
       { label: 'Add a part', sub: 'A "Part One" title page at the end; move it where it goes', icon: 'book', value: 'part' },
       { label: 'Story timeline', sub: 'What happens when, in order', icon: 'timeline', value: 'timeline' },
       { label: 'Preview as ebook', sub: 'See it the way an e-reader shows it', icon: 'book', value: 'ebookview' },
+      { label: 'Check for printing', sub: 'Margins, page count and pictures against Amazon KDP and IngramSpark rules', icon: 'check', value: 'printcheck' },
       { label: 'Export as ebook (.epub)', sub: 'For Kindle, Apple Books, Google Play Books, Kobo', icon: 'book', value: 'epub' },
       { label: 'Export as PDF', sub: 'Looks exactly like Page view', icon: 'pages', value: 'pdf' },
       { label: 'Export to Word (.docx)', icon: 'word', value: 'docx' },
@@ -163,6 +164,7 @@
       }
     } else if (v === 'pdf') {
       await exportPdf(b.id);
+    } else if (v === 'printcheck') { await printCheck(b.id);
     } else if (v === 'epub') {
       await exportEpub(b.id);
     } else if (v === 'details') {
@@ -277,6 +279,13 @@
       if (author == null) return;
       await DB.setSetting('authorName', author);
       if (author) await DB.updateBook(bookId, { details: { author }, quiet: true });
+    }
+    if (chapters.some((c) => Fmt.parse(c.body || '').some((b) => b.kind === 'pic' && /^(page|edge|spread|half)$/.test(b.size)))) {
+      const v = await actionSheet('Which kind of ebook?', [
+        { label: 'Fixed pages', sub: 'Every page looks exactly like Page view. Best for picture books on Kindle and Apple Books', icon: 'pages', value: 'fixed' },
+        { label: 'Flowing text', sub: 'Readers can change the text size. Best when it is mostly words', icon: 'book', value: 'flow' }]);
+      if (!v) return;
+      if (v === 'fixed') { await exportFixedEpub(await DB.getBook(bookId), chapters, author); return; }
     }
     download(safeName(book.title) + '.epub', Books.epub(book, chapters, author, await loadPictures(book, chapters), await getPaper().then((p) => (p ? [p.bg, p.fg] : null))), 'application/epub+zip');
   }

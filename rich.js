@@ -67,7 +67,7 @@
   }
   function picImg(el, b) {
     let img = el.querySelector('img.rb-picimg');
-    const src = pictures.get(String(b.name).toLowerCase());
+    const src = pictures.get(Fmt.picKey(b)) || pictures.get(String(b.name).toLowerCase());
     if (!src) { if (img) img.remove(); el.classList.add('rb-pic-none'); return; }
     el.classList.remove('rb-pic-none');
     if (!img) { img = document.createElement('img'); img.className = 'rb-picimg'; img.contentEditable = 'false'; img.draggable = false; el.append(img); }

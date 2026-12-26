@@ -46,9 +46,9 @@
       else if (b.kind === 'center') html += '<p class="ctr">' + inline(b.text) + '</p>\n';
       else if (b.kind === 'quote') html += '<blockquote><p>' + inline(b.text) + '</p></blockquote>\n';
       else if (b.kind === 'pic') {
-        const href = picRef(b.name);
+        const href = picRef(b);
         const ov = b.caption && (b.over || (b.size === 'edge' || b.size === 'spread' ? 'bottom' : '')) || '';   // words over the picture
-        html += href ? '<figure class="pic pic-' + (b.size || 'large') + (ov ? ' pic-over pic-over-' + ov : '') + '"><img src="' + href + '" alt="' + xesc(b.caption || b.name) + '"/>' + (b.caption ? '<figcaption>' + inline(b.caption) + '</figcaption>' : '') + '</figure>\n'
+        html += href ? '<figure class="pic pic-' + (b.size || 'large') + (ov ? ' pic-over pic-over-' + ov + (b.look ? ' look-' + b.look : '') : '') + (b.side ? ' beside-' + b.side : '') + '"><img src="' + href + '" alt="' + xesc(b.caption || b.name) + '"/>' + (b.caption ? '<figcaption' + (ov && b.spot ? ' style="left: ' + b.spot.x + '%; right: auto; top: ' + b.spot.y + '%; bottom: auto; -webkit-transform: translate(-50%, -50%); transform: translate(-50%, -50%);"' : '') + '>' + inline(b.caption) + '</figcaption>' : '') + '</figure>\n'
           : '<p class="break">[Picture: ' + xesc(b.name) + ']</p>\n';
       } else if (b.kind === 'break') html += '<p class="break">' + xesc(d.ornament.replace(/ {3}/g, ' ')) + '</p>\n';
       else if (b.kind === 'item') html += '<p class="li lv' + b.level + '"><span class="mk">' + xesc(b.mark) + '</span> ' + inline(b.text) + '</p>\n';
@@ -90,6 +90,8 @@
     '.t-minimal h1 { font-weight: normal; font-size: 1.15em; margin-top: 5em; }\n' +
     '.part { text-align: center; } .part h1 { margin-top: 40%; font-size: 1.8em; page-break-before: auto; }\n' +
     '.pic { margin: 1em 0; text-align: center; page-break-inside: avoid; } .pic img { max-width: 100%; max-height: 80vh; } .pic-small img { max-width: 40%; max-height: 30vh; } .pic-medium img { max-width: 70%; max-height: 45vh; } .pic-page { page-break-before: always; page-break-after: always; margin: 0; } .pic-page img { max-height: 95vh; } .pic-edge, .pic-spread { page-break-before: always; page-break-after: always; margin: 0; } .pic-edge img, .pic-spread img { width: 100%; max-height: 100vh; object-fit: cover; } .pic-over { position: relative; } .pic-over figcaption { position: absolute; left: 6%; right: 6%; margin: 0; background: rgba(255,255,255,.86); color: #111; padding: .4em .6em; border-radius: .4em; font-style: normal; font-size: 1.15em; } .pic-over-top figcaption { top: 4%; } .pic-over-bottom figcaption { bottom: 4%; } .pic figcaption { font-style: italic; font-size: .9em; margin-top: .4em; text-indent: 0; }\n' +
+    '.pic-half { page-break-before: always; } .pic-half img { max-height: 50vh; } .beside-left { float: left; margin: .2em 1em .4em 0; width: 45%; } .beside-right { float: right; margin: .2em 0 .4em 1em; width: 45%; } .beside-left img, .beside-right img { max-width: 100%; max-height: none; }\n' +
+    '.pic-over.look-dark figcaption { background: rgba(15,15,20,.78); color: #fff; } .pic-over.look-none figcaption { background: none; } .pic-over.look-shadow figcaption { background: none; color: #fff; text-shadow: 0 0 .25em #000, 0 0 .5em #000; }\n' +
     '.noteref { text-decoration: none; } .notes { margin-top: 2em; border-top: 1px solid; font-size: .85em; } .notes h2 { font-size: 1em; text-align: left; } .notes p { text-indent: 0; }\n' +
     '.drop { float: left; font-size: 3.2em; line-height: .9; margin: .05em .08em 0 0; } .sc { font-variant: small-caps; letter-spacing: .04em; }\n';
 
@@ -133,14 +135,14 @@
     const fs = Fmt.settings(book), nums = Fmt.chapterNumbers(chapters);
     // Pictures: one file per picture used, shared by every chapter that shows it.
     const picFiles = new Map();
-    picRef = (name) => {
-      const k = String(name).toLowerCase();
+    picRef = (b) => {
+      const k = Fmt.picKey(b);
       if (picFiles.has(k)) return picFiles.get(k);
-      const p = pics && pics.get(k), b = p && dataUrlBytes(p.src);
-      if (!b) return null;
-      const href = 'images/pic' + (picFiles.size + 1) + (b.type === 'image/png' ? '.png' : '.jpg');
-      files.push(['OEBPS/' + href, b.bytes]);
-      extra.push('<item id="pic' + (picFiles.size + 1) + '" href="' + href + '" media-type="' + b.type + '"/>');
+      const p = pics && pics.get(k), f = p && dataUrlBytes(p.src);
+      if (!f) return null;
+      const href = 'images/pic' + (picFiles.size + 1) + (f.type === 'image/png' ? '.png' : '.jpg');
+      files.push(['OEBPS/' + href, f.bytes]);
+      extra.push('<item id="pic' + (picFiles.size + 1) + '" href="' + href + '" media-type="' + f.type + '"/>');
       picFiles.set(k, href);
       return href;
     };
@@ -159,6 +161,42 @@
       (cov ? '<meta name="cover" content="cover-img"/>' : '') + '<meta property="dcterms:modified">' + modified + '</meta></metadata>' +
       '<manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/><item id="css" href="style.css" media-type="text/css"/><item id="title" href="title.xhtml" media-type="application/xhtml+xml"/>' + extra.join('') + items + '</manifest>' +
       '<spine toc="ncx">' + (cov ? '<itemref idref="cover"/>' : '') + '<itemref idref="title"/>' + front.map((f) => '<itemref idref="' + f + '"/>').join('') + spine + '</spine></package>\n']);
+    return Docx.zip(files);
+  }
+
+  // A fixed-layout ebook: every page looks exactly like Page view (for picture books). The app hands over the
+  // finished pages. pages: [{ html (XHTML inside the body), title? }], w/h in px, css, fonts: [[name, bytes]],
+  // images: [[name, type, bytes]], cover: data URL. Odd pages are right-hand pages.
+  function fixed({ book, author, w, h, pages, css, fonts, images }) {
+    const d = Fmt.details(book), title = book.title || 'Untitled book', id = 'urn:uuid:' + String(book.id).replace(/[^a-z0-9-]/gi, '').replace(/^[0-9a-f]/, (c) => (parseInt(c, 16) ^ 1).toString(16)); // its own book, not the flowing one
+    author = d.author || author;
+    const files = [['mimetype', 'application/epub+zip'], ['META-INF/container.xml', '<?xml version="1.0" encoding="UTF-8"?>\n<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>']];
+    const items = [], spine = [], head = (t) => '<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="en" lang="en"><head><meta charset="utf-8"/><title>' + xesc(t) + '</title><meta name="viewport" content="width=' + w + ', height=' + h + '"/><link rel="stylesheet" type="text/css" href="page.css"/></head>';
+    const cov = dataUrlBytes(d.cover);
+    if (cov) {
+      const ext = cov.type === 'image/png' ? 'png' : 'jpg';
+      files.push(['OEBPS/cover.' + ext, cov.bytes], ['OEBPS/cover.xhtml', head('Cover') + '<body epub:type="cover"><img src="cover.' + ext + '" alt="' + xesc(title) + '" style="width: ' + w + 'px; height: ' + h + 'px; object-fit: contain;"/></body></html>\n']);
+      items.push('<item id="cover-img" href="cover.' + ext + '" media-type="' + cov.type + '" properties="cover-image"/><item id="cover" href="cover.xhtml" media-type="application/xhtml+xml"/>');
+      spine.push('<itemref idref="cover" properties="rendition:page-spread-center"/>');
+    }
+    files.push(['OEBPS/page.css', css]);
+    items.push('<item id="css" href="page.css" media-type="text/css"/>');
+    fonts.forEach(([n, b], i) => { files.push(['OEBPS/fonts/' + n, b]); items.push('<item id="font' + (i + 1) + '" href="fonts/' + n + '" media-type="font/woff2"/>'); });
+    images.forEach(([n, t, b], i) => { files.push(['OEBPS/images/' + n, b]); items.push('<item id="img' + (i + 1) + '" href="images/' + n + '" media-type="' + t + '"/>'); });
+    const toc = [];
+    pages.forEach((p, i) => {
+      const n = 'page' + (i + 1);
+      files.push(['OEBPS/' + n + '.xhtml', head(p.title || title) + '<body>' + p.html + '</body></html>\n']);
+      items.push('<item id="' + n + '" href="' + n + '.xhtml" media-type="application/xhtml+xml"/>');
+      spine.push('<itemref idref="' + n + '" properties="page-spread-' + (i % 2 ? 'left' : 'right') + '"/>');
+      if (p.title) toc.push('<li><a href="' + n + '.xhtml">' + xesc(p.title) + '</a></li>');
+    });
+    if (!toc.length) toc.push('<li><a href="page1.xhtml">' + xesc(title) + '</a></li>');
+    files.push(['OEBPS/nav.xhtml', '<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="en" lang="en"><head><meta charset="utf-8"/><title>Contents</title></head><body><nav epub:type="toc" id="toc"><h1>Contents</h1><ol>' + toc.join('') + '</ol></nav></body></html>\n']);
+    files.push(['OEBPS/content.opf', '<?xml version="1.0" encoding="UTF-8"?>\n<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bookid" xml:lang="en" prefix="rendition: http://www.idpf.org/vocab/rendition/#">' +
+      '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="bookid">' + id + '</dc:identifier><dc:title>' + xesc(title) + '</dc:title><dc:language>en</dc:language>' + (author ? '<dc:creator>' + xesc(author) + '</dc:creator>' : '') +
+      '<meta property="dcterms:modified">' + new Date().toISOString().replace(/\.\d+Z$/, 'Z') + '</meta><meta property="rendition:layout">pre-paginated</meta><meta property="rendition:orientation">auto</meta><meta property="rendition:spread">landscape</meta>' +
+      '<meta name="fixed-layout" content="true"/><meta name="original-resolution" content="' + w + 'x' + h + '"/>' + (cov ? '<meta name="cover" content="cover-img"/>' : '') + '</metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>' + items.join('') + '</manifest><spine>' + spine.join('') + '</spine></package>\n']);
     return Docx.zip(files);
   }
 
@@ -277,6 +315,8 @@
       return pad + (/Letter$/.test(fmt) && n <= 26 ? String.fromCharCode((/^upper/.test(fmt) ? 64 : 96) + n) : n) + '. ';
     }
     const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+    // The box Fablesmith puts words over a picture in: those words are in the picture's own line already.
+    const ownBox = (x) => { for (let n = x; n && n.nodeType === 1; n = n.parentNode) if (n.localName === 'anchor') return localAll(n, 'docPr').some((d) => /^Fablesmith words/.test(d.getAttribute('name') || '')); return false; };
     const localAll = (el, name) => Array.from(el.getElementsByTagName('*')).filter((x) => x.localName === name);
     // A picture in a paragraph -> its [PICTURE: ] line. Ones Fablesmith wrote carry their own line.
     const picLines = [];
@@ -306,8 +346,8 @@
         else if (n === 'noBreakHyphen') t += '-';
         else if (n === 'br' || n === 'cr') t += ' ';
         else if (n === 'footnoteReference' || n === 'endnoteReference') { const f = noteTexts[n.replace('Reference', '')].get(attr(k, 'id')); if (f) t += '[^' + f + ']'; }
-        else if (n === 'drawing' || n === 'pict' || n === 'object') { if (localAll(k, 'txbxContent').length) missed.add('text boxes'); else picture(k); }
-        else if (n === 'AlternateContent') { if (localAll(k, 'txbxContent').length) missed.add('text boxes'); else picture(k); }
+        else if (n === 'drawing' || n === 'pict' || n === 'object') { const t = localAll(k, 'txbxContent'); if (!t.length) picture(k); else if (!t.every(ownBox)) missed.add('text boxes'); }
+        else if (n === 'AlternateContent') { const t = localAll(k, 'txbxContent'); if (!t.length) picture(k); else if (!t.every(ownBox)) missed.add('text boxes'); }
       }
       return t ? { t, b: on('b'), i: on('i'), u: on('u'), s: on('strike') || on('dstrike'), ins: mode === 'ins', del: mode === 'del' } : null;
     };
@@ -393,7 +433,7 @@
       // A comment on just a point (no words) goes on that whole paragraph.
       for (const d of done) if (!d.para && d.chapter === cur) { d.para = text; }
     }
-    if (doc.getElementsByTagNameNS(W, 'txbxContent').length) missed.add('text boxes');
+    if (Array.from(doc.getElementsByTagNameNS(W, 'txbxContent')).some((x) => !ownBox(x))) missed.add('text boxes');
     for (const x of pictures) { x.bytes = await z.bytes(x.path); if (!x.bytes) missed.add('some pictures'); }
     const out = chapters.map((c) => {
       const body = c.lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
@@ -792,5 +832,5 @@
     return out;
   }
 
-  self.Books = { epub, read, EXTS, fromScrivener, rtfToText };
+  self.Books = { fixed, epub, read, EXTS, fromScrivener, rtfToText };
 })();

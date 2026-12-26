@@ -633,6 +633,7 @@
       { label: 'Add a part', sub: 'A "Part One" title page at the end; move it where it goes', icon: 'book', value: 'part' },
       { label: 'Story timeline', sub: 'What happens when, in order', icon: 'timeline', value: 'timeline' },
       { label: 'Preview as ebook', sub: 'See it the way an e-reader shows it', icon: 'book', value: 'ebookview' },
+      { label: 'Check for printing', sub: 'Margins, page count and pictures against Amazon KDP and IngramSpark rules', icon: 'check', value: 'printcheck' },
       { label: 'Export as ebook (.epub)', sub: 'For Kindle, Apple Books, Google Play Books, Kobo', icon: 'book', value: 'epub' },
       { label: 'Export as PDF', sub: 'Looks exactly like Page view', icon: 'pages', value: 'pdf' },
       { label: 'Export to Word (.docx)', icon: 'word', value: 'docx' },
@@ -655,6 +656,7 @@
       }
     } else if (v === 'pdf') {
       await exportPdf(b.id);
+    } else if (v === 'printcheck') { await printCheck(b.id);
     } else if (v === 'epub') {
       await exportEpub(b.id);
     } else if (v === 'details') {
@@ -769,6 +771,13 @@
       if (author == null) return;
       await DB.setSetting('authorName', author);
       if (author) await DB.updateBook(bookId, { details: { author }, quiet: true });
+    }
+    if (chapters.some((c) => Fmt.parse(c.body || '').some((b) => b.kind === 'pic' && /^(page|edge|spread|half)$/.test(b.size)))) {
+      const v = await actionSheet('Which kind of ebook?', [
+        { label: 'Fixed pages', sub: 'Every page looks exactly like Page view. Best for picture books on Kindle and Apple Books', icon: 'pages', value: 'fixed' },
+        { label: 'Flowing text', sub: 'Readers can change the text size. Best when it is mostly words', icon: 'book', value: 'flow' }]);
+      if (!v) return;
+      if (v === 'fixed') { await exportFixedEpub(await DB.getBook(bookId), chapters, author); return; }
     }
     download(safeName(book.title) + '.epub', Books.epub(book, chapters, author, await loadPictures(book, chapters), await getPaper().then((p) => (p ? [p.bg, p.fg] : null))), 'application/epub+zip');
   }
@@ -1791,7 +1800,7 @@
         { label: 'Scene break  * * *', icon: 'format', value: 'break' },
         { label: 'Footnote…', sub: 'A note at the bottom of the page in Word, and at the chapter\'s end in PDF and ebooks', icon: 'format', value: 'footnote' },
         { label: /^\s*\|/.test(lineAt(s0)) ? 'Change this table…' : 'Table…', sub: 'Rows and columns, with borders', icon: 'format', value: 'table' },
-        { label: 'Picture…', sub: 'A map, drawing or photo on its own line, with a caption', icon: 'image', value: 'picture' },
+        { label: Fmt.PIC_RE.test(lineAt(s0)) ? 'Change this picture…' : 'Picture…', sub: 'A map, drawing or photo on its own line, with a caption', icon: 'image', value: 'picture' },
         { sep: true },
         { label: 'Bold', sub: 'Select words first', icon: 'format', value: 'bold' },
         { label: 'Italic', sub: 'Select words first', icon: 'format', value: 'italic' },
@@ -1857,43 +1866,96 @@
       done(s + ins.length);
     }
 
-    // Picture: pick a vault entry's picture or a new file (it becomes a vault entry), add a caption.
+    // Picture: pick a vault entry's picture or a new file (it becomes a vault entry), choose how it sits on
+    // the page, and drag its words and the picture itself. On a [PICTURE: …] line it changes that picture.
     async function insertPicture(at) {
       const withPics = forBook(await DB.listNoteMeta(), book).filter((m) => m.img).sort((a, b) => a.title.localeCompare(b.title));
-      let file = null;
+      const v0 = ta.value, l0 = v0.lastIndexOf('\n', at - 1) + 1, l1 = v0.indexOf('\n', l0) < 0 ? v0.length : v0.indexOf('\n', l0);
+      const old = Fmt.PIC_RE.test(v0.slice(l0, l1)) ? Fmt.parse(v0.slice(l0, l1))[0] : null;
+      const S = Fmt.settings(book), P = Fmt.PAGES[S.page] || Fmt.PAGES.letter;
+      let file = null, src = '', dims = [4, 3];
+      const st = { size: 'large', over: '', look: '', spot: null, crop: { z: 100, x: 50, y: 50 }, side: '' };
+      if (old) Object.assign(st, { size: old.size, over: old.over, look: old.look || '', spot: old.spot || null, side: old.side || '' }, old.crop ? { crop: Object.assign({}, old.crop) } : {});
       const res = await openDialog((done) => {
-        const pick = h('select', { class: 'field', 'aria-label': 'Picture' }, h('option', { value: '' }, withPics.length ? 'Choose a vault picture…' : 'No vault pictures yet'),
+        const pick = h('select', { class: 'field', 'aria-label': 'Picture', onchange: () => { file = null; up.value = ''; load(); } }, h('option', { value: '' }, withPics.length ? 'Choose a vault picture…' : 'No vault pictures yet'),
           ...withPics.map((m) => h('option', { value: m.id }, m.title)));
-        const up = h('input', { type: 'file', accept: 'image/*', class: 'field', 'aria-label': 'New picture file', onchange: () => { file = up.files[0] || null; if (file) { pick.value = ''; name.value = name.value || file.name.replace(/\.[^.]+$/, ''); } } });
+        const up = h('input', { type: 'file', accept: 'image/*', class: 'field', 'aria-label': 'New picture file', onchange: () => { file = up.files[0] || null; if (file) { pick.value = ''; name.value = name.value || file.name.replace(/\.[^.]+$/, ''); } load(); } });
         const name = h('input', { class: 'field', placeholder: 'Name for a new picture, e.g. Map of Terra', 'aria-label': 'Picture name' });
-        const cap = h('input', { class: 'field', placeholder: 'Caption (optional)', 'aria-label': 'Caption' });
-        const over = h('select', { class: 'field', 'aria-label': 'Where the caption goes' }, h('option', { value: '' }, 'Under the picture'),
+        const cap = h('textarea', { class: 'field', rows: 2, placeholder: 'Words for the picture (optional)', 'aria-label': 'Caption', oninput: () => draw() });
+        const over = h('select', { class: 'field', 'aria-label': 'Where the caption goes', onchange: () => { st.over = over.value; st.spot = null; draw(); } }, h('option', { value: '' }, 'Under the picture'),
           ...Object.keys(Fmt.OVER).map((k) => h('option', { value: k }, Fmt.OVER[k])));
-        const size = h('select', { class: 'field', 'aria-label': 'Picture size' },
-          ...Object.keys(Fmt.PIC_SIZES).map((k) => h('option', { value: k, selected: k === 'large' ? '' : null }, Fmt.PIC_SIZES[k].label + (k === 'page' ? ' (a page to itself, for picture books)' : ''))));
-        return [h('h2', null, 'Put a picture in the book'),
-          h('p', { class: 'sub' }, 'It goes on its own line as [PICTURE: name | caption | size] and shows on this page, in Page view, PDF, ebook and Word.'),
+        const look = h('select', { class: 'field', 'aria-label': 'Behind the words', onchange: () => { st.look = look.value; draw(); } }, h('option', { value: '' }, 'Light box'), h('option', { value: 'dark' }, 'Dark box'), h('option', { value: 'none' }, 'No box'), h('option', { value: 'shadow' }, 'No box, white words with a shadow'));
+        const size = h('select', { class: 'field', 'aria-label': 'Picture size', onchange: () => { st.size = size.value; if (!/^(small|medium)$/.test(st.size)) st.side = ''; sync(); draw(); } },
+          ...Object.keys(Fmt.PIC_SIZES).map((k) => h('option', { value: k }, Fmt.PIC_SIZES[k].label + (k === 'page' ? ' (a page to itself, for picture books)' : ''))));
+        const side = h('select', { class: 'field', 'aria-label': 'Beside the words', onchange: () => { st.side = side.value; if (st.side && !/^(small|medium)$/.test(st.size)) { st.size = 'medium'; } sync(); draw(); } }, h('option', { value: '' }, 'On its own lines'), h('option', { value: 'left' }, 'On the left, words run beside it'), h('option', { value: 'right' }, 'On the right, words run beside it'));
+        const zoom = h('input', { type: 'range', min: '100', max: '400', step: '5', 'aria-label': 'Zoom the picture', oninput: () => { st.crop.z = +zoom.value; draw(); } });
+        const stage = h('div', { class: 'pic-stage', hidden: true }), hint = h('p', { class: 'sub' });
+        const lookRow = h('div', null, h('label', { class: 'lbl' }, 'Behind the words'), look);
+        const sync = () => { size.value = st.size; over.value = st.over; look.value = st.look; side.value = st.side; zoom.value = String(st.crop.z); };
+        // Ready-made layouts: tap one and everything below is set for you.
+        const L = (label, svg, set) => h('button', { type: 'button', onclick: () => { Object.assign(st, { over: '', look: '', spot: null, side: '' }, set); sync(); draw(); } }, h('span', { html: '<svg viewBox="0 0 56 42" aria-hidden="true">' + svg + '</svg>' }), label);
+        const layouts = h('div', { class: 'layouts', role: 'group', 'aria-label': 'Ready-made layouts' },
+          L('Picture on top, words below', '<rect x="14" y="2" width="28" height="38"/><rect class="f" x="17" y="5" width="22" height="15"/><path d="M18 26h20M18 30h20M18 34h12"/>', { size: 'half' }),
+          L('Full page, words over it', '<rect class="f" x="14" y="2" width="28" height="38"/><rect x="14" y="2" width="28" height="38"/><path d="M19 32h18M19 36h12"/>', { size: 'edge', over: 'bottom' }),
+          L('Full page, words on the next page', '<rect class="f" x="3" y="6" width="24" height="30"/><rect x="29" y="6" width="24" height="30"/><path d="M33 15h16M33 20h16M33 25h10"/>', { size: 'edge' }),
+          L('One picture across two pages', '<rect class="f" x="3" y="6" width="50" height="30"/><path d="M28 6v30M8 12h14"/>', { size: 'spread', over: 'top' }),
+          L('Small picture, words beside it', '<rect x="14" y="2" width="28" height="38"/><rect class="f" x="28" y="7" width="11" height="13"/><path d="M17 9h8M17 14h8M17 19h8M17 26h22M17 31h22"/>', { size: 'medium', side: 'right' }));
+        async function load() {
+          src = '';
+          if (file) src = URL.createObjectURL(file); else if (pick.value) { const n = await DB.getNote(pick.value); src = (n && n.image) || ''; }
+          if (src) await new Promise((ok) => { const i = new Image(); i.onload = () => { dims = [i.naturalWidth || 4, i.naturalHeight || 3]; ok(); }; i.onerror = () => ok(); i.src = src; });
+          draw();
+        }
+        function draw() {
+          lookRow.hidden = !st.over; stage.hidden = !src;
+          hint.textContent = !src ? '' : [st.over && cap.value.trim() ? 'Drag the words to move them.' : '', st.crop.z > 100 ? 'Drag the picture to choose the part that shows.' : ''].filter(Boolean).join(' ');
+          if (!src) return;
+          // The box is the page (or two) for edge-to-edge pictures, else the picture's own shape.
+          const full = st.size === 'edge' || st.size === 'spread', ar = full ? P.w * (st.size === 'spread' ? 2 : 1) / P.h : dims[0] / dims[1];
+          const room = Math.min(440, (stage.parentNode && stage.parentNode.clientWidth || 340) - 8), W = Math.min(room, 300 * ar), H = W / ar;
+          stage.style.width = W + 'px'; stage.style.height = H + 'px'; stage.classList.toggle('zoomed', st.crop.z > 100);
+          const pr = dims[0] / dims[1], fw = pr > ar ? H * pr : W, fh = pr > ar ? H : W / pr, z = st.crop.z / 100; // the picture covers the box, middle showing
+          const img = h('img', { src, alt: '', style: 'width:' + fw * z + 'px;height:' + fh * z + 'px;left:' + -(fw * (z - 1)) * st.crop.x / 100 + 'px;top:' + -(fh * (z - 1)) * st.crop.y / 100 + 'px' });
+          const frame = h('div', { class: 'ps-frame', style: 'width:' + fw + 'px;height:' + fh + 'px;left:' + (W - fw) / 2 + 'px;top:' + (H - fh) / 2 + 'px' }, img);
+          const words = st.over && cap.value.trim() ? h('div', { class: 'pv-over pv-spot' + (st.look ? ' pv-look-' + st.look : ''), style: 'left:' + (st.spot ? st.spot.x : st.size === 'spread' ? 25 : 50) + '%;top:' + (st.spot ? st.spot.y : st.over === 'top' ? 14 : 86) + '%' }, cap.value.trim()) : null;
+          stage.replaceChildren(...[frame, st.size === 'spread' ? h('div', { class: 'ps-fold', title: 'The fold' }) : null, words].filter(Boolean));
+          const drag = (el, move) => { el.onpointerdown = (e) => { e.preventDefault(); e.stopPropagation(); let x = e.clientX, y = e.clientY; const go = (m) => { move(m.clientX - x, m.clientY - y); x = m.clientX; y = m.clientY; }; const up2 = () => { removeEventListener('pointermove', go); removeEventListener('pointerup', up2); removeEventListener('pointercancel', up2); draw(); }; addEventListener('pointermove', go); addEventListener('pointerup', up2); addEventListener('pointercancel', up2); }; };
+          const lim = (q) => Math.max(0, Math.min(100, q));
+          if (words) drag(words, (dx, dy) => { const s0 = st.spot || { x: parseFloat(words.style.left), y: parseFloat(words.style.top) }; st.spot = { x: lim(s0.x + dx / W * 100), y: lim(s0.y + dy / H * 100) }; words.style.left = st.spot.x + '%'; words.style.top = st.spot.y + '%'; });
+          if (z > 1) drag(stage, (dx, dy) => { st.crop.x = lim(st.crop.x - dx / (fw * (z - 1)) * 100); st.crop.y = lim(st.crop.y - dy / (fh * (z - 1)) * 100); img.style.left = -(fw * (z - 1)) * st.crop.x / 100 + 'px'; img.style.top = -(fh * (z - 1)) * st.crop.y / 100 + 'px'; });
+        }
+        if (old) { const m = withPics.find((x) => [x.title].concat(x.aliases || []).some((t) => t.toLowerCase() === old.name.toLowerCase())); if (m) pick.value = m.id; cap.value = old.caption; }
+        sync(); setTimeout(load, 0);
+        return [h('h2', null, old ? 'Change this picture' : 'Put a picture in the book'),
+          h('p', { class: 'sub' }, 'It goes on its own line as [PICTURE: name | words | size] and shows on this page, in Page view, PDF, ebook and Word.'),
           h('label', { class: 'lbl' }, 'From the vault'), pick,
           h('label', { class: 'lbl' }, 'Or a new picture'), up, name,
-          h('label', { class: 'lbl' }, 'Caption'), cap,
+          h('label', { class: 'lbl' }, 'Ready-made layouts'), layouts,
+          h('label', { class: 'lbl' }, 'Words'), cap,
+          stage, hint,
+          h('label', { class: 'lbl' }, 'Zoom in'), zoom,
           h('label', { class: 'lbl' }, 'Size'), size,
-          h('label', { class: 'lbl' }, 'Caption words'), over,
+          h('label', { class: 'lbl' }, 'Where the words go'), over, lookRow,
+          h('label', { class: 'lbl' }, 'The text around it'), side,
           h('div', { class: 'btns' }, h('button', { class: 'btn secondary', onclick: () => done(null) }, 'Cancel'),
-            h('button', { class: 'btn', onclick: () => done({ id: pick.value, name: name.value.trim(), cap: cap.value.trim(), size: size.value, over: over.value }) }, 'Insert'))];
+            h('button', { class: 'btn', onclick: () => done({ id: pick.value, name: name.value.trim(), cap: cap.value.replace(/\s*\n\s*/g, ' ').trim() }) }, old ? 'Save' : 'Insert'))];
       });
       if (!res) return;
       let title;
       if (file) {
         let img;
-        try { img = await resizeImage(file, 1800); } catch (e) { toast(e.message); return; }
+        // Sharp enough for a full printed page, unless the device is short on memory.
+        try { img = await resizeImage(file, (navigator.deviceMemory || 8) >= 4 ? 3300 : 1800); } catch (e) { toast(e.message); return; }
         title = res.name || 'Picture ' + (withPics.length + 1);
         const n = await DB.createNote({ title, type: 'thing', body: 'A picture for the book.', world: worldOf(book) });
         await DB.updateNote(n.id, { image: img });
         await reloadLinks();
       } else if (res.id) title = withPics.find((m) => m.id === res.id).title;
+      else if (old) title = old.name;
       else { toast('Choose a vault picture or a picture file.'); return; }
-      const v = ta.value, ls = v.lastIndexOf('\n', at - 1) + 1;
-      const line = Fmt.picLine(title, res.cap, res.size, res.over);
+      const v = ta.value, line = Fmt.picLine(title, res.cap, st.size, st.over, st);
+      if (old && v.slice(l0, l1) === v0.slice(l0, l1)) { ta.value = v.slice(0, l0) + line + v.slice(l1); done(l0 + line.length); showPics(); toast('Picture changed.'); return; }
+      const ls = v.lastIndexOf('\n', at - 1) + 1;
       const ins = (ls === at ? '' : '\n') + line + '\n';
       ta.focus();
       ta.setRangeText(ins, at, at, 'end');
@@ -4017,6 +4079,14 @@
         if ((b.dataset.bk || '') !== v) { if (v) b.dataset.bk = v; else delete b.dataset.bk; }
         if (!blank && b.textContent.trim()) fresh = !p && !b.classList.contains('rb-li') && !b.classList.contains('rb-quote');
       }
+      whole();
+    }
+    // Two or three lines can't be split without leaving one alone, but browsers split three as 2 + 1. Keep those whole.
+    function whole() {
+      if (!K || !W) return;
+      const lh = parseFloat(getComputedStyle(ta).lineHeight) || 20, most = W; // three lines never hold more letters than this
+      const set = [...ta.children].map((b) => [b, b.textContent.length <= most && [...b.getClientRects()].reduce((n, r) => n + r.height, 0) / k < lh * 3.95]);
+      for (const [b, on] of set) if (on !== ('keep' in b.dataset)) { if (on) b.dataset.keep = ''; else delete b.dataset.keep; }
     }
     const stride = () => W + GAP;
     const total = () => Math.max(1, Math.round((ta.scrollWidth + GAP) / stride()));
@@ -4098,6 +4168,7 @@
         sheet.style.width = K.pageW * k + 'px'; sheet.style.height = K.pageH * k + 'px'; sheetPage.style.transform = 'scale(' + k + ')';
         ta.style.width = ta.style.columnWidth = W + 'px'; ta.style.height = H + 'px'; ta.style.columnGap = GAP + 'px';
         ta.style.setProperty('--page-h', H + 'px');
+        whole();
         return true;
       }
       const hh = Math.max(3, Math.floor((vh - top - below) / lh)) * lh;
@@ -4291,6 +4362,15 @@
       pending = isTitle ? null : rec;
       return content;
     }
+    // A page never ends with a lone heading, or the first line of a paragraph alone, and never starts with a
+    // paragraph's last line alone.
+    const rowPx = (n) => parseFloat(getComputedStyle(n).lineHeight) || lineH;
+    const rows = (n) => Math.max(1, Math.round(n.offsetHeight / rowPx(n)));
+    function turnPage() {
+      const l = content.lastChild, keep = l && content.childNodes.length > 1 && /^H[34]$/.test(l.nodeName) && !l.classList.contains('pv-chapter') ? l : null;
+      newPage();
+      if (keep) { content.append(keep); if (pending) { pending.ch = keep.dataset.ch; pending.at = +keep.dataset.at || 0; pending = null; } }
+    }
     const fits = () => content.scrollHeight <= contentH + 1;
 
     // Where plain character `i` of a block sits in the chapter's raw text (markers like ** included).
@@ -4316,23 +4396,27 @@
 
     // One run of words with its bold, italic, underline and strikethrough.
     const styled = (r, t) => ['i', 'u', 's', 'b'].reduce((x, k) => (r[k] ? h(k, null, x) : x), t);
+    // Words over a picture: the box's look, and the spot the writer dragged them to.
+    const overCls = (b, over) => 'pv-over pv-over-' + over + (b.look ? ' pv-look-' + b.look : '') + (b.spot ? ' pv-spot' : '');
+    const spotCss = (b, x) => (b.spot ? 'left:' + (x == null ? b.spot.x : x) + '%;top:' + b.spot.y + '%' : null);
     function el(b, from, to, cont, chId) {
       if (b.kind === 'pic') {
-        const p = picCache.get(String(b.name).toLowerCase());
+        const p = picCache.get(Fmt.picKey(b));
         const S = Fmt.PIC_SIZES[b.size] || Fmt.PIC_SIZES.large;   // picture-book sizes; Large = as before
         // Words over the picture: the caption's words in a light box on the picture (picture books)
         const over = b.caption && (b.over || (b.size === 'edge' ? 'bottom' : '')) || '';
-        const words = over ? h('div', { class: 'pv-over pv-over-' + over }, b.caption) : null;
+        const words = over ? h('div', { class: overCls(b, over), style: spotCss(b) }, b.caption) : null;
         if (b.size === 'edge') {   // the whole sheet, margins and bleed too; the picture is cropped to fill it
-          if (words) words.style.cssText = 'left:' + (mar + bl) + 'px;right:' + (mar + bl) + 'px;' + (over === 'top' ? 'top:' : 'bottom:') + (mar + bl) + 'px';
+          if (words && !b.spot) words.style.cssText = 'left:' + (mar + bl) + 'px;right:' + (mar + bl) + 'px;' + (over === 'top' ? 'top:' : 'bottom:') + (mar + bl) + 'px';
           return h('figure', { class: 'pv-pic pv-pic-edge', 'data-ch': chId, 'data-at': b.at, 'data-len': 1 },
             p ? h('img', { src: p.src, alt: b.caption || b.name }) : h('div', { class: 'pv-pic-missing', style: 'height:100%' }, 'Picture not found: "' + b.name + '". Give a vault entry that name and a picture.'), words);
         }
+        const beside = b.side && (b.size === 'small' || b.size === 'medium');
         const maxW = (pageW - 2 * mar - gutter - bl) * S.w, maxH = contentH * S.h * (b.size === 'page' && b.caption && !over ? 0.9 : 1);
         const k = p ? Math.min(maxW / p.w, maxH / p.h) : 0;
-        if (p && words) return h('figure', { class: 'pv-pic pv-pic-' + (b.size || 'large'), 'data-ch': chId, 'data-at': b.at, 'data-len': 1 },
-          h('span', { class: 'pv-picbox' }, h('img', { src: p.src, alt: b.caption || b.name, style: 'width:' + Math.round(p.w * k) + 'px;height:' + Math.round(p.h * k) + 'px' }), words));
-        return h('figure', { class: 'pv-pic pv-pic-' + (b.size || 'large'), 'data-ch': chId, 'data-at': b.at, 'data-len': 1 },
+        if (p && words) return h('figure', { class: 'pv-pic pv-pic-' + (b.size || 'large') + (beside ? ' pv-beside pv-beside-' + b.side : ''), 'data-ch': chId, 'data-at': b.at, 'data-len': 1 },
+          h('div', { class: 'pv-picbox' }, h('img', { src: p.src, alt: b.caption || b.name, style: 'width:' + Math.round(p.w * k) + 'px;height:' + Math.round(p.h * k) + 'px' }), words));
+        return h('figure', { class: 'pv-pic pv-pic-' + (b.size || 'large') + (beside ? ' pv-beside pv-beside-' + b.side : ''), 'data-ch': chId, 'data-at': b.at, 'data-len': 1 },
           p ? h('img', { src: p.src, alt: b.caption || b.name, style: 'width:' + Math.round(p.w * k) + 'px;height:' + Math.round(p.h * k) + 'px' })
             : h('div', { class: 'pv-pic-missing', style: 'height:' + Math.round(contentH * 0.2) + 'px' }, 'Picture not found: "' + b.name + '". Give a vault entry that name and a picture.'),
           b.caption ? h('figcaption', null, b.caption) : null);
@@ -4381,13 +4465,17 @@
         // Page 1 is a right-hand page, so a spread that would start on one gets a blank page before it.
         if (content.childNodes.length) newPage();
         if (pages.length % 2 === 1) newPage();
-        const p = picCache.get(String(b.name).toLowerCase());
+        const p = picCache.get(Fmt.picKey(b));
         const over = b.caption && (b.over || 'bottom') || '';
         const half = (side) => {
-          const words = side === 'L' && over ? h('div', { class: 'pv-over pv-over-' + over, style: 'left:' + (mar + bl) + 'px;right:' + mar + 'px;' + (over === 'top' ? 'top:' : 'bottom:') + (mar + bl) + 'px' }, b.caption) : null;
+          // Dragged words go on whichever of the two pages they were put on.
+          const mine = b.spot && (b.spot.x < 50) === (side === 'L');
+          const words = b.spot && over ? (mine ? h('div', { class: overCls(b, over), style: spotCss(b, Math.max(18, Math.min(82, (b.spot.x - (side === 'L' ? 0 : 50)) * 2))) }, b.caption) : null)
+            : side === 'L' && over ? h('div', { class: overCls(b, over), style: 'left:' + (mar + bl) + 'px;right:' + mar + 'px;' + (over === 'top' ? 'top:' : 'bottom:') + (mar + bl) + 'px' }, b.caption) : null;
           return h('figure', { class: 'pv-pic pv-pic-spread pv-spread-' + side, 'data-ch': chId, 'data-at': b.at, 'data-len': 1 },
             p ? h('div', { class: 'pv-spreadin', style: 'left:' + (side === 'L' ? '0' : '-100%') }, h('img', { src: p.src, alt: b.caption || b.name }))
-              : h('div', { class: 'pv-pic-missing', style: 'height:100%' }, 'Picture not found: "' + b.name + '". Give a vault entry that name and a picture.'), words);
+              : h('div', { class: 'pv-pic-missing', style: 'height:100%' }, 'Picture not found: "' + b.name + '". Give a vault entry that name and a picture.'), words,
+            opts.guides ? h('div', { class: 'pv-fold pv-fold-' + side, title: 'The fold: keep faces and words out of here' }) : null);
         };
         const L = half('L');
         place(L, b, 0, chId);
@@ -4404,6 +4492,7 @@
         if (b.size === 'edge') { const pg = content.parentNode; pg.classList.add('pv-edgepage'); pg.prepend(n); }   // on the sheet itself, under the page number
         afterWhole = content; return;
       }
+      if (b.kind === 'pic' && b.size === 'half' && content.childNodes.length) newPage();
       const len = b.runs.reduce((n, r) => n + r.t.length, 0);
       let from = 0, cont = false;
       while (true) {
@@ -4412,7 +4501,7 @@
         if (fits()) { n.remove(); place(n, b, from, chId); return; }
         n.remove();
         const splittable = b.kind === 'p' || b.kind === 'item' || b.kind === 'quote' || b.kind === 'center';
-        if (!splittable) { if (content.childNodes.length) newPage(); place(el(b, from, len, cont, chId), b, from, chId); return; }
+        if (!splittable) { if (content.childNodes.length) turnPage(); place(el(b, from, len, cont, chId), b, from, chId); return; }
         const plain = b.runs.map((r) => r.t).join('');
         const cuts = [];
         for (let i = from + 1; i < len; i++) if (plain[i] === ' ') cuts.push(i);
@@ -4427,7 +4516,17 @@
         }
         if (ok < 0) {
           if (!content.childNodes.length) { place(el(b, from, len, cont, chId), b, from, chId); return; }
-          newPage(); continue;
+          turnPage(); continue;
+        }
+        if (content.childNodes.length || cont || ok > 0) {
+          const measure = (a, z, c) => { const t = el(b, a, z, c, chId); t.style.margin = '0'; t.style.paddingBottom = '0'; content.append(t); const n = rows(t); t.remove(); return n; };
+          let here = measure(from, cuts[ok], cont);
+          if (measure(cuts[ok] + 1, len, true) < 2 && here > 1) { // one line would be alone on the next page: send another with it
+            let a = 0, z = ok - 1, best = -1;
+            while (a <= z) { const mid = (a + z) >> 1; if (measure(from, cuts[mid], cont) < here) { best = mid; a = mid + 1; } else z = mid - 1; }
+            if (best >= 0) { ok = best; here = measure(from, cuts[ok], cont); }
+          }
+          if (here < 2 && !cont && content.childNodes.length) { turnPage(); continue; } // its first line would be alone here
         }
         place(el(b, from, cuts[ok], cont, chId), b, from, chId);
         from = cuts[ok] + 1; cont = true;
@@ -4717,7 +4816,7 @@
     savedAuthor = (await DB.getSetting('authorName')) || '';
     if (kindOf(book) !== 'screenplay') await loadPictures(book, await DB.bookChapters(book.id));
 
-    const L = kindOf(book) === 'screenplay' ? scriptPaginator(book, track, { scale, flip }) : paginator(book, track, { scale, flip, settings: s, page: P, ebook: !!ebook });
+    const L = kindOf(book) === 'screenplay' ? scriptPaginator(book, track, { scale, flip }) : paginator(book, track, { scale, flip, guides: true, settings: s, page: P, ebook: !!ebook });
     view.style.setProperty('--pv-font', L.font);
     const pages = L.pages;
     const q = L.steps(chapters);
@@ -5650,8 +5749,8 @@
   // ---- Pictures in the book: a line [PICTURE: name | caption] shows a vault entry's picture ----
   const picCache = new Map(); // lower-case name or alias -> { id, at, src, w, h }
   async function loadPictures(book, chapters) {
-    const want = new Set();
-    for (const c of chapters || []) for (const b of Fmt.parse(c.body || '')) if (b.kind === 'pic') want.add(b.name.toLowerCase());
+    const want = new Set(), crops = new Map();
+    for (const c of chapters || []) for (const b of Fmt.parse(c.body || '')) if (b.kind === 'pic') { want.add(b.name.toLowerCase()); const k = Fmt.picKey(b); if (k !== b.name.toLowerCase()) crops.set(k, b); }
     if (!want.size) return picCache;
     for (const m of forBook(await DB.listNoteMeta(), book)) {
       if (!m.img) continue;
@@ -5661,6 +5760,17 @@
       if (!n || !n.image) continue;
       const size = await new Promise((res) => { const i = new Image(); i.onload = () => res([i.naturalWidth || 800, i.naturalHeight || 600]); i.onerror = () => res([800, 600]); i.src = n.image; });
       for (const k of names) picCache.set(k, { id: m.id, at: m.updated, src: n.image, w: size[0], h: size[1] });
+    }
+    // Zoomed-in pictures: the part that shows, cut out once and used everywhere.
+    for (const [k, b] of crops) {
+      const p = picCache.get(b.name.toLowerCase()), had = picCache.get(k);
+      if (!p || (had && had.of === p.src)) continue;
+      const w = Math.max(1, Math.round(p.w * 100 / b.crop.z)), hh = Math.max(1, Math.round(p.h * 100 / b.crop.z)), c = document.createElement('canvas');
+      c.width = w; c.height = hh;
+      const img = await new Promise((ok) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = p.src; });
+      if (!img) continue;
+      c.getContext('2d').drawImage(img, (p.w - w) * b.crop.x / 100, (p.h - hh) * b.crop.y / 100, w, hh, 0, 0, w, hh);
+      picCache.set(k, { id: p.id, at: p.at, of: p.src, src: c.toDataURL('image/jpeg', 0.9), w, h: hh });
     }
     return picCache;
   }
@@ -5683,6 +5793,112 @@
       pages = L.pages.length;
     } finally { root.remove(); }
     return pages + (pages % 2);
+  }
+  // The pages exactly as Page view lays them out: run(L, root) sees the finished layout before it is taken away.
+  async function withPages(book, chapters, opts, run) {
+    await loadPictures(book, chapters);
+    savedAuthor = (await DB.getSetting('authorName')) || '';
+    const root = h('div', { style: 'position:absolute;left:-99999px;top:0;width:2000px' });
+    document.body.append(root);
+    try {
+      const L = paginator(book, root, Object.assign({ scale: 1 }, opts));
+      root.style.setProperty('--pv-font', L.font);
+      await L.fontsReady();
+      await L.run(L.steps(chapters));
+      return await run(L, root);
+    } finally { root.remove(); }
+  }
+  // ---- Fixed-layout ebook: the pages of Page view, one file each (Books.fixed) ----
+  async function exportFixedEpub(book, chapters, author) {
+    toast('Making the pages…');
+    const bytes = await withPages(book, chapters, { ebook: true }, async (L, root) => {
+      const fontName = L.font.split(',')[0].replace(/["']/g, '').trim(), rs = getComputedStyle(document.documentElement);
+      // The style rules pages use, with the app's variables filled in (Kindle doesn't know them).
+      const fill = (t) => t.replace(/var\(--pv-font[^)]*\)/g, "'" + fontName + "', serif").replace(/var\((--[\w-]+)(?:,\s*([^()]*))?\)/g, (x, n, d) => rs.getPropertyValue(n).trim() || d || 'inherit');
+      let css = 'html, body { margin: 0; padding: 0; }\nimg { border: 0; }\n* { box-sizing: border-box; }\n';
+      const fonts = [], seen = new Set();
+      const walk = (rules) => { for (const r of rules) {
+        if (r.type === 1 && /\.pv-/.test(r.selectorText) && !/::highlight|:root|body\./.test(r.selectorText)) css += fill(r.cssText) + '\n';
+        else if (r.type === 5 && r.style.getPropertyValue('font-family').replace(/["']/g, '').trim() === fontName) { const u = (/url\(["']?([^"')]+)/.exec(r.style.getPropertyValue('src')) || [])[1]; if (u && !seen.has(u)) { seen.add(u); fonts.push([u, r]); } }
+      } };
+      for (const sh of document.styleSheets) { try { walk(sh.cssRules); } catch (e) { /* another site's sheet */ } }
+      const files = [];
+      for (const [u, r] of fonts) {
+        try {
+          const res = await fetch(u); if (!res.ok) continue;
+          const n = u.split('/').pop().split('?')[0];
+          files.push([n, new Uint8Array(await res.arrayBuffer())]);
+          css += "@font-face { font-family: '" + fontName + "'; src: url('fonts/" + n + "'); font-weight: " + (r.style.getPropertyValue('font-weight') || '400') + '; font-style: ' + (r.style.getPropertyValue('font-style') || 'normal') + '; }\n';
+        } catch (e) { /* the reader's own font then */ }
+      }
+      css += '.pv-page { position: relative; overflow: hidden; background: #fff; color: #111; margin: 0; box-shadow: none; }\n';
+      const images = [], byUrl = new Map(), titles = new Map();
+      const chapterName = new Map(chapters.map((c, i) => [c.id, c.title || 'Chapter ' + (i + 1)]));
+      const pages = [], quiet = document.implementation.createHTMLDocument(''); // pictures in it don't load
+      for (const pg of root.querySelectorAll('.pv-page')) {
+        const p = quiet.importNode(pg, true); p.style.transform = '';
+        p.querySelectorAll('img').forEach((im) => {
+          const src = im.getAttribute('src');
+          if (!byUrl.has(src)) { const m = /^data:([^;]+);base64,(.*)$/.exec(src); if (!m) return; const bin = atob(m[2]), b = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i); const n = 'pic' + (images.length + 1) + (m[1] === 'image/png' ? '.png' : '.jpg'); images.push([n, m[1], b]); byUrl.set(src, 'images/' + n); }
+          im.setAttribute('src', byUrl.get(src));
+        });
+        let title = '';
+        const c = p.querySelector('[data-ch]'); if (c && !titles.has(c.dataset.ch)) { titles.set(c.dataset.ch, 1); title = chapterName.get(c.dataset.ch) || ''; }
+        p.querySelectorAll('*').forEach((n) => { for (const a of Array.from(n.attributes)) if (/^data-|^title$/.test(a.name)) n.removeAttribute(a.name); });
+        const wrap = new XMLSerializer().serializeToString(p).replace(/ xmlns="http:\/\/www\.w3\.org\/1999\/xhtml"/, '');
+        pages.push({ html: wrap, title });
+      }
+      return Books.fixed({ book, author, w: Math.round(L.pageW), h: Math.round(L.pageH), pages, css, fonts: files, images });
+    });
+    hideToast();
+    download(safeName(book.title) + ' - fixed pages.epub', bytes, 'application/epub+zip');
+  }
+  // ---- Check for printing: the book's pages against the printers' own rules ----
+  // Amazon KDP: 24 to 828 pages, inside margin by page count, outside 0.25" (0.375" with bleed), type 7 pt or
+  // more, pictures 300 DPI. IngramSpark: 0.5" clear on every side, bleed 0.125" except at the binding.
+  async function printReport(book, chapters) {
+    const s = Fmt.settings(book), P = Fmt.PAGES[s.page] || Fmt.PAGES.letter, out = [];
+    const say = (ok, what, fix) => out.push({ ok, what, fix });
+    const pages = await countPages(book), blocks = chapters.flatMap((c) => Fmt.parse(c.body || '').map((b) => Object.assign(b, { ch: c })));
+    say(pages >= 24 && pages <= 828, plural(pages, 'page') + '.', pages < 24 ? 'Amazon KDP needs at least 24. Bigger type, wider spacing or a smaller page size adds pages.' : pages > 828 ? 'Amazon KDP takes 828 at most. Smaller type, tighter spacing or a bigger page size takes pages away; or split the book in two.' : 'Amazon KDP takes 24 to 828.');
+    const need = Fmt.gutterFor(pages), inside = s.margin + (s.print ? Fmt.gutterFor(Fmt.estimatePages(s, chapters.reduce((n, c) => n + DB.words(c.body), 0))) : 0);
+    say(inside >= need, 'Inside margin (by the binding): ' + inside + ' in.', inside >= need ? 'For ' + pages + ' pages KDP asks for ' + need + ' in.' : 'For ' + pages + ' pages KDP asks for ' + need + ' in. Turn on "Printed book" in Page setup.');
+    say(!!s.print || pages < 24, s.print ? 'The inside margin is wider than the outside one.' : 'Both sides have the same margin.', s.print ? 'The words stay out of the binding.' : 'It prints, but the words sit too near the binding in a thick book. Turn on "Printed book" in Page setup.');
+    say(s.margin >= 0.5, 'Outside margins: ' + s.margin + ' in.', s.margin >= 0.5 ? 'KDP asks for 0.25 in (0.375 with bleed), IngramSpark for 0.5 in.' : 'IngramSpark asks for 0.5 in on every side.');
+    say(s.size >= 7, 'Type size: ' + s.size + ' pt.', 'KDP asks for 7 pt or bigger.');
+    const edge = blocks.filter((b) => b.kind === 'pic' && /^(edge|spread)$/.test(b.size));
+    if (edge.length || s.bleed) say(!edge.length || !!s.bleed, edge.length ? plural(edge.length, 'picture') + ' to the edge of the paper.' : 'Print bleed is on.', edge.length && !s.bleed ? 'Turn on "Print bleed" in Page setup, or a thin white line can show at the edge.' : edge.length ? 'Print bleed is on, so they run 0.125 in past the edge.' : 'No picture goes to the edge, so you can turn Print bleed off in Page setup.');
+    await loadPictures(book, chapters);
+    const inW = P.w - 2 * s.margin - (s.print ? need : 0), inH = P.h - 2 * s.margin, soft = [], lost = [];
+    for (const b of blocks) {
+      if (b.kind !== 'pic') continue;
+      const p = picCache.get(Fmt.picKey(b));
+      if (!p) { lost.push(b); continue; }
+      const S = Fmt.PIC_SIZES[b.size] || Fmt.PIC_SIZES.large, full = /^(edge|spread)$/.test(b.size);
+      const wide = full ? Math.max(P.w * (b.size === 'spread' ? 2 : 1), P.h * p.w / p.h) : Math.min(inW * S.w, inH * S.h * p.w / p.h), dpi = Math.round(p.w / wide);
+      if (dpi < 295) soft.push({ b, dpi });
+    }
+    if (lost.length) say(false, plural(lost.length, 'picture') + ' not found: ' + lost.slice(0, 5).map((b) => b.name).join(', ') + '.', 'Give a vault entry that name and a picture.');
+    if (soft.length) say(false, plural(soft.length, 'picture') + ' may print soft: ' + soft.slice(0, 6).map((x) => x.b.name + ' (' + x.dpi + ' dots per inch)').join(', ') + '.', 'Printers ask for 300. Use a bigger picture file, or a smaller size in the book. Pictures added before today were stored smaller: add the file again to keep it sharp.');
+    else if (blocks.some((b) => b.kind === 'pic')) say(true, 'Every picture is sharp enough (300 dots per inch).', '');
+    const later = blocks.filter((b) => /\[DESCRIBE/.test(b.text || '')).length, changes = chapters.filter((c) => Fmt.hasChanges(c.body || '')).length;
+    if (later) say(false, plural(later, 'Describe later reminder') + ' would print.', 'Fill them in or take them out.');
+    if (changes) say(false, 'An editor’s suggested changes are still open in ' + plural(changes, 'chapter') + '.', 'Accept or turn them down first.');
+    const empty = chapters.filter((c) => !c.part && !(c.body || '').trim()).length;
+    if (empty) say(false, plural(empty, 'chapter') + ' with nothing in ' + (empty === 1 ? 'it' : 'them') + '.', 'A blank chapter page would print.');
+    if (/^(letter|a4)$/.test(s.page)) say(false, 'Page size: ' + P.label + '.', 'Novels are usually 5 × 8 to 6 × 9 in. Change it in Page setup, unless you want a big book.');
+    return { pages, out };
+  }
+  async function printCheck(bookId) {
+    const book = await DB.getBook(bookId), chapters = await DB.bookChapters(bookId);
+    toast('Checking the pages…');
+    let R; try { R = await printReport(book, chapters); } finally { hideToast(); }
+    const bad = R.out.filter((x) => !x.ok);
+    const v = await openDialog((done) => [h('h2', null, bad.length ? plural(bad.length, 'thing') + ' to look at before printing' : 'Ready to print'),
+      h('div', { class: 'check-list' }, ...bad.concat(R.out.filter((x) => x.ok)).map((x) => h('div', { class: 'check-item' }, h('b', { class: x.ok ? 'ok' : 'bad' }, x.ok ? '✓ Good' : '! Look'), h('div', null, h('div', null, x.what), x.fix ? h('div', { class: 'sub' }, x.fix) : null)))),
+      h('p', { class: 'sub' }, 'These are Amazon KDP’s and IngramSpark’s own numbers. Their sites check your file too. IngramSpark likes PDF/X files, which a browser can’t make; it usually takes a normal PDF.'),
+      h('div', { class: 'btns' }, h('button', { class: 'btn secondary', onclick: () => done('setup') }, 'Page setup'), h('button', { class: 'btn', onclick: () => done(null) }, 'Close'))]);
+    if (v === 'setup' && await pageSetup(bookId)) printCheck(bookId);
   }
   async function coverCalculator(bookId) {
     const book = await DB.getBook(bookId);

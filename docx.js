@@ -163,8 +163,32 @@
   let ornamentText = '*   *   *'; // the scene break mark from the book design (set per document)
   // Pictures: opts.pics is a Map(lower-case name -> { src (data URL), w, h }); media collects the files.
   let pics = null, media = [], pageWidthIn = 5, textHeightIn = 7, paperW = 8.5, paperH = 11;
+  // Words on top of a picture: a Word text box. x, y, w, h in EMU; `from` is what x and y are measured from.
+  const LOOK_BOX = { '': ['FFFFFF', 86000, '111111'], dark: ['0F0F14', 78000, 'FFFFFF'], none: ['', 0, '111111'], shadow: ['', 0, 'FFFFFF'] };
+  function wordsBox(b, id, x, y, w, h, from) {
+    const [bg, alpha, ink] = LOOK_BOX[b.look || ''] || LOOK_BOX[''];
+    const glow = b.look === 'shadow' ? '<w14:shadow w14:blurRad="50800" w14:dist="19050" w14:dir="2700000" w14:sx="100000" w14:sy="100000" w14:kx="0" w14:ky="0" w14:algn="tl"><w14:srgbClr w14:val="000000"/></w14:shadow>' : '';
+    const runs = runsXml(b.caption).replace(/<w:r>(?!<w:rPr>)/g, '<w:r><w:rPr></w:rPr>').replace(/(<w:u [^>]*\/>)?<\/w:rPr>/g, (x, u) => '<w:color w:val="' + ink + '"/><w:sz w:val="28"/>' + (u || '') + glow + '</w:rPr>');
+    return '<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" Requires="wps"><w:drawing>' +
+      '<wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="' + (2000 + id) + '" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/>' +
+      '<wp:positionH relativeFrom="' + from[0] + '"><wp:posOffset>' + Math.round(x) + '</wp:posOffset></wp:positionH><wp:positionV relativeFrom="' + from[1] + '"><wp:posOffset>' + Math.round(y) + '</wp:posOffset></wp:positionV>' +
+      '<wp:extent cx="' + Math.round(w) + '" cy="' + Math.round(h) + '"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/><wp:docPr id="' + (9000 + id) + '" name="Fablesmith words ' + id + '"/><wp:cNvGraphicFramePr/>' +
+      '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="' + Math.round(w) + '" cy="' + Math.round(h) + '"/></a:xfrm><a:prstGeom prst="roundRect"><a:avLst/></a:prstGeom>' +
+      (bg ? '<a:solidFill><a:srgbClr val="' + bg + '"><a:alpha val="' + alpha + '"/></a:srgbClr></a:solidFill>' : '<a:noFill/>') + '<a:ln><a:noFill/></a:ln></wps:spPr><wps:txbx><w:txbxContent><w:p><w:pPr><w:pStyle w:val="NoIndent"/><w:spacing w:line="260" w:lineRule="auto"/><w:jc w:val="center"/></w:pPr>' + runs + '</w:p></w:txbxContent></wps:txbx>' +
+      '<wps:bodyPr wrap="square" lIns="91440" tIns="45720" rIns="91440" bIns="45720" anchor="ctr"><a:noAutofit/></wps:bodyPr></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></mc:Choice></mc:AlternateContent>';
+  }
+  // How big the box should be for its words, in EMU: at most `max` wide, about 7 characters an inch at 14 pt.
+  function boxSize(text, max) {
+    const chars = String(text).length, wIn = Math.min(max / 914400, Math.max(1.2, chars / 9 + 0.4)), lines = Math.ceil(chars / Math.max(8, (wIn - 0.25) * 9.5));
+    return [wIn * 914400, (lines * 0.27 + 0.18) * 914400];
+  }
+  function boxSpot(b, W, H, bw, bh) {
+    const cx = (b.spot ? b.spot.x : 50) / 100 * W, cy = b.spot ? b.spot.y / 100 * H : b.over === 'top' ? H * 0.05 + bh / 2 : H * 0.95 - bh / 2;
+    return [Math.max(0, Math.min(W - bw, cx - bw / 2)), Math.max(0, Math.min(H - bh, cy - bh / 2))];
+  }
+  const boxed = (x) => '<w:r>' + x + '</w:r>';
   function pictureXml(b) {
-    const p = pics && pics.get(String(b.name).toLowerCase());
+    const p = pics && pics.get(Fmt.picKey(b));
     const m = p && /^data:(image\/(png|jpe?g));base64,(.*)$/.exec(p.src);
     if (!m) return para('Caption', plainRun('[Picture: ' + b.name + ']'));
     const n = media.length + 1, ext = m[2] === 'png' ? 'png' : 'jpeg';
@@ -178,7 +202,8 @@
       // The whole sheet: a picture behind the text, pinned to the page's corner and cropped to fill it;
       // the caption's words sit on top (at the top, or pushed to the bottom), then a new page.
       // Two facing pages: the picture is cropped for two pages side by side, then its left half goes on
-      // one page and its right half on the next (Word can't choose left-hand pages, so print it 2 up).
+      // one page and its right half on the next. The two pages are a section of their own that starts on an
+      // even (left-hand) page: documentXml turns \uE100 … \uE101 into that section.
       const W = Math.round(paperW * 914400), H = Math.round(paperH * 914400), two = b.size === 'spread';
       const ar = p.w / p.h, pr = paperW * (two ? 2 : 1) / paperH;
       const cut = { l: 0, r: 0, t: 0, b: 0 };
@@ -187,28 +212,41 @@
       const mid = Math.round((100000 - cut.l - cut.r) / 2);
       const over = b.over || 'bottom';
       const before = over === 'bottom' ? Math.max(0, Math.round((textHeightIn - 1.2) * 1440)) : 0;
-      const anchor = (id, c) => '<w:p><w:pPr><w:pStyle w:val="Picture"/><w:pageBreakBefore/></w:pPr><w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="0" behindDoc="1" locked="1" layoutInCell="1" allowOverlap="1">' +
+      const put = b.caption && (b.spot || b.look || two), onR = two && b.spot && b.spot.x >= 50; // a text box when it was dragged, styled, or on two pages
+      let box = '';
+      if (put) {
+        const q = two && b.spot ? Object.assign({}, b, { spot: { x: (b.spot.x - (onR ? 50 : 0)) * 2, y: b.spot.y } }) : b, [bw, bh] = boxSize(b.caption, W * 0.64), [x, y] = boxSpot(q, W, H, bw, bh);
+        box = boxed(wordsBox(b, n, x, y, bw, bh, ['page', 'page']));
+      }
+      const anchor = (id, c, extra) => '<w:p><w:pPr><w:pStyle w:val="Picture"/><w:pageBreakBefore/></w:pPr><w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="0" behindDoc="1" locked="1" layoutInCell="1" allowOverlap="1">' +
         '<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionV>' +
         '<wp:extent cx="' + W + '" cy="' + H + '"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/>' +
-        '<wp:docPr id="' + id + '" name="Picture ' + id + '" descr="' + esc(b.caption || b.name) + '" title="' + esc(Fmt.picLine(b.name, b.caption, b.size, b.over)) + '"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="' + A + '" noChangeAspect="1"/></wp:cNvGraphicFramePr>' +
+        '<wp:docPr id="' + id + '" name="Picture ' + id + '" descr="' + esc(b.caption || b.name) + '" title="' + esc(Fmt.picLineOf(b)) + '"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="' + A + '" noChangeAspect="1"/></wp:cNvGraphicFramePr>' +
         '<a:graphic xmlns:a="' + A + '"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
         '<pic:nvPicPr><pic:cNvPr id="' + id + '" name="image' + n + '"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdImg' + n + '"/>' + rect(c) + '<a:stretch><a:fillRect/></a:stretch></pic:blipFill>' +
-        '<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="' + W + '" cy="' + H + '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r></w:p>';
-      const words = b.caption ? '<w:p><w:pPr><w:pStyle w:val="Caption"/><w:shd w:val="clear" w:color="auto" w:fill="FFFFFF"/><w:spacing w:before="' + before + '"/><w:jc w:val="center"/></w:pPr>' + runsXml(b.caption) + '</w:p>' : '';
-      if (!two) return anchor(n, cut) + words + '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
-      return anchor(n, Object.assign({}, cut, { r: cut.r + mid })) + words +
-        anchor(n + 5000, Object.assign({}, cut, { l: cut.l + mid })) + '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
+        '<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="' + W + '" cy="' + H + '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>' + (extra || '') + '</w:p>';
+      const words = b.caption && !put ? '<w:p><w:pPr><w:pStyle w:val="Caption"/><w:shd w:val="clear" w:color="auto" w:fill="FFFFFF"/><w:spacing w:before="' + before + '"/><w:jc w:val="center"/></w:pPr>' + runsXml(b.caption) + '</w:p>' : '';
+      if (!two) return anchor(n, cut, box) + words + '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
+      return '\uE100' + anchor(n, Object.assign({}, cut, { r: cut.r + mid }), onR ? '' : box) + anchor(n + 5000, Object.assign({}, cut, { l: cut.l + mid }), onR ? box : '') + '\uE101';
     }
-    const S = Fmt.PIC_SIZES[b.size] || Fmt.PIC_SIZES.large, whole = b.size === 'page';
+    const S = Fmt.PIC_SIZES[b.size] || Fmt.PIC_SIZES.large, whole = b.size === 'page', fresh = whole || b.size === 'half';
     const boxH = whole ? Math.max(1, textHeightIn - (b.caption ? 0.5 : 0.1)) : 4.5 * S.h / 0.62;
     const k = Math.min(pageWidthIn * S.w * 914400 / p.w, boxH * 914400 / p.h);
     const cx = Math.round(p.w * k), cy = Math.round(p.h * k);
-    return '<w:p><w:pPr><w:pStyle w:val="Picture"/>' + (whole ? '<w:pageBreakBefore/>' : '') + '</w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="' + cx + '" cy="' + cy + '"/>' +
-      '<wp:docPr id="' + n + '" name="Picture ' + n + '" descr="' + esc(b.caption || b.name) + '" title="' + esc(Fmt.picLine(b.name, b.caption, b.size, b.over)) + '"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="' + A + '" noChangeAspect="1"/></wp:cNvGraphicFramePr>' +
+    const dims = '<wp:extent cx="' + cx + '" cy="' + cy + '"/>', name = '<wp:docPr id="' + n + '" name="Picture ' + n + '" descr="' + esc(b.caption || b.name) + '" title="' + esc(Fmt.picLineOf(b)) + '"/>';
+    const inner = '<wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="' + A + '" noChangeAspect="1"/></wp:cNvGraphicFramePr>' +
       '<a:graphic xmlns:a="' + A + '"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
       '<pic:nvPicPr><pic:cNvPr id="' + n + '" name="image' + n + '"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdImg' + n + '"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>' +
-      '<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="' + cx + '" cy="' + cy + '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>' +
-      (b.caption ? para('Caption', runsXml(b.caption)) : '') +
+      '<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="' + cx + '" cy="' + cy + '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>';
+    if (b.side && /^(small|medium)$/.test(b.size)) { // the text runs around it
+      return '<w:p><w:pPr><w:pStyle w:val="NoIndent"/><w:spacing w:after="0" w:line="20" w:lineRule="exact"/></w:pPr><w:r><w:drawing><wp:anchor distT="45720" distB="91440" distL="' + (b.side === 'right' ? 152400 : 0) + '" distR="' + (b.side === 'left' ? 152400 : 0) + '" simplePos="0" relativeHeight="' + n + '" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="0"><wp:simplePos x="0" y="0"/>' +
+        '<wp:positionH relativeFrom="margin"><wp:align>' + b.side + '</wp:align></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>' + dims + '<wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapSquare wrapText="bothSides"/>' + name + inner + '</wp:anchor></w:drawing></w:r></w:p>';
+    }
+    const on = b.caption && b.over; // the words go on the picture, in a text box
+    let box = '';
+    if (on) { const [bw, bh] = boxSize(b.caption, cx * 0.88), [x, y] = boxSpot(b, cx, cy, bw, bh); box = boxed(wordsBox(b, n, (pageWidthIn * 914400 - cx) / 2 + x, y + 76200, bw, bh, ['column', 'paragraph'])); }
+    return '<w:p><w:pPr><w:pStyle w:val="Picture"/>' + (fresh ? '<w:pageBreakBefore/>' : '') + '</w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">' + dims + name + inner + '</wp:inline></w:drawing></w:r>' + box + '</w:p>' +
+      (b.caption && !on ? para('Caption', runsXml(b.caption)) : '') +
       (whole ? '<w:p><w:r><w:br w:type="page"/></w:r></w:p>' : '');   // what follows starts on a new page
   }
   // Book design: the chapter's first paragraph with a drop cap and/or small capitals.
@@ -263,11 +301,15 @@
     const m = tw(s.margin);
     // Printed books: Word's "mirror margins" plus a gutter on the inside edge, sized by page count.
     const g = s.print ? tw(Fmt.gutterFor(Fmt.estimatePages(s, chapters.reduce((n, c) => n + c.body.split(/\s+/).length, 0)))) : 0;
-    return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ' + W + '><w:body>' + body +
-      '<w:sectPr>' + (s.pageNumbers ? '<w:footerReference w:type="default" r:id="rId2"/>' : '') +
+    // Each section ends with its settings; `type` says how that section starts.
+    const sect = (type, first) => '<w:sectPr>' + (s.pageNumbers ? '<w:footerReference w:type="default" r:id="rId2"/>' : '') + (type ? '<w:type w:val="' + type + '"/>' : '') +
       '<w:pgSz w:w="' + tw(p.w) + '" w:h="' + tw(p.h) + '"/>' +
       '<w:pgMar w:top="' + m + '" w:right="' + m + '" w:bottom="' + m + '" w:left="' + m + '" w:header="' + Math.round(m / 2) + '" w:footer="' + Math.round(m / 2) + '" w:gutter="' + g + '"/>' +
-      border + '<w:titlePg/></w:sectPr></w:body></w:document>';
+      border + (first ? '<w:titlePg/>' : '') + '</w:sectPr>';
+    const end = (x) => '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/>' + x + '</w:pPr></w:p>';
+    let first = true;
+    body = body.replace(/\uE100([\s\S]*?)\uE101/g, (x, two) => { const was = first; first = false; return end(sect('nextPage', was)) + two + end(sect('evenPage', false)); });
+    return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document ' + W + '><w:body>' + body + sect(first ? '' : 'nextPage', first) + '</w:body></w:document>';
   }
 
   // Chapter titles in the chosen book design.

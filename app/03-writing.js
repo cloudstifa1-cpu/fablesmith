@@ -584,7 +584,7 @@
         { label: 'Scene break  * * *', icon: 'format', value: 'break' },
         { label: 'Footnote…', sub: 'A note at the bottom of the page in Word, and at the chapter\'s end in PDF and ebooks', icon: 'format', value: 'footnote' },
         { label: /^\s*\|/.test(lineAt(s0)) ? 'Change this table…' : 'Table…', sub: 'Rows and columns, with borders', icon: 'format', value: 'table' },
-        { label: 'Picture…', sub: 'A map, drawing or photo on its own line, with a caption', icon: 'image', value: 'picture' },
+        { label: Fmt.PIC_RE.test(lineAt(s0)) ? 'Change this picture…' : 'Picture…', sub: 'A map, drawing or photo on its own line, with a caption', icon: 'image', value: 'picture' },
         { sep: true },
         { label: 'Bold', sub: 'Select words first', icon: 'format', value: 'bold' },
         { label: 'Italic', sub: 'Select words first', icon: 'format', value: 'italic' },
@@ -650,43 +650,96 @@
       done(s + ins.length);
     }
 
-    // Picture: pick a vault entry's picture or a new file (it becomes a vault entry), add a caption.
+    // Picture: pick a vault entry's picture or a new file (it becomes a vault entry), choose how it sits on
+    // the page, and drag its words and the picture itself. On a [PICTURE: …] line it changes that picture.
     async function insertPicture(at) {
       const withPics = forBook(await DB.listNoteMeta(), book).filter((m) => m.img).sort((a, b) => a.title.localeCompare(b.title));
-      let file = null;
+      const v0 = ta.value, l0 = v0.lastIndexOf('\n', at - 1) + 1, l1 = v0.indexOf('\n', l0) < 0 ? v0.length : v0.indexOf('\n', l0);
+      const old = Fmt.PIC_RE.test(v0.slice(l0, l1)) ? Fmt.parse(v0.slice(l0, l1))[0] : null;
+      const S = Fmt.settings(book), P = Fmt.PAGES[S.page] || Fmt.PAGES.letter;
+      let file = null, src = '', dims = [4, 3];
+      const st = { size: 'large', over: '', look: '', spot: null, crop: { z: 100, x: 50, y: 50 }, side: '' };
+      if (old) Object.assign(st, { size: old.size, over: old.over, look: old.look || '', spot: old.spot || null, side: old.side || '' }, old.crop ? { crop: Object.assign({}, old.crop) } : {});
       const res = await openDialog((done) => {
-        const pick = h('select', { class: 'field', 'aria-label': 'Picture' }, h('option', { value: '' }, withPics.length ? 'Choose a vault picture…' : 'No vault pictures yet'),
+        const pick = h('select', { class: 'field', 'aria-label': 'Picture', onchange: () => { file = null; up.value = ''; load(); } }, h('option', { value: '' }, withPics.length ? 'Choose a vault picture…' : 'No vault pictures yet'),
           ...withPics.map((m) => h('option', { value: m.id }, m.title)));
-        const up = h('input', { type: 'file', accept: 'image/*', class: 'field', 'aria-label': 'New picture file', onchange: () => { file = up.files[0] || null; if (file) { pick.value = ''; name.value = name.value || file.name.replace(/\.[^.]+$/, ''); } } });
+        const up = h('input', { type: 'file', accept: 'image/*', class: 'field', 'aria-label': 'New picture file', onchange: () => { file = up.files[0] || null; if (file) { pick.value = ''; name.value = name.value || file.name.replace(/\.[^.]+$/, ''); } load(); } });
         const name = h('input', { class: 'field', placeholder: 'Name for a new picture, e.g. Map of Terra', 'aria-label': 'Picture name' });
-        const cap = h('input', { class: 'field', placeholder: 'Caption (optional)', 'aria-label': 'Caption' });
-        const over = h('select', { class: 'field', 'aria-label': 'Where the caption goes' }, h('option', { value: '' }, 'Under the picture'),
+        const cap = h('textarea', { class: 'field', rows: 2, placeholder: 'Words for the picture (optional)', 'aria-label': 'Caption', oninput: () => draw() });
+        const over = h('select', { class: 'field', 'aria-label': 'Where the caption goes', onchange: () => { st.over = over.value; st.spot = null; draw(); } }, h('option', { value: '' }, 'Under the picture'),
           ...Object.keys(Fmt.OVER).map((k) => h('option', { value: k }, Fmt.OVER[k])));
-        const size = h('select', { class: 'field', 'aria-label': 'Picture size' },
-          ...Object.keys(Fmt.PIC_SIZES).map((k) => h('option', { value: k, selected: k === 'large' ? '' : null }, Fmt.PIC_SIZES[k].label + (k === 'page' ? ' (a page to itself, for picture books)' : ''))));
-        return [h('h2', null, 'Put a picture in the book'),
-          h('p', { class: 'sub' }, 'It goes on its own line as [PICTURE: name | caption | size] and shows on this page, in Page view, PDF, ebook and Word.'),
+        const look = h('select', { class: 'field', 'aria-label': 'Behind the words', onchange: () => { st.look = look.value; draw(); } }, h('option', { value: '' }, 'Light box'), h('option', { value: 'dark' }, 'Dark box'), h('option', { value: 'none' }, 'No box'), h('option', { value: 'shadow' }, 'No box, white words with a shadow'));
+        const size = h('select', { class: 'field', 'aria-label': 'Picture size', onchange: () => { st.size = size.value; if (!/^(small|medium)$/.test(st.size)) st.side = ''; sync(); draw(); } },
+          ...Object.keys(Fmt.PIC_SIZES).map((k) => h('option', { value: k }, Fmt.PIC_SIZES[k].label + (k === 'page' ? ' (a page to itself, for picture books)' : ''))));
+        const side = h('select', { class: 'field', 'aria-label': 'Beside the words', onchange: () => { st.side = side.value; if (st.side && !/^(small|medium)$/.test(st.size)) { st.size = 'medium'; } sync(); draw(); } }, h('option', { value: '' }, 'On its own lines'), h('option', { value: 'left' }, 'On the left, words run beside it'), h('option', { value: 'right' }, 'On the right, words run beside it'));
+        const zoom = h('input', { type: 'range', min: '100', max: '400', step: '5', 'aria-label': 'Zoom the picture', oninput: () => { st.crop.z = +zoom.value; draw(); } });
+        const stage = h('div', { class: 'pic-stage', hidden: true }), hint = h('p', { class: 'sub' });
+        const lookRow = h('div', null, h('label', { class: 'lbl' }, 'Behind the words'), look);
+        const sync = () => { size.value = st.size; over.value = st.over; look.value = st.look; side.value = st.side; zoom.value = String(st.crop.z); };
+        // Ready-made layouts: tap one and everything below is set for you.
+        const L = (label, svg, set) => h('button', { type: 'button', onclick: () => { Object.assign(st, { over: '', look: '', spot: null, side: '' }, set); sync(); draw(); } }, h('span', { html: '<svg viewBox="0 0 56 42" aria-hidden="true">' + svg + '</svg>' }), label);
+        const layouts = h('div', { class: 'layouts', role: 'group', 'aria-label': 'Ready-made layouts' },
+          L('Picture on top, words below', '<rect x="14" y="2" width="28" height="38"/><rect class="f" x="17" y="5" width="22" height="15"/><path d="M18 26h20M18 30h20M18 34h12"/>', { size: 'half' }),
+          L('Full page, words over it', '<rect class="f" x="14" y="2" width="28" height="38"/><rect x="14" y="2" width="28" height="38"/><path d="M19 32h18M19 36h12"/>', { size: 'edge', over: 'bottom' }),
+          L('Full page, words on the next page', '<rect class="f" x="3" y="6" width="24" height="30"/><rect x="29" y="6" width="24" height="30"/><path d="M33 15h16M33 20h16M33 25h10"/>', { size: 'edge' }),
+          L('One picture across two pages', '<rect class="f" x="3" y="6" width="50" height="30"/><path d="M28 6v30M8 12h14"/>', { size: 'spread', over: 'top' }),
+          L('Small picture, words beside it', '<rect x="14" y="2" width="28" height="38"/><rect class="f" x="28" y="7" width="11" height="13"/><path d="M17 9h8M17 14h8M17 19h8M17 26h22M17 31h22"/>', { size: 'medium', side: 'right' }));
+        async function load() {
+          src = '';
+          if (file) src = URL.createObjectURL(file); else if (pick.value) { const n = await DB.getNote(pick.value); src = (n && n.image) || ''; }
+          if (src) await new Promise((ok) => { const i = new Image(); i.onload = () => { dims = [i.naturalWidth || 4, i.naturalHeight || 3]; ok(); }; i.onerror = () => ok(); i.src = src; });
+          draw();
+        }
+        function draw() {
+          lookRow.hidden = !st.over; stage.hidden = !src;
+          hint.textContent = !src ? '' : [st.over && cap.value.trim() ? 'Drag the words to move them.' : '', st.crop.z > 100 ? 'Drag the picture to choose the part that shows.' : ''].filter(Boolean).join(' ');
+          if (!src) return;
+          // The box is the page (or two) for edge-to-edge pictures, else the picture's own shape.
+          const full = st.size === 'edge' || st.size === 'spread', ar = full ? P.w * (st.size === 'spread' ? 2 : 1) / P.h : dims[0] / dims[1];
+          const room = Math.min(440, (stage.parentNode && stage.parentNode.clientWidth || 340) - 8), W = Math.min(room, 300 * ar), H = W / ar;
+          stage.style.width = W + 'px'; stage.style.height = H + 'px'; stage.classList.toggle('zoomed', st.crop.z > 100);
+          const pr = dims[0] / dims[1], fw = pr > ar ? H * pr : W, fh = pr > ar ? H : W / pr, z = st.crop.z / 100; // the picture covers the box, middle showing
+          const img = h('img', { src, alt: '', style: 'width:' + fw * z + 'px;height:' + fh * z + 'px;left:' + -(fw * (z - 1)) * st.crop.x / 100 + 'px;top:' + -(fh * (z - 1)) * st.crop.y / 100 + 'px' });
+          const frame = h('div', { class: 'ps-frame', style: 'width:' + fw + 'px;height:' + fh + 'px;left:' + (W - fw) / 2 + 'px;top:' + (H - fh) / 2 + 'px' }, img);
+          const words = st.over && cap.value.trim() ? h('div', { class: 'pv-over pv-spot' + (st.look ? ' pv-look-' + st.look : ''), style: 'left:' + (st.spot ? st.spot.x : st.size === 'spread' ? 25 : 50) + '%;top:' + (st.spot ? st.spot.y : st.over === 'top' ? 14 : 86) + '%' }, cap.value.trim()) : null;
+          stage.replaceChildren(...[frame, st.size === 'spread' ? h('div', { class: 'ps-fold', title: 'The fold' }) : null, words].filter(Boolean));
+          const drag = (el, move) => { el.onpointerdown = (e) => { e.preventDefault(); e.stopPropagation(); let x = e.clientX, y = e.clientY; const go = (m) => { move(m.clientX - x, m.clientY - y); x = m.clientX; y = m.clientY; }; const up2 = () => { removeEventListener('pointermove', go); removeEventListener('pointerup', up2); removeEventListener('pointercancel', up2); draw(); }; addEventListener('pointermove', go); addEventListener('pointerup', up2); addEventListener('pointercancel', up2); }; };
+          const lim = (q) => Math.max(0, Math.min(100, q));
+          if (words) drag(words, (dx, dy) => { const s0 = st.spot || { x: parseFloat(words.style.left), y: parseFloat(words.style.top) }; st.spot = { x: lim(s0.x + dx / W * 100), y: lim(s0.y + dy / H * 100) }; words.style.left = st.spot.x + '%'; words.style.top = st.spot.y + '%'; });
+          if (z > 1) drag(stage, (dx, dy) => { st.crop.x = lim(st.crop.x - dx / (fw * (z - 1)) * 100); st.crop.y = lim(st.crop.y - dy / (fh * (z - 1)) * 100); img.style.left = -(fw * (z - 1)) * st.crop.x / 100 + 'px'; img.style.top = -(fh * (z - 1)) * st.crop.y / 100 + 'px'; });
+        }
+        if (old) { const m = withPics.find((x) => [x.title].concat(x.aliases || []).some((t) => t.toLowerCase() === old.name.toLowerCase())); if (m) pick.value = m.id; cap.value = old.caption; }
+        sync(); setTimeout(load, 0);
+        return [h('h2', null, old ? 'Change this picture' : 'Put a picture in the book'),
+          h('p', { class: 'sub' }, 'It goes on its own line as [PICTURE: name | words | size] and shows on this page, in Page view, PDF, ebook and Word.'),
           h('label', { class: 'lbl' }, 'From the vault'), pick,
           h('label', { class: 'lbl' }, 'Or a new picture'), up, name,
-          h('label', { class: 'lbl' }, 'Caption'), cap,
+          h('label', { class: 'lbl' }, 'Ready-made layouts'), layouts,
+          h('label', { class: 'lbl' }, 'Words'), cap,
+          stage, hint,
+          h('label', { class: 'lbl' }, 'Zoom in'), zoom,
           h('label', { class: 'lbl' }, 'Size'), size,
-          h('label', { class: 'lbl' }, 'Caption words'), over,
+          h('label', { class: 'lbl' }, 'Where the words go'), over, lookRow,
+          h('label', { class: 'lbl' }, 'The text around it'), side,
           h('div', { class: 'btns' }, h('button', { class: 'btn secondary', onclick: () => done(null) }, 'Cancel'),
-            h('button', { class: 'btn', onclick: () => done({ id: pick.value, name: name.value.trim(), cap: cap.value.trim(), size: size.value, over: over.value }) }, 'Insert'))];
+            h('button', { class: 'btn', onclick: () => done({ id: pick.value, name: name.value.trim(), cap: cap.value.replace(/\s*\n\s*/g, ' ').trim() }) }, old ? 'Save' : 'Insert'))];
       });
       if (!res) return;
       let title;
       if (file) {
         let img;
-        try { img = await resizeImage(file, 1800); } catch (e) { toast(e.message); return; }
+        // Sharp enough for a full printed page, unless the device is short on memory.
+        try { img = await resizeImage(file, (navigator.deviceMemory || 8) >= 4 ? 3300 : 1800); } catch (e) { toast(e.message); return; }
         title = res.name || 'Picture ' + (withPics.length + 1);
         const n = await DB.createNote({ title, type: 'thing', body: 'A picture for the book.', world: worldOf(book) });
         await DB.updateNote(n.id, { image: img });
         await reloadLinks();
       } else if (res.id) title = withPics.find((m) => m.id === res.id).title;
+      else if (old) title = old.name;
       else { toast('Choose a vault picture or a picture file.'); return; }
-      const v = ta.value, ls = v.lastIndexOf('\n', at - 1) + 1;
-      const line = Fmt.picLine(title, res.cap, res.size, res.over);
+      const v = ta.value, line = Fmt.picLine(title, res.cap, st.size, st.over, st);
+      if (old && v.slice(l0, l1) === v0.slice(l0, l1)) { ta.value = v.slice(0, l0) + line + v.slice(l1); done(l0 + line.length); showPics(); toast('Picture changed.'); return; }
+      const ls = v.lastIndexOf('\n', at - 1) + 1;
       const ins = (ls === at ? '' : '\n') + line + '\n';
       ta.focus();
       ta.setRangeText(ins, at, at, 'end');

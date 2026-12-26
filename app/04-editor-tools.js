@@ -1005,6 +1005,14 @@
         if ((b.dataset.bk || '') !== v) { if (v) b.dataset.bk = v; else delete b.dataset.bk; }
         if (!blank && b.textContent.trim()) fresh = !p && !b.classList.contains('rb-li') && !b.classList.contains('rb-quote');
       }
+      whole();
+    }
+    // Two or three lines can't be split without leaving one alone, but browsers split three as 2 + 1. Keep those whole.
+    function whole() {
+      if (!K || !W) return;
+      const lh = parseFloat(getComputedStyle(ta).lineHeight) || 20, most = W; // three lines never hold more letters than this
+      const set = [...ta.children].map((b) => [b, b.textContent.length <= most && [...b.getClientRects()].reduce((n, r) => n + r.height, 0) / k < lh * 3.95]);
+      for (const [b, on] of set) if (on !== ('keep' in b.dataset)) { if (on) b.dataset.keep = ''; else delete b.dataset.keep; }
     }
     const stride = () => W + GAP;
     const total = () => Math.max(1, Math.round((ta.scrollWidth + GAP) / stride()));
@@ -1086,6 +1094,7 @@
         sheet.style.width = K.pageW * k + 'px'; sheet.style.height = K.pageH * k + 'px'; sheetPage.style.transform = 'scale(' + k + ')';
         ta.style.width = ta.style.columnWidth = W + 'px'; ta.style.height = H + 'px'; ta.style.columnGap = GAP + 'px';
         ta.style.setProperty('--page-h', H + 'px');
+        whole();
         return true;
       }
       const hh = Math.max(3, Math.floor((vh - top - below) / lh)) * lh;

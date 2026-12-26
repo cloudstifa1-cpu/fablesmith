@@ -49,6 +49,7 @@
     small: { label: 'Small', w: 0.4, h: 0.3 },
     medium: { label: 'Medium', w: 0.7, h: 0.45 },
     large: { label: 'Large', w: 1, h: 0.62 },
+    half: { label: 'Half a page, words below', w: 1, h: 0.5 },   // starts a new page; the words after it go under it
     page: { label: 'Whole page', w: 1, h: 1 },
     // to the very edge of the paper (no margins); with Page setup → Print bleed it runs 0.125" past the edge
     edge: { label: 'Whole page, to the edges', w: 1, h: 1 },
@@ -67,32 +68,53 @@
     if (/^two (facing )?pages(, to the edges)?$|^(two-page )?spread$/.test(w)) return 'spread';
     if (/^(whole page, )?to the edges?$|^(full )?bleed$|^edges?$/.test(w)) return 'edge';
     if (/^(whole|full)( page)?$|^page$/.test(w)) return 'page';
+    if (/^half( a)?( page)?(, words below)?$/.test(w)) return 'half';
     return '';
   }
-  // The part after the name: "caption", "caption | size", or "| size" (no caption).
-  // Trailing parts that are a size or a "words over" place are settings; the rest is the caption.
+  // More settings for a picture, each a part of its own after the size:
+  //   look: the box behind words over the picture   ('' = light)
+  //   spot: where the middle of those words goes, { x, y } in % of the picture
+  //   crop: { z, x, y } = zoomed in z % at x %, y %
+  //   side: beside the words, 'left' or 'right' (small and medium pictures; the text runs around it)
+  const LOOKS = { dark: 'dark box', none: 'no box', shadow: 'words with a shadow' };
+  const num = (v, a, b) => Math.max(a, Math.min(b, Math.round(+v || 0)));
+  function picExtra(word) {
+    const w = String(word || '').trim().toLowerCase();
+    for (const k in LOOKS) if (w === LOOKS[k]) return { look: k };
+    let m = /^words at (\d+)% ?,? ?(\d+)%$/.exec(w); if (m) return { spot: { x: num(m[1], 0, 100), y: num(m[2], 0, 100) } };
+    m = /^zoom (\d+)% at (\d+)% ?,? ?(\d+)%$/.exec(w); if (m) return { crop: { z: num(m[1], 100, 400), x: num(m[2], 0, 100), y: num(m[3], 0, 100) } };
+    m = /^beside the words, on the (left|right)$/.exec(w); if (m) return { side: m[1] };
+    return null;
+  }
+  // The part after the name: "caption", "caption | size | …", or "| size | …" (no caption). Parts at the
+  // end that are settings are read as settings; the rest is the caption.
   // over: '' (words under the picture, as a caption), 'top' or 'bottom' (the caption's words on the picture).
   function picParts(rest) {
-    let caption = String(rest || '').trim(), size = 'large', over = '', sizeSet = false;
-    for (let i = 0; i < 2; i++) {
-      const m = /^(.*?)\s*\|\s*([^|]*)$/.exec(caption);
-      if (m && !sizeSet && picSize(m[2])) { caption = m[1].trim(); size = picSize(m[2]); sizeSet = true; }
-      else if (m && !over && overOf(m[2])) { caption = m[1].trim(); over = overOf(m[2]); }
+    const out = { caption: '', size: 'large', over: '' }, parts = String(rest || '').split('|').map((x) => x.trim());
+    let sized = false;
+    while (parts.length) {
+      const w = parts[parts.length - 1], x = picExtra(w), key = x && Object.keys(x)[0];
+      if (x && out[key] == null) Object.assign(out, x);
+      else if (!sized && picSize(w) && (parts.length > 1 || parts[0] === '')) { out.size = picSize(w); sized = true; }
+      else if (!out.over && overOf(w)) out.over = overOf(w);
       else break;
+      parts.pop();
     }
-    if (/^\|/.test(String(rest || '').trim())) {   // "| size" with no caption at all
-      if (!sizeSet && picSize(caption)) { size = picSize(caption); caption = ''; }
-      else if (!over && overOf(caption)) { over = overOf(caption); caption = ''; }
-    }
-    return { caption, size, over };
+    out.caption = parts.join(' | ').trim();
+    return out;
   }
-  function picLine(name, caption, size, over) {
-    const n = String(name).replace(/[\]|]/g, ' ').trim(), c = String(caption || '').replace(/\]/g, ')').trim();
-    const z = size && size !== 'large' && PIC_SIZES[size] ? PIC_SIZES[size].label.toLowerCase() : '';
-    const o = OVER[over] ? OVER[over].toLowerCase() : '';
-    const tail = (z ? ' | ' + z : '') + (o ? ' | ' + o : '');
-    return '[PICTURE: ' + n + (c ? ' | ' + c : tail ? ' |' : '') + tail + ']';
+  // extra: { look, spot, crop, side }
+  function picLine(name, caption, size, over, extra) {
+    const n = String(name).replace(/[\]|]/g, ' ').trim(), c = String(caption || '').replace(/\]/g, ')').trim(), e = extra || {};
+    const set = [size && size !== 'large' && PIC_SIZES[size] ? PIC_SIZES[size].label.toLowerCase() : '', OVER[over] ? OVER[over].toLowerCase() : '',
+      over && LOOKS[e.look] || '', over && e.spot ? 'words at ' + num(e.spot.x, 0, 100) + '% ' + num(e.spot.y, 0, 100) + '%' : '',
+      e.crop && e.crop.z > 100 ? 'zoom ' + num(e.crop.z, 100, 400) + '% at ' + num(e.crop.x, 0, 100) + '% ' + num(e.crop.y, 0, 100) + '%' : '',
+      e.side && /^(small|medium)$/.test(size) ? 'beside the words, on the ' + e.side : ''].filter(Boolean);
+    return '[PICTURE: ' + n + (c ? ' | ' + c : set.length ? ' |' : '') + set.map((x) => ' | ' + x).join('') + ']';
   }
+  const picLineOf = (b) => picLine(b.name, b.caption, b.size, b.over, b);
+  // Which stored picture a block shows: a cropped one is kept beside the whole one (loadPictures makes it).
+  const picKey = (b) => String(b.name).toLowerCase() + (b.crop && b.crop.z > 100 ? '\u0001' + b.crop.z + ',' + b.crop.x + ',' + b.crop.y : '');
   function parse(body, opts) {
     if (!(opts && opts.track) && hasChanges(body)) body = accept(body);
     const out = [];
@@ -104,7 +126,7 @@
       let m;
       if (!isRow(line)) prevLine = '';
       if (BREAK_RE.test(line)) { out.push({ kind: 'break', text: '', at }); continue; }
-      if ((m = PIC_RE.exec(line))) { const ps = picParts(m[2]); out.push({ kind: 'pic', name: m[1].trim(), caption: ps.caption, text: ps.caption, size: ps.size, over: ps.over, at }); continue; }
+      if ((m = PIC_RE.exec(line))) { const ps = picParts(m[2]); out.push({ kind: 'pic', name: m[1].trim(), caption: ps.caption, text: ps.caption, size: ps.size, over: ps.over, look: ps.look, spot: ps.spot, crop: ps.crop, side: ps.side, at }); continue; }
       if ((m = HEAD_RE.exec(line))) { out.push({ kind: m[1].length === 1 ? 'h1' : 'h2', text: m[2].trim(), at: at + m[1].length + 1 }); continue; }
       if (ROW_LINE_RE.test(line)) { const r = out[out.length - 1]; if (r && r.kind === 'row' && r.first) r.head = true; else if (r && r.kind === 'row') { /* a line inside the table */ } continue; }
       if (ROW_RE.test(line)) {
@@ -377,5 +399,5 @@
     return Math.max(1, Math.floor(contentPt / (s.size * 1.15 * s.spacing)));
   }
 
-  self.Fmt = { spans, marked, toggle, isRow, cellsOf, tableLines, FN_RE, footnotes, SUP, PIC_RE, PIC_SIZES, OVER, picSize, picParts, picLine, THEMES, ORNAMENTS, ORNAMENT_LABELS, LABELS, chapterLabel, ornament, chapterNumbers, opening, numberWord, roman, BULLETS, parse, runs, hasChanges, accept, reject, CHANGE_RE, PAGES, FONTS, SPACING, DEFAULTS, settings, linesPerPage, gutterFor, estimatePages, details, copyrightLines, backMatter };
+  self.Fmt = { LOOKS, picLineOf, picKey, spans, marked, toggle, isRow, cellsOf, tableLines, FN_RE, footnotes, SUP, PIC_RE, PIC_SIZES, OVER, picSize, picParts, picLine, THEMES, ORNAMENTS, ORNAMENT_LABELS, LABELS, chapterLabel, ornament, chapterNumbers, opening, numberWord, roman, BULLETS, parse, runs, hasChanges, accept, reject, CHANGE_RE, PAGES, FONTS, SPACING, DEFAULTS, settings, linesPerPage, gutterFor, estimatePages, details, copyrightLines, backMatter };
 })();

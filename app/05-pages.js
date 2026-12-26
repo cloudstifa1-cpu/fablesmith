@@ -36,6 +36,15 @@
       pending = isTitle ? null : rec;
       return content;
     }
+    // A page never ends with a lone heading, or the first line of a paragraph alone, and never starts with a
+    // paragraph's last line alone.
+    const rowPx = (n) => parseFloat(getComputedStyle(n).lineHeight) || lineH;
+    const rows = (n) => Math.max(1, Math.round(n.offsetHeight / rowPx(n)));
+    function turnPage() {
+      const l = content.lastChild, keep = l && content.childNodes.length > 1 && /^H[34]$/.test(l.nodeName) && !l.classList.contains('pv-chapter') ? l : null;
+      newPage();
+      if (keep) { content.append(keep); if (pending) { pending.ch = keep.dataset.ch; pending.at = +keep.dataset.at || 0; pending = null; } }
+    }
     const fits = () => content.scrollHeight <= contentH + 1;
 
     // Where plain character `i` of a block sits in the chapter's raw text (markers like ** included).
@@ -61,23 +70,27 @@
 
     // One run of words with its bold, italic, underline and strikethrough.
     const styled = (r, t) => ['i', 'u', 's', 'b'].reduce((x, k) => (r[k] ? h(k, null, x) : x), t);
+    // Words over a picture: the box's look, and the spot the writer dragged them to.
+    const overCls = (b, over) => 'pv-over pv-over-' + over + (b.look ? ' pv-look-' + b.look : '') + (b.spot ? ' pv-spot' : '');
+    const spotCss = (b, x) => (b.spot ? 'left:' + (x == null ? b.spot.x : x) + '%;top:' + b.spot.y + '%' : null);
     function el(b, from, to, cont, chId) {
       if (b.kind === 'pic') {
-        const p = picCache.get(String(b.name).toLowerCase());
+        const p = picCache.get(Fmt.picKey(b));
         const S = Fmt.PIC_SIZES[b.size] || Fmt.PIC_SIZES.large;   // picture-book sizes; Large = as before
         // Words over the picture: the caption's words in a light box on the picture (picture books)
         const over = b.caption && (b.over || (b.size === 'edge' ? 'bottom' : '')) || '';
-        const words = over ? h('div', { class: 'pv-over pv-over-' + over }, b.caption) : null;
+        const words = over ? h('div', { class: overCls(b, over), style: spotCss(b) }, b.caption) : null;
         if (b.size === 'edge') {   // the whole sheet, margins and bleed too; the picture is cropped to fill it
-          if (words) words.style.cssText = 'left:' + (mar + bl) + 'px;right:' + (mar + bl) + 'px;' + (over === 'top' ? 'top:' : 'bottom:') + (mar + bl) + 'px';
+          if (words && !b.spot) words.style.cssText = 'left:' + (mar + bl) + 'px;right:' + (mar + bl) + 'px;' + (over === 'top' ? 'top:' : 'bottom:') + (mar + bl) + 'px';
           return h('figure', { class: 'pv-pic pv-pic-edge', 'data-ch': chId, 'data-at': b.at, 'data-len': 1 },
             p ? h('img', { src: p.src, alt: b.caption || b.name }) : h('div', { class: 'pv-pic-missing', style: 'height:100%' }, 'Picture not found: "' + b.name + '". Give a vault entry that name and a picture.'), words);
         }
+        const beside = b.side && (b.size === 'small' || b.size === 'medium');
         const maxW = (pageW - 2 * mar - gutter - bl) * S.w, maxH = contentH * S.h * (b.size === 'page' && b.caption && !over ? 0.9 : 1);
         const k = p ? Math.min(maxW / p.w, maxH / p.h) : 0;
-        if (p && words) return h('figure', { class: 'pv-pic pv-pic-' + (b.size || 'large'), 'data-ch': chId, 'data-at': b.at, 'data-len': 1 },
-          h('span', { class: 'pv-picbox' }, h('img', { src: p.src, alt: b.caption || b.name, style: 'width:' + Math.round(p.w * k) + 'px;height:' + Math.round(p.h * k) + 'px' }), words));
-        return h('figure', { class: 'pv-pic pv-pic-' + (b.size || 'large'), 'data-ch': chId, 'data-at': b.at, 'data-len': 1 },
+        if (p && words) return h('figure', { class: 'pv-pic pv-pic-' + (b.size || 'large') + (beside ? ' pv-beside pv-beside-' + b.side : ''), 'data-ch': chId, 'data-at': b.at, 'data-len': 1 },
+          h('div', { class: 'pv-picbox' }, h('img', { src: p.src, alt: b.caption || b.name, style: 'width:' + Math.round(p.w * k) + 'px;height:' + Math.round(p.h * k) + 'px' }), words));
+        return h('figure', { class: 'pv-pic pv-pic-' + (b.size || 'large') + (beside ? ' pv-beside pv-beside-' + b.side : ''), 'data-ch': chId, 'data-at': b.at, 'data-len': 1 },
           p ? h('img', { src: p.src, alt: b.caption || b.name, style: 'width:' + Math.round(p.w * k) + 'px;height:' + Math.round(p.h * k) + 'px' })
             : h('div', { class: 'pv-pic-missing', style: 'height:' + Math.round(contentH * 0.2) + 'px' }, 'Picture not found: "' + b.name + '". Give a vault entry that name and a picture.'),
           b.caption ? h('figcaption', null, b.caption) : null);
@@ -126,13 +139,17 @@
         // Page 1 is a right-hand page, so a spread that would start on one gets a blank page before it.
         if (content.childNodes.length) newPage();
         if (pages.length % 2 === 1) newPage();
-        const p = picCache.get(String(b.name).toLowerCase());
+        const p = picCache.get(Fmt.picKey(b));
         const over = b.caption && (b.over || 'bottom') || '';
         const half = (side) => {
-          const words = side === 'L' && over ? h('div', { class: 'pv-over pv-over-' + over, style: 'left:' + (mar + bl) + 'px;right:' + mar + 'px;' + (over === 'top' ? 'top:' : 'bottom:') + (mar + bl) + 'px' }, b.caption) : null;
+          // Dragged words go on whichever of the two pages they were put on.
+          const mine = b.spot && (b.spot.x < 50) === (side === 'L');
+          const words = b.spot && over ? (mine ? h('div', { class: overCls(b, over), style: spotCss(b, Math.max(18, Math.min(82, (b.spot.x - (side === 'L' ? 0 : 50)) * 2))) }, b.caption) : null)
+            : side === 'L' && over ? h('div', { class: overCls(b, over), style: 'left:' + (mar + bl) + 'px;right:' + mar + 'px;' + (over === 'top' ? 'top:' : 'bottom:') + (mar + bl) + 'px' }, b.caption) : null;
           return h('figure', { class: 'pv-pic pv-pic-spread pv-spread-' + side, 'data-ch': chId, 'data-at': b.at, 'data-len': 1 },
             p ? h('div', { class: 'pv-spreadin', style: 'left:' + (side === 'L' ? '0' : '-100%') }, h('img', { src: p.src, alt: b.caption || b.name }))
-              : h('div', { class: 'pv-pic-missing', style: 'height:100%' }, 'Picture not found: "' + b.name + '". Give a vault entry that name and a picture.'), words);
+              : h('div', { class: 'pv-pic-missing', style: 'height:100%' }, 'Picture not found: "' + b.name + '". Give a vault entry that name and a picture.'), words,
+            opts.guides ? h('div', { class: 'pv-fold pv-fold-' + side, title: 'The fold: keep faces and words out of here' }) : null);
         };
         const L = half('L');
         place(L, b, 0, chId);
@@ -149,6 +166,7 @@
         if (b.size === 'edge') { const pg = content.parentNode; pg.classList.add('pv-edgepage'); pg.prepend(n); }   // on the sheet itself, under the page number
         afterWhole = content; return;
       }
+      if (b.kind === 'pic' && b.size === 'half' && content.childNodes.length) newPage();
       const len = b.runs.reduce((n, r) => n + r.t.length, 0);
       let from = 0, cont = false;
       while (true) {
@@ -157,7 +175,7 @@
         if (fits()) { n.remove(); place(n, b, from, chId); return; }
         n.remove();
         const splittable = b.kind === 'p' || b.kind === 'item' || b.kind === 'quote' || b.kind === 'center';
-        if (!splittable) { if (content.childNodes.length) newPage(); place(el(b, from, len, cont, chId), b, from, chId); return; }
+        if (!splittable) { if (content.childNodes.length) turnPage(); place(el(b, from, len, cont, chId), b, from, chId); return; }
         const plain = b.runs.map((r) => r.t).join('');
         const cuts = [];
         for (let i = from + 1; i < len; i++) if (plain[i] === ' ') cuts.push(i);
@@ -172,7 +190,17 @@
         }
         if (ok < 0) {
           if (!content.childNodes.length) { place(el(b, from, len, cont, chId), b, from, chId); return; }
-          newPage(); continue;
+          turnPage(); continue;
+        }
+        if (content.childNodes.length || cont || ok > 0) {
+          const measure = (a, z, c) => { const t = el(b, a, z, c, chId); t.style.margin = '0'; t.style.paddingBottom = '0'; content.append(t); const n = rows(t); t.remove(); return n; };
+          let here = measure(from, cuts[ok], cont);
+          if (measure(cuts[ok] + 1, len, true) < 2 && here > 1) { // one line would be alone on the next page: send another with it
+            let a = 0, z = ok - 1, best = -1;
+            while (a <= z) { const mid = (a + z) >> 1; if (measure(from, cuts[mid], cont) < here) { best = mid; a = mid + 1; } else z = mid - 1; }
+            if (best >= 0) { ok = best; here = measure(from, cuts[ok], cont); }
+          }
+          if (here < 2 && !cont && content.childNodes.length) { turnPage(); continue; } // its first line would be alone here
         }
         place(el(b, from, cuts[ok], cont, chId), b, from, chId);
         from = cuts[ok] + 1; cont = true;
@@ -462,7 +490,7 @@
     savedAuthor = (await DB.getSetting('authorName')) || '';
     if (kindOf(book) !== 'screenplay') await loadPictures(book, await DB.bookChapters(book.id));
 
-    const L = kindOf(book) === 'screenplay' ? scriptPaginator(book, track, { scale, flip }) : paginator(book, track, { scale, flip, settings: s, page: P, ebook: !!ebook });
+    const L = kindOf(book) === 'screenplay' ? scriptPaginator(book, track, { scale, flip }) : paginator(book, track, { scale, flip, guides: true, settings: s, page: P, ebook: !!ebook });
     view.style.setProperty('--pv-font', L.font);
     const pages = L.pages;
     const q = L.steps(chapters);

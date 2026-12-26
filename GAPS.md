@@ -48,7 +48,7 @@ Screens checked on a computer and a phone. All six fixed 2026-12-25 (test: "Look
 3. [ ] Grammar and style checking while typing (ProWritingAid, Grammarly, Word Editor).
 4. [x] (2026-12-26) AI that drafts a scene from its scene card or beat (Sudowrite Story Engine, Novelcrafter).
 5. [x] (2026-12-26) Split screen: two chapters, or a chapter and a vault entry, side by side (Scrivener).
-6. [ ] Print PDF: no lone first or last lines at page breaks (only the Word file does this now), and checks against Amazon KDP / IngramSpark interior rules (Vellum, Atticus).
+6. [x] (2026-12-26) Print PDF: no lone first or last lines at page breaks (only the Word file does this now), and checks against Amazon KDP / IngramSpark interior rules (Vellum, Atticus).
 7. [x] (2026-12-26) Dialogue checks for each character (ProWritingAid).
 8. [ ] Audiobook as MP3, and recording it on the desktop app (Windows' own voice).
 9. [ ] Talk to type on the desktop app.
@@ -72,13 +72,13 @@ Screens checked on a computer and a phone. All six fixed 2026-12-25 (test: "Look
 8. [ ] Stock photo library (Canva).
 
 ## 5. Picture books
-1. [ ] Words over a picture: choose the box color, no box, or a shadow; move the words anywhere (Canva, Book Creator).
-2. [ ] A fold guide on two-page pictures, to keep words and faces out of the middle (KDP Kids' Book Creator).
-3. [ ] Ready-made page layouts, e.g. picture on top, words below (Canva, BookBildr).
-4. [ ] Crop and move a picture inside its frame (Canva, Book Creator).
-5. [ ] Words wrapping around a picture beside them (Word, Book Creator).
-6. [ ] Fixed-layout ebook for picture books (Kindle Kids' Book Creator). Our ebook flows the text.
-7. [ ] Word file: words over a smaller picture (Word shows them under it), and two-page pictures landing on a left-hand page (Word can't force that; words over a spread go only on the left page).
+1. [x] (2026-12-26) Words over a picture: choose the box color, no box, or a shadow; move the words anywhere (Canva, Book Creator).
+2. [x] (2026-12-26) A fold guide on two-page pictures, to keep words and faces out of the middle (KDP Kids' Book Creator).
+3. [x] (2026-12-26) Ready-made page layouts, e.g. picture on top, words below (Canva, BookBildr).
+4. [x] (2026-12-26) Crop and move a picture inside its frame (Canva, Book Creator).
+5. [x] (2026-12-26) Words wrapping around a picture beside them (Word, Book Creator).
+6. [x] (2026-12-26) Fixed-layout ebook for picture books (Kindle Kids' Book Creator). Our ebook flows the text.
+7. [x] (2026-12-26) Word file: words over a smaller picture (Word shows them under it), and two-page pictures landing on a left-hand page (Word can't force that; words over a spread go only on the left page).
 
 ## Done
 - 2026-12-24: typing on real book pages side to side, with the book's own page breaks and numbers; any paper color.

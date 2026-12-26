@@ -246,8 +246,8 @@
   // ---- Pictures in the book: a line [PICTURE: name | caption] shows a vault entry's picture ----
   const picCache = new Map(); // lower-case name or alias -> { id, at, src, w, h }
   async function loadPictures(book, chapters) {
-    const want = new Set();
-    for (const c of chapters || []) for (const b of Fmt.parse(c.body || '')) if (b.kind === 'pic') want.add(b.name.toLowerCase());
+    const want = new Set(), crops = new Map();
+    for (const c of chapters || []) for (const b of Fmt.parse(c.body || '')) if (b.kind === 'pic') { want.add(b.name.toLowerCase()); const k = Fmt.picKey(b); if (k !== b.name.toLowerCase()) crops.set(k, b); }
     if (!want.size) return picCache;
     for (const m of forBook(await DB.listNoteMeta(), book)) {
       if (!m.img) continue;
@@ -257,6 +257,17 @@
       if (!n || !n.image) continue;
       const size = await new Promise((res) => { const i = new Image(); i.onload = () => res([i.naturalWidth || 800, i.naturalHeight || 600]); i.onerror = () => res([800, 600]); i.src = n.image; });
       for (const k of names) picCache.set(k, { id: m.id, at: m.updated, src: n.image, w: size[0], h: size[1] });
+    }
+    // Zoomed-in pictures: the part that shows, cut out once and used everywhere.
+    for (const [k, b] of crops) {
+      const p = picCache.get(b.name.toLowerCase()), had = picCache.get(k);
+      if (!p || (had && had.of === p.src)) continue;
+      const w = Math.max(1, Math.round(p.w * 100 / b.crop.z)), hh = Math.max(1, Math.round(p.h * 100 / b.crop.z)), c = document.createElement('canvas');
+      c.width = w; c.height = hh;
+      const img = await new Promise((ok) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = p.src; });
+      if (!img) continue;
+      c.getContext('2d').drawImage(img, (p.w - w) * b.crop.x / 100, (p.h - hh) * b.crop.y / 100, w, hh, 0, 0, w, hh);
+      picCache.set(k, { id: p.id, at: p.at, of: p.src, src: c.toDataURL('image/jpeg', 0.9), w, h: hh });
     }
     return picCache;
   }
@@ -279,6 +290,112 @@
       pages = L.pages.length;
     } finally { root.remove(); }
     return pages + (pages % 2);
+  }
+  // The pages exactly as Page view lays them out: run(L, root) sees the finished layout before it is taken away.
+  async function withPages(book, chapters, opts, run) {
+    await loadPictures(book, chapters);
+    savedAuthor = (await DB.getSetting('authorName')) || '';
+    const root = h('div', { style: 'position:absolute;left:-99999px;top:0;width:2000px' });
+    document.body.append(root);
+    try {
+      const L = paginator(book, root, Object.assign({ scale: 1 }, opts));
+      root.style.setProperty('--pv-font', L.font);
+      await L.fontsReady();
+      await L.run(L.steps(chapters));
+      return await run(L, root);
+    } finally { root.remove(); }
+  }
+  // ---- Fixed-layout ebook: the pages of Page view, one file each (Books.fixed) ----
+  async function exportFixedEpub(book, chapters, author) {
+    toast('Making the pages…');
+    const bytes = await withPages(book, chapters, { ebook: true }, async (L, root) => {
+      const fontName = L.font.split(',')[0].replace(/["']/g, '').trim(), rs = getComputedStyle(document.documentElement);
+      // The style rules pages use, with the app's variables filled in (Kindle doesn't know them).
+      const fill = (t) => t.replace(/var\(--pv-font[^)]*\)/g, "'" + fontName + "', serif").replace(/var\((--[\w-]+)(?:,\s*([^()]*))?\)/g, (x, n, d) => rs.getPropertyValue(n).trim() || d || 'inherit');
+      let css = 'html, body { margin: 0; padding: 0; }\nimg { border: 0; }\n* { box-sizing: border-box; }\n';
+      const fonts = [], seen = new Set();
+      const walk = (rules) => { for (const r of rules) {
+        if (r.type === 1 && /\.pv-/.test(r.selectorText) && !/::highlight|:root|body\./.test(r.selectorText)) css += fill(r.cssText) + '\n';
+        else if (r.type === 5 && r.style.getPropertyValue('font-family').replace(/["']/g, '').trim() === fontName) { const u = (/url\(["']?([^"')]+)/.exec(r.style.getPropertyValue('src')) || [])[1]; if (u && !seen.has(u)) { seen.add(u); fonts.push([u, r]); } }
+      } };
+      for (const sh of document.styleSheets) { try { walk(sh.cssRules); } catch (e) { /* another site's sheet */ } }
+      const files = [];
+      for (const [u, r] of fonts) {
+        try {
+          const res = await fetch(u); if (!res.ok) continue;
+          const n = u.split('/').pop().split('?')[0];
+          files.push([n, new Uint8Array(await res.arrayBuffer())]);
+          css += "@font-face { font-family: '" + fontName + "'; src: url('fonts/" + n + "'); font-weight: " + (r.style.getPropertyValue('font-weight') || '400') + '; font-style: ' + (r.style.getPropertyValue('font-style') || 'normal') + '; }\n';
+        } catch (e) { /* the reader's own font then */ }
+      }
+      css += '.pv-page { position: relative; overflow: hidden; background: #fff; color: #111; margin: 0; box-shadow: none; }\n';
+      const images = [], byUrl = new Map(), titles = new Map();
+      const chapterName = new Map(chapters.map((c, i) => [c.id, c.title || 'Chapter ' + (i + 1)]));
+      const pages = [], quiet = document.implementation.createHTMLDocument(''); // pictures in it don't load
+      for (const pg of root.querySelectorAll('.pv-page')) {
+        const p = quiet.importNode(pg, true); p.style.transform = '';
+        p.querySelectorAll('img').forEach((im) => {
+          const src = im.getAttribute('src');
+          if (!byUrl.has(src)) { const m = /^data:([^;]+);base64,(.*)$/.exec(src); if (!m) return; const bin = atob(m[2]), b = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i); const n = 'pic' + (images.length + 1) + (m[1] === 'image/png' ? '.png' : '.jpg'); images.push([n, m[1], b]); byUrl.set(src, 'images/' + n); }
+          im.setAttribute('src', byUrl.get(src));
+        });
+        let title = '';
+        const c = p.querySelector('[data-ch]'); if (c && !titles.has(c.dataset.ch)) { titles.set(c.dataset.ch, 1); title = chapterName.get(c.dataset.ch) || ''; }
+        p.querySelectorAll('*').forEach((n) => { for (const a of Array.from(n.attributes)) if (/^data-|^title$/.test(a.name)) n.removeAttribute(a.name); });
+        const wrap = new XMLSerializer().serializeToString(p).replace(/ xmlns="http:\/\/www\.w3\.org\/1999\/xhtml"/, '');
+        pages.push({ html: wrap, title });
+      }
+      return Books.fixed({ book, author, w: Math.round(L.pageW), h: Math.round(L.pageH), pages, css, fonts: files, images });
+    });
+    hideToast();
+    download(safeName(book.title) + ' - fixed pages.epub', bytes, 'application/epub+zip');
+  }
+  // ---- Check for printing: the book's pages against the printers' own rules ----
+  // Amazon KDP: 24 to 828 pages, inside margin by page count, outside 0.25" (0.375" with bleed), type 7 pt or
+  // more, pictures 300 DPI. IngramSpark: 0.5" clear on every side, bleed 0.125" except at the binding.
+  async function printReport(book, chapters) {
+    const s = Fmt.settings(book), P = Fmt.PAGES[s.page] || Fmt.PAGES.letter, out = [];
+    const say = (ok, what, fix) => out.push({ ok, what, fix });
+    const pages = await countPages(book), blocks = chapters.flatMap((c) => Fmt.parse(c.body || '').map((b) => Object.assign(b, { ch: c })));
+    say(pages >= 24 && pages <= 828, plural(pages, 'page') + '.', pages < 24 ? 'Amazon KDP needs at least 24. Bigger type, wider spacing or a smaller page size adds pages.' : pages > 828 ? 'Amazon KDP takes 828 at most. Smaller type, tighter spacing or a bigger page size takes pages away; or split the book in two.' : 'Amazon KDP takes 24 to 828.');
+    const need = Fmt.gutterFor(pages), inside = s.margin + (s.print ? Fmt.gutterFor(Fmt.estimatePages(s, chapters.reduce((n, c) => n + DB.words(c.body), 0))) : 0);
+    say(inside >= need, 'Inside margin (by the binding): ' + inside + ' in.', inside >= need ? 'For ' + pages + ' pages KDP asks for ' + need + ' in.' : 'For ' + pages + ' pages KDP asks for ' + need + ' in. Turn on "Printed book" in Page setup.');
+    say(!!s.print || pages < 24, s.print ? 'The inside margin is wider than the outside one.' : 'Both sides have the same margin.', s.print ? 'The words stay out of the binding.' : 'It prints, but the words sit too near the binding in a thick book. Turn on "Printed book" in Page setup.');
+    say(s.margin >= 0.5, 'Outside margins: ' + s.margin + ' in.', s.margin >= 0.5 ? 'KDP asks for 0.25 in (0.375 with bleed), IngramSpark for 0.5 in.' : 'IngramSpark asks for 0.5 in on every side.');
+    say(s.size >= 7, 'Type size: ' + s.size + ' pt.', 'KDP asks for 7 pt or bigger.');
+    const edge = blocks.filter((b) => b.kind === 'pic' && /^(edge|spread)$/.test(b.size));
+    if (edge.length || s.bleed) say(!edge.length || !!s.bleed, edge.length ? plural(edge.length, 'picture') + ' to the edge of the paper.' : 'Print bleed is on.', edge.length && !s.bleed ? 'Turn on "Print bleed" in Page setup, or a thin white line can show at the edge.' : edge.length ? 'Print bleed is on, so they run 0.125 in past the edge.' : 'No picture goes to the edge, so you can turn Print bleed off in Page setup.');
+    await loadPictures(book, chapters);
+    const inW = P.w - 2 * s.margin - (s.print ? need : 0), inH = P.h - 2 * s.margin, soft = [], lost = [];
+    for (const b of blocks) {
+      if (b.kind !== 'pic') continue;
+      const p = picCache.get(Fmt.picKey(b));
+      if (!p) { lost.push(b); continue; }
+      const S = Fmt.PIC_SIZES[b.size] || Fmt.PIC_SIZES.large, full = /^(edge|spread)$/.test(b.size);
+      const wide = full ? Math.max(P.w * (b.size === 'spread' ? 2 : 1), P.h * p.w / p.h) : Math.min(inW * S.w, inH * S.h * p.w / p.h), dpi = Math.round(p.w / wide);
+      if (dpi < 295) soft.push({ b, dpi });
+    }
+    if (lost.length) say(false, plural(lost.length, 'picture') + ' not found: ' + lost.slice(0, 5).map((b) => b.name).join(', ') + '.', 'Give a vault entry that name and a picture.');
+    if (soft.length) say(false, plural(soft.length, 'picture') + ' may print soft: ' + soft.slice(0, 6).map((x) => x.b.name + ' (' + x.dpi + ' dots per inch)').join(', ') + '.', 'Printers ask for 300. Use a bigger picture file, or a smaller size in the book. Pictures added before today were stored smaller: add the file again to keep it sharp.');
+    else if (blocks.some((b) => b.kind === 'pic')) say(true, 'Every picture is sharp enough (300 dots per inch).', '');
+    const later = blocks.filter((b) => /\[DESCRIBE/.test(b.text || '')).length, changes = chapters.filter((c) => Fmt.hasChanges(c.body || '')).length;
+    if (later) say(false, plural(later, 'Describe later reminder') + ' would print.', 'Fill them in or take them out.');
+    if (changes) say(false, 'An editor’s suggested changes are still open in ' + plural(changes, 'chapter') + '.', 'Accept or turn them down first.');
+    const empty = chapters.filter((c) => !c.part && !(c.body || '').trim()).length;
+    if (empty) say(false, plural(empty, 'chapter') + ' with nothing in ' + (empty === 1 ? 'it' : 'them') + '.', 'A blank chapter page would print.');
+    if (/^(letter|a4)$/.test(s.page)) say(false, 'Page size: ' + P.label + '.', 'Novels are usually 5 × 8 to 6 × 9 in. Change it in Page setup, unless you want a big book.');
+    return { pages, out };
+  }
+  async function printCheck(bookId) {
+    const book = await DB.getBook(bookId), chapters = await DB.bookChapters(bookId);
+    toast('Checking the pages…');
+    let R; try { R = await printReport(book, chapters); } finally { hideToast(); }
+    const bad = R.out.filter((x) => !x.ok);
+    const v = await openDialog((done) => [h('h2', null, bad.length ? plural(bad.length, 'thing') + ' to look at before printing' : 'Ready to print'),
+      h('div', { class: 'check-list' }, ...bad.concat(R.out.filter((x) => x.ok)).map((x) => h('div', { class: 'check-item' }, h('b', { class: x.ok ? 'ok' : 'bad' }, x.ok ? '✓ Good' : '! Look'), h('div', null, h('div', null, x.what), x.fix ? h('div', { class: 'sub' }, x.fix) : null)))),
+      h('p', { class: 'sub' }, 'These are Amazon KDP’s and IngramSpark’s own numbers. Their sites check your file too. IngramSpark likes PDF/X files, which a browser can’t make; it usually takes a normal PDF.'),
+      h('div', { class: 'btns' }, h('button', { class: 'btn secondary', onclick: () => done('setup') }, 'Page setup'), h('button', { class: 'btn', onclick: () => done(null) }, 'Close'))]);
+    if (v === 'setup' && await pageSetup(bookId)) printCheck(bookId);
   }
   async function coverCalculator(bookId) {
     const book = await DB.getBook(bookId);

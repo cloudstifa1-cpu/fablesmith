@@ -416,7 +416,7 @@ test('Picture books: pictures show on the writing page, sizes, a whole page to i
   assert.deepEqual(files.ep, [true, true, true]);
   // the Insert picture box has a Size choice and writes the size into the line
   const sizes = await page.evaluate(() => Object.values(Fmt.PIC_SIZES).map((x) => x.label));
-  assert.deepEqual(sizes, ['Small', 'Medium', 'Large', 'Whole page', 'Whole page, to the edges', 'Two facing pages, to the edges']);
+  assert.deepEqual(sizes, ['Small', 'Medium', 'Large', 'Half a page, words below', 'Whole page', 'Whole page, to the edges', 'Two facing pages, to the edges']);
   const pages = await page.evaluate(() => Object.keys(Fmt.PAGES));
   for (const k of ['sq85', 'sq8', 'pb810', 'pb108', 'pb118']) assert.ok(pages.includes(k), k);
   assert.deepEqual(problems, []);
@@ -479,7 +479,7 @@ test('Picture books: pictures to the edges, words over the picture, print bleed'
   assert.ok(/<a:srcRect l="25000" r="25000"\/>/.test(doc), 'a 2:1 picture is cut at the sides to fill a square page');
   assert.ok(doc.indexOf('behindDoc') < doc.indexOf('Hoo is there?'), 'the words come on top');
   // the Insert picture box offers the edge size and the words-over choice
-  assert.deepEqual(await page.evaluate(() => [Object.keys(Fmt.PIC_SIZES), Object.keys(Fmt.OVER)]), [['small', 'medium', 'large', 'page', 'edge', 'spread'], ['top', 'bottom']]);
+  assert.deepEqual(await page.evaluate(() => [Object.keys(Fmt.PIC_SIZES), Object.keys(Fmt.OVER)]), [['small', 'medium', 'large', 'half', 'page', 'edge', 'spread'], ['top', 'bottom']]);
   assert.deepEqual(problems, []);
   await ctx.close();
 });
