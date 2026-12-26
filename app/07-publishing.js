@@ -641,12 +641,18 @@
       rev ? h('p', null, swatch(rev.n), ' ', Production.COLORS[rev.n][0] + ' revision since ' + new Date(rev.date).toLocaleDateString() + '. Lines changed since then have a * in the right margin, and their pages say "' + Production.COLORS[rev.n][0].toUpperCase() + ' REVISION".')
         : h('p', null, 'Start a revision when the script goes out to others. From then on, every new or changed line gets a * in the margin, and changed pages are marked with the revision colour (White, then Blue, Pink, Yellow, Green, Goldenrod…), the way studios do it.'),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: tint, onchange: (e) => { tint = e.target.checked; } }), ' Colour the changed pages in Page view and PDF'),
+      h('p', null, P.lock ? 'The pages are locked: page 12 stays page 12, and added words go on 12A, 12B…' : 'Lock the pages when paper copies are out: page 12 then stays page 12, and added words go on 12A, 12B…'),
       h('div', { class: 'btns' },
+        h('button', { class: 'btn secondary', onclick: () => done('lock') }, P.lock ? 'Unlock the pages' : 'Lock the pages'),
+        rev && P.lock ? h('button', { class: 'btn secondary', onclick: () => done('changed') }, 'Print only the changed pages') : null,
         rev ? h('button', { class: 'btn secondary', onclick: () => done('stop') }, 'Stop marking changes') : null,
         h('button', { class: 'btn secondary', onclick: () => done('save') }, 'Close'),
         h('button', { class: 'btn', onclick: () => done('start') }, swatch(next), ' Start the ' + Production.COLORS[next][0] + ' revision'))]);
     if (!act) return false;
+    if (act === 'lock') { await toggleLock(bookId); return true; }
+    if (act === 'changed') { await exportPdf(bookId, { changed: true }); return false; }
     const np = Object.assign({}, P, { tint });
+    if (act === 'start' && P.lock) np.lock = await pageLock(book); // the pages as they are now, A pages included
     if (act === 'start') {
       const base = {};
       for (const c of await DB.bookChapters(bookId)) base[c.id] = c.body || '';
@@ -666,16 +672,17 @@
     if (stale(token)) return;
     const P = Object.assign({ tags: {}, days: [], perDay: 5 }, book.production || {});
     const list = Production.scenes(parts), byNum = new Map(list.filter((x) => x.num).map((x) => [x.num, x]));
-    const save = () => DB.updateBook(book.id, { production: Object.assign({}, book.production || {}, { tags: P.tags, days: P.days, perDay: P.perDay }), quiet: true });
+    const save = () => DB.updateBook(book.id, { production: Object.assign({}, book.production || {}, { tags: P.tags, days: P.days, perDay: P.perDay, cast: P.cast, crew: P.crew, info: P.info, budget: P.budget, start: P.start, off: P.off }), quiet: true });
     const E = Production.eighthsText;
     const open = (sc) => { jumpTo = { id: sc.chId, at: sc.at }; nav(writeHash(sc.chId)); };
     view.className = 'report-main prod-main';
+    const C = { book, P, list, byNum, save, E, draw: () => draw() };
     const tabs = h('div', { class: 'prod-tabs', role: 'tablist' });
     const body = h('div', { class: 'prod-body' });
     const tab = (id, label) => h('button', { class: 'prod-tab' + (prodTab === id ? ' on' : ''), role: 'tab', 'aria-selected': String(prodTab === id), onclick: () => { prodTab = id; draw(); } }, label);
     const strip = (sc) => h('span', { class: 'prod-strip', style: 'background:' + Production.stripColor(sc) });
     function draw() {
-      tabs.replaceChildren(tab('breakdown', 'Breakdown'), tab('schedule', 'Shooting schedule'), tab('reports', 'Reports'));
+      tabs.replaceChildren(tab('breakdown', 'Breakdown'), tab('schedule', 'Shooting schedule'), tab('cast', 'Cast'), tab('calls', 'Call sheets'), tab('budget', 'Budget'), tab('reports', 'Reports'));
       if (!list.length) { body.replaceChildren(h('p', { class: 'notice' }, 'This screenplay has no scene headings yet (INT. or EXT. lines).')); return; }
       if (!byNum.size) {
         body.replaceChildren(h('div', { class: 'notice' }, h('p', null, 'Production planning works from scene numbers, so scene 12 means the same scene to everyone.'),
@@ -686,6 +693,9 @@
       const warn = missing ? h('p', { class: 'prod-warn' }, plural(missing, 'scene') + ' without a number (added since numbering). ', h('button', { class: 'btn secondary small', onclick: async () => { await applyNumbers(parts, !!P.locked); route(); } }, 'Number them')) : null;
       if (prodTab === 'breakdown') body.replaceChildren(warn || '', breakdown());
       else if (prodTab === 'schedule') body.replaceChildren(warn || '', schedule());
+      else if (prodTab === 'cast') body.replaceChildren(warn || '', castTab(C));
+      else if (prodTab === 'calls') body.replaceChildren(warn || '', callTab(C));
+      else if (prodTab === 'budget') body.replaceChildren(budgetTab(C));
       else body.replaceChildren(reports());
     }
     function breakdown() {
@@ -732,13 +742,15 @@
             if (P.days.length && !(await confirmBox({ title: 'Arrange the schedule again?', message: 'Scenes are grouped by place, then inside or outside, then day or night. Your current days are replaced.', ok: 'Arrange' }))) return;
             P.days = Production.autoSchedule(list, P.perDay); save(); draw();
           } }, 'Arrange by location'),
-          h('button', { class: 'btn secondary', onclick: () => { P.days.push({ scenes: [], note: '' }); save(); draw(); } }, 'Add a shoot day')),
+          h('button', { class: 'btn secondary', onclick: () => { P.days.push({ scenes: [], note: '' }); save(); draw(); } }, 'Add a shoot day'),
+          P.days.length ? h('label', null, 'First day ', h('input', { class: 'field small', type: 'date', value: P.start || '', 'aria-label': 'First shoot day', onchange: (e) => { P.start = e.target.value; if (P.start) Production.fillDates(P.days, P.start, P.off || [0, 6]); save(); draw(); } })) : null,
+          P.days.length ? h('label', null, 'Days off ', h('select', { class: 'field small', 'aria-label': 'Days off', onchange: (e) => { P.off = e.target.value ? e.target.value.split(',').map(Number) : []; if (P.start) Production.fillDates(P.days, P.start, P.off); save(); draw(); } }, ...[['0,6', 'Saturday and Sunday'], ['0', 'Sunday'], ['', 'None']].map(([v, t]) => h('option', { value: v, selected: v === (P.off || [0, 6]).join(',') }, t)))) : null),
         h('p', { class: 'rp-help' }, 'Strip colours: white inside by day, yellow outside by day, blue inside at night, green outside at night. Drag a strip onto a day, or use its list.'),
         ...P.days.map((d, k) => {
           const pages = d.scenes.reduce((n, x) => n + byNum.get(x).eighths, 0), cast = [...new Set(d.scenes.flatMap((x) => byNum.get(x).cast))];
           return h('section', Object.assign({ class: 'prod-day' }, drop(k)),
-            h('div', { class: 'prod-dayhead' }, h('b', null, 'Day ' + (k + 1)), h('span', null, E(pages) + ' pages · ' + plural(d.scenes.length, 'scene')), h('span', { class: 'prod-cast' }, cast.length ? 'Cast: ' + cast.join(', ') : ''),
-              h('input', { class: 'field small', placeholder: 'Note: date, location, call time', value: d.note || '', 'aria-label': 'Note for day ' + (k + 1), onchange: (e) => { d.note = e.target.value; save(); } }),
+            h('div', { class: 'prod-dayhead' }, h('b', null, 'Day ' + (k + 1) + (d.date ? ' · ' + dayDate(d) : '')), h('span', null, E(pages) + ' pages · ' + plural(d.scenes.length, 'scene')), h('span', { class: 'prod-cast' }, cast.length ? 'Cast: ' + cast.join(', ') : ''),
+              h('input', { class: 'field small', placeholder: 'Note', value: d.note || '', 'aria-label': 'Note for day ' + (k + 1), onchange: (e) => { d.note = e.target.value; save(); } }),
               h('button', { class: 'icon-btn small', 'aria-label': 'Remove day ' + (k + 1), title: 'Remove this day (its scenes go back to Not scheduled)', onclick: () => { P.days.splice(k, 1); save(); draw(); } }, '✕')),
             ...d.scenes.map((n, i) => row(n, d, i, k)));
         }),
@@ -766,6 +778,7 @@
           dl('Breakdown sheets', 'Every scene with everything tagged in it', 'breakdown', breakRows),
           dl('Shooting schedule', 'Shoot days in order, with notes', 'shooting schedule', schedRows),
           dl('Cast by day', 'Which actors work which days (W = working)', 'cast by day', castRows),
+          P.days.length ? dl('Day out of days', 'When each actor starts, works, holds and finishes', 'day out of days', () => { const names = prodCastNames(C); return doodRows(C, names, Production.dayOutOfDays(P.days, byNum, names)); }) : null,
           dl('Props and other things', 'Each prop, costume, vehicle… and the scenes that need it', 'things to get', thingRows)),
         h('button', { class: 'btn', onclick: () => printSchedule() }, 'Print or save the shooting schedule as PDF'));
     }

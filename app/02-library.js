@@ -232,7 +232,8 @@
 
   // PDF: lay the book out on real pages (the same engine as Page view) in a hidden
   // area that only shows when printing, then hand it to the device's "save as PDF".
-  async function exportPdf(bookId) {
+  // o.changed: a screenplay with locked pages, only the pages this revision changed.
+  async function exportPdf(bookId, o) {
     const [book, chapters] = await Promise.all([DB.getBook(bookId), DB.bookChapters(bookId)]);
     if (!book) return;
     // A colored page is for reading on a screen; a printer needs plain white pages.
@@ -260,6 +261,10 @@
     root.style.setProperty('--pv-font', L.font);
     await L.fontsReady();
     await L.run(L.steps(chapters));
+    if (o && o.changed) {
+      for (const p of L.pages) if (p.title || !p.item.querySelector('.spp-rev')) p.item.remove();
+      if (!root.children.length) { root.remove(); toast('No page has changed since this revision started.'); return; }
+    }
     hideToast();
     const name = safeName(book.title);
     const oldTitle = document.title;
@@ -650,7 +655,7 @@
       { label: 'Story timeline', icon: 'timeline', value: 'timeline' },
       { label: 'Page goal and finish date', icon: 'target', value: 'goal' },
       { label: 'Add a part', sub: 'For an act, an episode or a sequence', icon: 'plus', value: 'part' },
-      { label: 'Production: breakdown, schedule, reports', sub: 'Scene breakdown sheets, a stripboard of shoot days, lists to download', icon: 'film', value: 'production' },
+      { label: 'Production: breakdown, schedule, reports', sub: 'Scene breakdown sheets, a stripboard of shoot days, cast numbers, call sheets, a budget', icon: 'film', value: 'production' },
       { label: 'Scene numbers', sub: b.production && b.production.locked ? 'Locked: new scenes get numbers like 12A' : 'Number the scenes, lock the numbers', icon: 'list', value: 'numbers' },
       { label: 'Revisions', sub: b.production && b.production.rev ? Production.COLORS[b.production.rev.n][0] + ' revision: changes are marked with *' : 'Mark changes with * and coloured pages', icon: 'edit', value: 'revisions' },
       { label: 'Export as PDF', sub: 'Standard screenplay format', icon: 'pages', value: 'pdf' },

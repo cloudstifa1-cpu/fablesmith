@@ -310,22 +310,36 @@
     const d = Fmt.details(book);
     const prod = book.production || {}, rev = prod.rev && prod.base ? prod.rev : null, revMarks = new Set();
     const revColor = rev ? Production.COLORS[rev.n] : null;
-    function newPage(isTitle) {
+    // Locked pages: each one begins where it did when it was locked, and what no longer fits goes on 12A, 12B…
+    let locks = null, used = null, label = '';
+    function newPage(isTitle, forced) {
       const wrap = h('div', { class: 'pv-wrap', style: 'width:' + pageW * scale + 'px;height:' + pageH * scale + 'px' });
       const page = h('div', { class: 'pv-page spp', style: 'width:' + pageW + 'px;height:' + pageH + 'px;padding:' + top + 'px ' + right + 'px ' + bottom + 'px ' + left + 'px;transform:scale(' + scale + ')' });
       content = h('div', { class: 'pv-content spp-content', style: 'height:' + contentH + 'px' });
       page.append(content);
       // Page numbers top right, from page 2 of the script (the title page has none).
       const num = pages.filter((x) => !x.title).length + 1;
-      if (!isTitle && num > 1) page.append(h('div', { class: 'spp-num' }, num + '.'));
+      if (!isTitle) label = forced || (locks ? (label ? Production.nextPage(label, used) : '1') : String(num));
+      if (used) used.add(label);
+      if (!isTitle && num > 1) page.append(h('div', { class: 'spp-num' }, label + '.'));
       // A revision: pages with changes say which revision they are, and can be coloured like revision paper.
       if (!isTitle && rev) { page.append(h('div', { class: 'spp-revlabel' }, revColor[0].toUpperCase() + ' REVISION \u2013 ' + new Date(rev.date).toLocaleDateString())); if (prod.tint !== false) page.style.setProperty('--revc', revColor[1]); }
       wrap.append(page);
       const item = flip ? h('div', { class: 'pv-slide' }, wrap) : wrap;
       holder.append(item);
-      const rec = { item, ch: null, at: 0, n: pages.length + 1, title: !!isTitle };
+      const rec = { item, ch: null, at: 0, n: pages.length + 1, title: !!isTitle, label: isTitle ? '' : label, el: null, off: 0, page };
       pages.push(rec);
       pending = isTitle ? null : rec;
+    }
+    // Remembers which element (and how many letters into it) a page begins with, for locking the pages.
+    const begins = (e, off) => { const r = pages[pages.length - 1]; if (r && !r.title && r.el == null) { r.el = e.i; r.off = off || 0; r.ch = e.ch; } };
+    // A locked page begins here.
+    function lockedPage(b) {
+      const r = pages[pages.length - 1], name = b.labels.length > 1 ? b.labels[0] + '-' + b.labels[b.labels.length - 1] : b.labels[0];
+      if (r && !r.title && !content.childNodes.length) { // just turned the page: it is this one
+        used.delete(r.label); r.label = label = name; used.add(name);
+        const n = r.page.querySelector('.spp-num'); if (n) n.textContent = name + '.'; else if (name !== '1') r.page.append(h('div', { class: 'spp-num' }, name + '.'));
+      } else newPage(false, name);
     }
     const fits = () => content.scrollHeight <= contentH + 1;
     const node = (t, text, chId, at, extra) => h('div', { class: 'spp-el spp-' + t + (extra ? ' ' + extra : '') + (revMarks.has(chId + ':' + at) ? ' spp-rev' : ''), 'data-ch': chId || '', 'data-at': at || 0 }, Script.UPPER.has(t) ? text.toUpperCase() : text);
@@ -351,10 +365,15 @@
         n.remove();
         if (ok) best = k; else break;
       }
-      return best < 0 ? null : [text.slice(0, cuts[best]).trim(), text.slice(cuts[best]).trim()];
+      return best < 0 ? null : [text.slice(0, cuts[best]).trim(), text.slice(cuts[best]).trim(), cuts[best]];
     }
     function steps(chapters) {
       const q = [];
+      if (prod.lock && prod.lock.starts && prod.lock.starts.length && !opts.free) {
+        const L = Production.lockedStarts(prod.lock, chapters);
+        locks = L.at; used = new Set(prod.lock.starts.map((x) => x.label));
+        q.push(() => { label = ''; });
+      }
       // Title page: title a third of the way down, "Written by", the writer; contact details bottom left.
       q.push(() => {
         newPage(true);
@@ -365,8 +384,10 @@
       for (const c of chapters) {
         const els = Script.parse(c.body);
         if (rev) Production.changed(els, Script.parse(prod.base[c.id] || '')).forEach((i) => revMarks.add(c.id + ':' + els[i].at));
+        els.forEach((e, i) => { e.i = i; e.ch = c.id; e.lock = locks ? locks.get(c.id + ':' + i) || null : null; });
         for (let i = 0; i < els.length; i++) {
           const e = els[i];
+          if (e.lock && !e.lock.o) q.push(() => lockedPage(e.lock));
           if (e.t === 'character') {
             // A speech: the name, parentheticals and dialogue stay together; long speeches break with (MORE) / (CONT'D).
             const group = [e];
@@ -377,37 +398,53 @@
             q.push(() => {
               // Keep a scene heading with at least the start of what follows.
               const nodes = [node('scene', e.text, c.id, e.at)];
-              if (next && next.t === 'action') nodes.push(node('action', next.text.split(/(?<=[.!?])\s+/)[0], c.id, next.at));
+              if (next && next.t === 'action' && !next.lock) nodes.push(node('action', next.text.split(/(?<=[.!?])\s+/)[0], c.id, next.at));
               const ok = content.childNodes.length ? tryGroup(nodes) : true;
               nodes.forEach((n) => n.remove());
               if (!ok) newPage();
-              place(sceneNode(e, c.id), c.id, e.at);
+              place(sceneNode(e, c.id), c.id, e.at); begins(e);
             });
           } else {
-            q.push(() => {
-              const n = node(e.t, e.text, c.id, e.at);
+            const flow = (text, off, cls) => {
+              const n = node(e.t, text, c.id, e.at, cls);
               content.append(n);
-              if (fits()) { n.remove(); place(n, c.id, e.at); return; }
+              if (fits()) { n.remove(); place(n, c.id, e.at); begins(e, off); return; }
               n.remove();
               if (e.t === 'action') {
-                const sp = splitFit('action', e.text, c.id, e.at);
-                if (sp) { place(node('action', sp[0], c.id, e.at), c.id, e.at); newPage(); place(node('action', sp[1], c.id, e.at, 'top'), c.id, e.at); return; }
+                const sp = splitFit('action', text, c.id, e.at, cls);
+                if (sp) { place(node('action', sp[0], c.id, e.at, cls), c.id, e.at); begins(e, off); newPage(); place(node('action', sp[1], c.id, e.at, 'top'), c.id, e.at); begins(e, off + sp[2]); return; }
               }
-              newPage(); place(node(e.t, e.text, c.id, e.at), c.id, e.at);
+              newPage(); place(node(e.t, text, c.id, e.at, cls), c.id, e.at); begins(e, off);
+            };
+            q.push(() => {
+              const o = e.lock && e.lock.o;
+              if (!o) { flow(e.text, 0); return; }
+              flow(e.text.slice(0, o).trim(), 0); lockedPage(e.lock); flow(e.text.slice(o).trim(), o, 'top'); // the page began inside this one
             });
           }
         }
       }
       return q;
     }
-    function speech(group, chId) {
-      const name = group[0].text;
-      const nodes = group.map((x) => node(x.t, x.text, chId, x.at));
-      if (tryGroup(nodes)) { if (pending) { pending.ch = chId; pending.at = group[0].at; pending = null; } return; }
+    const contd = (name) => (/\(CONT['’]D\)/i.test(name) ? name : name.replace(/\s*$/, '') + " (CONT'D)");
+    function speech(group, chId, going) {
+      // A locked page that began inside this speech begins there again: (MORE), then the name and (CONT'D)
+      const cut = group.findIndex((x, i) => i > 0 && x.lock);
+      if (cut > 0) {
+        const x = group[cut], o = x.lock.o || 0, head = group.slice(0, cut), lock = x.lock;
+        if (o) head.push(Object.assign({}, x, { text: x.text.slice(0, o).trim(), lock: null }));
+        if (head.length > 1) { speech(head, chId, going); const more = node('paren', '(MORE)', chId, x.at, 'more'); content.append(more); if (!fits()) more.remove(); }
+        lockedPage(lock);
+        speech([Object.assign({}, group[0], { text: contd(group[0].text), lock: null }), Object.assign({}, x, { text: x.text.slice(o).trim(), off: (x.off || 0) + o, lock: null }), ...group.slice(cut + 1)], chId, true);
+        return;
+      }
+      const name = group[0].text, first = going ? group[1] : group[0];
+      const nodes = group.map((x, i) => node(x.t, x.text, chId, x.at, going && !i ? 'top' : ''));
+      if (tryGroup(nodes)) { if (pending) { pending.ch = chId; pending.at = group[0].at; pending = null; } begins(first, first.off); return; }
       // Break inside the speech: as many lines as fit, then (MORE); next page continues with NAME (CONT'D).
       const placed = [node('character', name, chId, group[0].at)];
       content.append(placed[0]);
-      let k = 1, rest = null;
+      let k = 1, rest = null, off = 0;
       for (; k < group.length; k++) {
         const x = group[k];
         const n = node(x.t, x.text, chId, x.at);
@@ -419,17 +456,18 @@
           content.append(more);
           const sp = splitFit('dialogue', x.text, chId, x.at);
           more.remove();
-          if (sp) { const a = node('dialogue', sp[0], chId, x.at); content.append(a); placed.push(a); rest = sp[1]; k++; }
+          if (sp) { const a = node('dialogue', sp[0], chId, x.at); content.append(a); placed.push(a); rest = sp[1]; off = (x.off || 0) + sp[2]; k++; }
         }
         break;
       }
       const spokeHere = placed.length > 1;
-      if (!spokeHere) { placed.forEach((n) => n.remove()); newPage(); nodes.forEach((n) => content.append(n)); if (pending) { pending.ch = chId; pending.at = group[0].at; pending = null; } return; }
+      if (!spokeHere) { placed.forEach((n) => n.remove()); newPage(); nodes.forEach((n) => content.append(n)); if (pending) { pending.ch = chId; pending.at = group[0].at; pending = null; } begins(first, first.off); return; }
       content.append(node('paren', '(MORE)', chId, group[0].at, 'more'));
       if (pending) { pending.ch = chId; pending.at = group[0].at; pending = null; }
+      begins(first, first.off);
       newPage();
-      const cont = /\(CONT['’]D\)/i.test(name) ? name : name.replace(/\s*$/, '') + " (CONT'D)";
-      place(node('character', cont, chId, group[0].at, 'top'), chId, group[0].at);
+      place(node('character', contd(name), chId, group[0].at, 'top'), chId, group[0].at);
+      if (rest) begins(group[k - 1], off); else begins(group[k]);
       if (rest) content.append(node('dialogue', rest, chId, group[k - 1].at));
       for (; k < group.length; k++) content.append(node(group[k].t, group[k].text, chId, group[k].at));
     }

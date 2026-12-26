@@ -1107,7 +1107,7 @@ h4.pv-note { margin-top: 1.4em; border-top: 1px solid currentColor; padding-top:
 .sp-scene[data-num]::before { content: attr(data-num); display: inline-block; min-width: 3.2em; margin-left: -3.6em; margin-right: .4em; text-align: right; font-weight: 700; color: var(--accent); }
 .rev-swatch { display: inline-block; width: 1em; height: 1em; border: 1px solid var(--line); border-radius: 3px; vertical-align: -2px; }
 .prod-main { max-width: 1200px; margin: 0 auto; }
-.prod-tabs { display: flex; gap: 6px; border-bottom: 2px solid var(--line); margin: 6px 0 16px; }
+.prod-tabs { display: flex; flex-wrap: wrap; gap: 6px; border-bottom: 2px solid var(--line); margin: 6px 0 16px; }
 .prod-tab { border: 0; background: none; color: var(--fg); font: inherit; font-weight: 600; padding: 10px 16px; border-bottom: 3px solid transparent; margin-bottom: -2px; cursor: pointer; }
 .prod-tab.on { border-bottom-color: var(--accent); color: var(--accent); }
 .prod-warn { color: var(--fg); background: var(--surface); padding: 8px 12px; border-radius: 8px; }
@@ -1145,6 +1145,21 @@ h4.pv-note { margin-top: 1.4em; border-top: 1px solid currentColor; padding-top:
 .prod-print table { width: 100%; border-collapse: collapse; margin: 0 0 16px; page-break-inside: avoid; }
 .prod-print caption { text-align: left; font-weight: 700; padding: 6px 0; }
 .prod-print th, .prod-print td { border: 1px solid #555; padding: 4px 6px; text-align: left; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+
+.prod-scroll { overflow-x: auto; margin: 8px 0 14px; }
+.prod-table { border-collapse: collapse; width: 100%; color: var(--fg); }
+.prod-table th, .prod-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.prod-table th { padding-top: 14px; } .prod-table .field { min-width: 7em; margin: 0; } .prod-table .prod-id { min-width: 0; width: 4.5em; }
+.prod-dood th, .prod-dood td { text-align: center; border: 1px solid var(--line); } .prod-dood td:nth-child(2) { text-align: left; font-weight: 700; }
+.prod-main h2 { font-size: 1.15rem; margin: 22px 0 4px; color: var(--fg); }
+.prod-total { display: flex; align-items: baseline; gap: 14px; font-size: 1.1rem; color: var(--fg); margin: 6px 0 10px; } .prod-total b { font-size: 1.8rem; }
+.prod-tools .field[type="number"] { width: 5.5em; }
+.call-times { display: flex; flex-wrap: wrap; gap: 8px; font-weight: 500; } .call-times .field { width: 8.2em; display: block; }
+.crew-list { padding: 4px 12px; } .crew-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)) ; gap: 6px; margin: 0 0 10px; align-items: center; }
+#content .call-sheet, .prod-main .call-sheet { background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 0.4in; width: 7.5in; box-sizing: content-box; }
+.cs-top { display: grid; grid-template-columns: 1fr 1.3fr 1fr; gap: 12px; margin-bottom: 10px; } .cs-top > div:last-child { text-align: right; }
+.cs-title { text-align: center; } .cs-title h1 { font-size: 16pt; margin: 0; color: #000; } .cs-call { font-size: 20pt; font-weight: 700; }
+.cs-where { border: 1px solid #555; padding: 6px 8px; margin: 0 0 12px; white-space: pre-line; }
 
 /* ---- Cover maker (cover.js) ---- */
 @font-face { font-family: 'Cinzel'; src: url('fonts/cinzel-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: swap; }

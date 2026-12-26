@@ -54,7 +54,7 @@ Screens checked on a computer and a phone. All six fixed 2026-12-25 (test: "Look
 9. [ ] Talk to type on the desktop app.
 10. [ ] Shared reading links: comments back from readers, a password or end date, pictures in the shared book (Google Docs, BookFunnel).
 11. [ ] Writing together in real time, and comments from other people (Google Docs, Final Draft). Needs a server; the biggest job on this list.
-12. [ ] Screenplay production: call sheets, day-out-of-days, cast ID numbers, locked A pages, budgets (Movie Magic, StudioBinder).
+12. [x] (2026-12-26) Screenplay production: call sheets, day-out-of-days, cast ID numbers, locked A pages, budgets (Movie Magic, StudioBinder).
 13. [ ] Real book pages while typing: footnotes, pictures and drop caps exactly as printed, so every page break matches Page view (Word, Atticus). Plain chapters match now.
 14. [ ] Automatic online backup on the website, for people with an account; the phone and desktop apps have it (Google Docs saves online by itself).
     Uses the site's storage: ask Raven before building it (Raven, 2026-12-25).
