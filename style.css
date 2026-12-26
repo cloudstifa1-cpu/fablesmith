@@ -1298,3 +1298,19 @@ button.spell-word { text-decoration: underline; text-underline-offset: 3px; }
 .spell-done { margin-right: 10px; }
 .spell-foot { margin-top: 12px; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .spell-foot summary { min-height: 40px; display: list-item; cursor: pointer; }
+
+/* Split screen: another chapter beside the page (computers) */
+.split-tabs { display: flex; gap: 6px; padding: 10px 12px 6px; }
+.split-tabs button { flex: 1; min-height: 38px; border: 1px solid var(--line); border-radius: 9px; background: var(--chip); color: var(--fg); font-weight: 600; font-size: .9rem; }
+.split-tabs button.on { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+.desk-grid.split { grid-template-columns: 200px minmax(0, 1fr) minmax(0, 1fr); }
+.desk-grid.split .desk-center .paper { padding: 40px 32px 32px; }
+.split-box { padding: 0 12px 24px; }
+.split-box[hidden] { display: none; }
+.split-head { display: flex; gap: 6px; align-items: center; margin: 6px 0 10px; }
+.split-head .field { margin: 0; flex: 1; min-width: 0; }
+.split-page { background: var(--pg, var(--surface)); color: var(--pg-fg, var(--fg)); border: 1px solid var(--line); border-radius: 8px; padding: 24px; }
+.split-page .split-text { display: block; width: 100%; min-height: 60vh; border: 0; background: none; color: inherit; font-size: 1.15rem; line-height: 1.75; font-family: var(--serif, Tinos, serif); outline: none; }
+.draft-box { min-height: 40vh; line-height: 1.6; }
+.voice-own { min-width: 160px; white-space: normal; }
+.voice-alike { margin: 10px 0; }

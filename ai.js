@@ -1,6 +1,7 @@
 // AI help with the writer's own AI account (Anthropic or OpenRouter). The key is kept only in
 // this browser (localStorage), never synced, never in backups, never sent anywhere but the AI
 // company. Nothing here is required: the app is complete without it.
+// On the website, members without a key get the site's free AI (window.FABLE_FREE_AI, set by site.js).
 // Exposes a global `FableAI`.
 (function () {
   'use strict';
@@ -13,16 +14,23 @@
 
   const cfg = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } };
   const save = (c) => { try { localStorage.setItem(KEY, JSON.stringify(c)); } catch (e) { /* private window */ } };
-  const connected = () => { const c = cfg(); return !!(c.key && MODELS[c.provider]); };
+  const ownKey = () => { const c = cfg(); return !!(c.key && MODELS[c.provider]); };
+  const free = () => !ownKey() && typeof self.FABLE_FREE_AI === 'function';
+  const connected = () => ownKey() || free();
   function setKey(provider, key) { const c = cfg(); c.provider = provider; c.key = String(key || '').trim(); save(c); }
   function setLevel(level) { const c = cfg(); if (LEVELS[level]) c.level = level; save(c); }
   const level = () => (LEVELS[cfg().level] ? cfg().level : 'best');
   function forget() { const c = cfg(); delete c.key; delete c.provider; save(c); }
-  const providerName = () => (cfg().provider === 'openrouter' ? 'OpenRouter' : 'Anthropic (Claude)');
+  const providerName = () => (free() ? 'the website\'s free AI' : cfg().provider === 'openrouter' ? 'OpenRouter' : 'Anthropic (Claude)');
 
   // Send one request. messages: [{ role: 'user'|'assistant', content }]. Returns the reply text.
   async function ask({ system, prompt, messages, max = 1500, lvl }) {
     const c = cfg();
+    if (free()) {
+      const text = String(await self.FABLE_FREE_AI({ system: system || '', messages: messages || [{ role: 'user', content: prompt }], max }) || '').trim();
+      if (!text) throw new Error('The AI sent back an empty answer. Try again.');
+      return text;
+    }
     if (!c.key || !MODELS[c.provider]) throw new Error('AI help isn\'t connected yet. Open AI settings to connect your own AI account.');
     const model = MODELS[c.provider][lvl || level()];
     const msgs = messages || [{ role: 'user', content: prompt }];
@@ -96,5 +104,5 @@
     return true;
   }
 
-  self.FableAI = { connected, ask, json, setKey, setLevel, level, forget, providerName, connectOpenRouter, finishOpenRouter, LEVELS, cfg };
+  self.FableAI = { connected, ownKey, free, ask, json, setKey, setLevel, level, forget, providerName, connectOpenRouter, finishOpenRouter, LEVELS, cfg };
 })();

@@ -1398,6 +1398,42 @@
     const panel = h('div', { class: 'panel-body' });
     const inChapter = h('div', { class: 'in-chapter' });
     let panelEditor = null, bookTotal = null;
+    // Split screen: another chapter of this book beside the page, to read or write in. Same saving, own undo.
+    const others = article ? [] : chapters.filter((c) => c.id !== id);
+    let second = null;
+    const vaultSide = h('div', null, panel, inChapter, notesPanel), splitBox = h('div', { class: 'split-box', hidden: true });
+    const vaultTab = h('button', { class: 'on', 'aria-pressed': 'true', onclick: () => closeSplit() }, 'Vault');
+    const splitTab = h('button', { 'aria-pressed': 'false', title: 'Split screen: another chapter beside this one', onclick: () => { if (!second) openSplit((chapters[idx - 1] || chapters[idx + 1]).id); } }, 'Second chapter');
+    function splitLook(on) {
+      splitBox.hidden = !on; vaultSide.hidden = on;
+      const g = splitBox.closest('.desk-grid'); if (g) g.classList.toggle('split', on);
+      for (const [b, v] of [[vaultTab, !on], [splitTab, on]]) { b.classList.toggle('on', v); b.setAttribute('aria-pressed', String(v)); }
+      if (markers) markers.later();
+    }
+    async function closeSplit(keep) {
+      if (second) { const s = second; second = null; await s.stop(); }
+      if (!keep) { splitLook(false); await DB.setSetting('split:' + book.id, ''); }
+    }
+    async function openSplit(cid) {
+      await closeSplit(true);
+      const c2 = await DB.getChapter(cid);
+      if (!c2 || stale(token)) return;
+      await DB.setSetting('split:' + book.id, cid);
+      const state = h('span', { class: 'save-state', role: 'status' });
+      const pick = h('select', { class: 'field', 'aria-label': 'Chapter beside this one', onchange: () => openSplit(pick.value) }, ...others.map((c) => h('option', { value: c.id }, (chapters.indexOf(c) + 1) + '. ' + chapterName(c, chapters.indexOf(c)))));
+      pick.value = cid;
+      const attrs = { class: 'split-text', spellcheck: 'false', 'aria-label': 'Second chapter text' };
+      const ed = rich ? RichText.create(attrs) : h('textarea', attrs);
+      ed.value = c2.body;
+      const saver2 = chapterSaver({ id: cid, ch: c2, stateEl: state, read: () => ({ body: ed.value }) });
+      const words = h('span'), count = debounce(() => { words.textContent = plural(DB.words(ed.value), 'word'); }, 300);
+      editHistory(ed, () => '', () => {}, () => { saver2.changed(); count(); });
+      ed.addEventListener('input', () => { saver2.changed(); count(); });
+      splitBox.replaceChildren(h('div', { class: 'split-head' }, pick, iconBtn('jump', 'Open this chapter in the middle', () => replace(writeHash(cid)))), h('div', { class: 'split-page editor' + (rich ? ' rich' : '') }, ed), h('div', { class: 'page-foot' }, state, words));
+      count(); splitLook(true);
+      const was = c2.body || '';
+      second = { stop: async () => { if (ed.value !== was) await DB.addSnapshot({ id: cid, book_id: book.id, title: c2.title, body: was }, 'auto').catch(() => {}); await saver2.stop(); } };
+    }
     if (wide) {
       const total = chapters.reduce((n, c) => n + (c.id === id ? 0 : c.words), 0);
       const totalEl = h('span');
@@ -1425,8 +1461,10 @@
       view.replaceChildren(h('div', { class: 'desk-grid' },
         side,
         h('section', { class: 'desk-center' }, ...center.filter(Boolean)),
-        h('aside', { class: 'side side-right' }, h('div', { class: 'side-label' }, 'Vault'), panel, inChapter, notesPanel)));
+        h('aside', { class: 'side side-right' }, others.length ? h('div', { class: 'split-tabs', role: 'group', 'aria-label': 'What is beside the page' }, vaultTab, splitTab) : h('div', { class: 'side-label' }, 'Vault'), vaultSide, splitBox)));
       showPanelList();
+      const beside = others.length && (await DB.getSetting('split:' + book.id));
+      if (beside && others.some((c) => c.id === beside)) openSplit(beside);
     } else {
       view.className = 'write-main';
       view.replaceChildren(...center.filter(Boolean));
@@ -1445,6 +1483,7 @@
       await vaultList(panel, { panel: true, open: openInPanel, book });
     }
     async function openInPanel(eid, spot) {
+      if (second) await closeSplit();
       if (panelEditor) { await panelEditor.stop(); panelEditor = null; }
       panelEditor = await entryEditor(panel, eid, { panel: true, at: id, spot: typeof spot === 'string' ? spot : '', onBack: showPanelList, onChange: reloadLinks, open: (x) => openInPanel(x), isStale: () => stale(token) });
     }
@@ -1592,7 +1631,7 @@
       if (phLabel.parentElement) phLabel.parentElement.title = plural(phN, 'Describe later reminder') + ': jump to the next';
       if (phLabel.parentElement) phLabel.parentElement.hidden = !phN; // only shows when there are Describe later reminders
     }
-    function refresh() { paint(); counts(); showInChapter(); if (checks) checks.update(); updateChangesBar(); }
+    function refresh() { paint(); counts(); showInChapter(); if (checks) checks.update(); updateChangesBar(); updateUndoButtons(); }
 
     // ---- Suggested changes (from an editor's Word file) ----
     function changeList() {
@@ -2073,6 +2112,51 @@
       const arr = FableAI.json(out);
       return Array.isArray(arr) ? arr.filter((x) => typeof x === 'string' && x.trim()).slice(0, 3) : [out];
     }
+    // A draft of the scene the cursor is in, from its card. Nothing goes in until the writer says so.
+    async function aiDraftScene() {
+      await saver.flush();
+      const at = ta.selectionStart;
+      const sceneAt = (body, cards) => { const l = Scenes.list({ body, scenes: cards }); return l.find((sc) => at >= sc.s && at <= sc.e + 1) || l[0]; };
+      let sc = sceneAt(ta.value, ch.scenes);
+      if (!sc.summary) {
+        toast('Say what happens in this scene, then the AI can draft it.');
+        if ((await editScene(id, sc.index, { open: (x) => jumpAt(x) })) !== 'saved') return;
+        const fresh = await DB.getChapter(id); ch.scenes = fresh.scenes || []; showScenes();
+        sc = sceneAt(ta.value, ch.scenes);
+        if (!sc.summary) return;
+      }
+      const v = ta.value, already = v.slice(sc.s, sc.e).trim(), before = v.slice(0, sc.s).trimEnd();
+      const all = forBook(await DB.listNoteMeta(), book), pov = all.find((m) => m.id === sc.pov);
+      // Vault notes on everyone and everything the card names, even if the chapter hasn't mentioned them yet.
+      const named = new Set(Links.findLinks(Links.build(all), sc.title + '\n' + sc.summary).map((r) => r.id)); if (pov) named.add(pov.id);
+      const order = await storyOrder(), extra = [];
+      for (const nid of named) { const n = await DB.getNote(nid); if (n && !n.deleted) { const f = factsAt(n, id, order).map((x) => x.k + ': ' + x.v).join('; '); extra.push('- ' + n.title + ': ' + (f || n.body.replace(/\s+/g, ' ').slice(0, 400) || 'no notes')); } }
+      let sample = before.slice(-6000);
+      if (sample.length < 1500) { const p = chapters[idx - 1]; if (p) sample = ((await DB.getChapter(p.id)).body || '').slice(-4000) + '\n' + sample; }
+      const prompt = (await aiContext()) + (extra.length ? '\n\nNotes on who and what the scene card names:\n' + extra.join('\n') : '') +
+        '\n\nThe scene card:\n' + (sc.title ? 'Title: ' + sc.title + '\n' : '') + 'What happens: ' + sc.summary + (pov ? '\nPoint of view: ' + pov.title : '') + (sc.labels ? '\nLabels: ' + sc.labels : '') +
+        (sample.trim() ? '\n\nThe writer\'s own words just before this scene (match this voice, tense and point of view):\n"""' + sample + '"""' : '') +
+        (already ? '\n\nThe scene so far (continue from here, do not repeat it):\n"""' + already.slice(-6000) + '"""' : '') +
+        '\n\nWrite a first draft of this scene: 500 to 900 words. Only what the card says happens; do not go past it. Show it through action, senses and dialogue. Answer only with the scene\'s text, no title and no comments.';
+      for (;;) {
+        const out = await aiCall('Drafting the scene…', { max: 2200, prompt });
+        if (!out || stale(token)) return;
+        const text = out.replace(/^["\u201c]{3}|["\u201d]{3}$/g, '').replace(/\n{2,}/g, '\n').trim();
+        const pick = await openDialog((done) => {
+          const box = h('textarea', { class: 'field draft-box', rows: 14, 'aria-label': 'The draft' }); box.value = text;
+          return [h('h2', null, 'A draft of this scene'), h('p', { class: 'sub' }, 'Change anything you like here first. It goes at the end of the scene, and Undo takes it out again.'), box,
+            h('div', { class: 'btns' }, h('button', { class: 'btn secondary', onclick: () => done(null) }, 'Throw away'), h('button', { class: 'btn secondary', onclick: () => done('again') }, 'Try again'), h('button', { class: 'btn', onclick: () => done({ text: box.value.trim() }) }, 'Put it in'))];
+        });
+        if (pick === 'again') continue;
+        if (!pick || !pick.text) return;
+        const now = sceneAt(ta.value, ch.scenes), t = ta.value, e = now.s + t.slice(now.s, now.e).trimEnd().length;
+        await snapNow('auto');
+        const ins = (e > 0 && t[e - 1] !== '\n' ? '\n' : '') + pick.text + (t.slice(e).trim() && t[e] !== '\n' ? '\n' : '');
+        ta.value = t.slice(0, e) + ins + t.slice(e);
+        hit = null; refresh(); saver.changed(); if (markers) markers.later(); showScenes(); jumpAt(e + 1);
+        return;
+      }
+    }
     // A list of places in the chapter (quote + note); tapping one selects it in the text.
     async function showFindings(title, list, none) {
       const at = await openDialog((done) => [h('h2', null, title),
@@ -2279,6 +2363,7 @@
       const items = [];
       if (ph) items.push({ label: 'Fill this Describe later', sub: 'Three versions to pick from, written from your notes', icon: 'pencil', value: 'describe' });
       items.push(
+        { label: 'Draft this scene from its card', sub: 'Uses the card\'s summary, your vault and your own style. You choose whether it goes in', icon: 'pencil', value: 'draft' },
         { label: 'Check continuity', sub: 'Places that don\'t match your vault or earlier chapters', icon: 'check', value: 'continuity' },
         { label: 'Find new names for the vault', sub: 'Characters, places and things not in your vault yet', icon: 'vault', value: 'names' },
         { label: 'Summarize this chapter', sub: 'One or two sentences for the outline board', icon: 'board', value: 'summary' },
@@ -2291,6 +2376,7 @@
       if (v === 'settings') { await aiSettings(); return; }
       if (!(await aiReady())) return;
       if (v === 'describe') describeNow(ph);
+      else if (v === 'draft') aiDraftScene();
       else if (v === 'continuity') aiContinuity();
       else if (v === 'names') aiNewNames();
       else if (v === 'summary') aiSummary();
@@ -2918,6 +3004,7 @@
       if (markers) markers.stop();
       if (side) side.stop();
       if (panelEditor) await panelEditor.stop();
+      if (second) await second.stop();
       await saver.stop();
       await snapNow('auto');
     };
@@ -5772,23 +5859,24 @@
     try { return await FableAI.ask(Object.assign({ system: AI_SYSTEM }, opts)); } catch (e) { toast(e.message); return null; } finally { stop(); }
   }
   async function aiSettings() {
-    const on = FableAI.connected();
+    const on = FableAI.ownKey(), free = FableAI.free();
     const v = await openDialog((done) => {
       const lv = h('select', { class: 'field', 'aria-label': 'Quality' }, ...Object.entries(FableAI.LEVELS).map(([k, l]) => h('option', { value: k }, l)));
       lv.value = FableAI.level();
       lv.onchange = () => FableAI.setLevel(lv.value);
       const key = h('input', { class: 'field', type: 'password', placeholder: 'Paste a key (sk-ant-… or sk-or-…)', autocomplete: 'off', 'aria-label': 'AI key' });
       return [h('h2', null, 'AI help'),
+        free ? h('p', null, h('b', null, 'You are using the website\'s free AI. '), 'It costs nothing, needs you to be signed in to the website, and has a limit each day. Your words are sent to it only when you ask for help. It is a smaller AI: for the best writing, connect your own account below.') : null,
         h('p', null, on ? 'Connected to ' + FableAI.providerName() + '. It uses your own AI account, so you pay the AI company directly for what you use (usually a few cents a request). Your key stays on this device only.'
           : 'AI help uses your own AI account, so you pay the AI company directly for what you use (usually a few cents a request). Your key stays on this device only: it is never synced or put in backups. Your book is sent to the AI only when you ask for help.'),
-        h('label', { class: 'lbl' }, 'Quality'), lv,
+        ...(free ? [] : [h('label', { class: 'lbl' }, 'Quality'), lv]),
         ...(on ? [] : [
           h('button', { class: 'btn wide', onclick: () => done('openrouter') }, icon('spark'), ' Connect with OpenRouter (sign in, nothing to copy)'),
           h('label', { class: 'lbl' }, 'Or paste a key from console.anthropic.com or openrouter.ai'), key]),
         h('div', { class: 'btns' },
           on ? h('button', { class: 'btn secondary', onclick: () => done('forget') }, 'Disconnect')
             : h('button', { class: 'btn secondary', onclick: () => done('paste:' + key.value) }, 'Save key'),
-          h('button', { class: 'btn', onclick: () => done(null) }, 'Done'))];
+          h('button', { class: 'btn', onclick: () => done(null) }, 'Done'))].filter(Boolean);
     });
     if (v === 'openrouter') { try { await FableAI.connectOpenRouter(); } catch (e) { toast('OpenRouter sign-in can\'t start here. Paste a key instead.'); } }
     else if (v === 'forget') { FableAI.forget(); toast('AI help disconnected. The key was removed from this device.'); }
@@ -6061,8 +6149,17 @@
     const level = (g) => (g < 6 ? 'very easy' : g < 9 ? 'easy, like most popular novels' : g < 12 ? 'medium' : g < 15 ? 'harder' : 'hard');
     const stat = (label, value, note) => h('div', { class: 'rp-stat' }, h('div', { class: 'rp-v' }, value), h('div', { class: 'rp-l' }, label), note ? h('div', { class: 'rp-n' }, note) : null);
     const bar = (frac, cls) => h('span', { class: 'rp-bar ' + (cls || '') }, h('span', { style: 'width:' + Math.max(2, Math.min(100, Math.round(frac * 100))) + '%' }));
-    const section = (title, help, ...kids) => h('section', { class: 'rp-sec' }, h('h2', null, title), help ? h('p', { class: 'rp-help' }, help) : null, ...kids);
+    const section = (title, help, ...kids) => h('section', { class: 'rp-sec' }, ...[h('h2', null, title), help ? h('p', { class: 'rp-help' }, help) : null, ...kids].filter(Boolean));
     const kinds = Revise.KINDS;
+    const people = forBook(await DB.listNoteMeta(), book).filter((m) => !m.deleted && m.type === 'character');
+    if (stale(token)) return;
+    const V = Report.voices(chapters, people); V.all = Report.lines(chapters, people);
+    const readLines = async (p) => {
+      const l = await openDialog((done) => [h('h2', null, p.name), h('p', { class: 'sub' }, plural(p.all.length, 'line') + (p.all.length > 400 ? '. The first 400:' : '. Tap one to open it in the chapter.')),
+        h('div', { class: 'ai-findings' }, ...p.all.slice(0, 400).map((x) => h('button', { type: 'button', class: 'ai-finding', onclick: () => done(x) }, '“' + x.text + '”'))),
+        h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(null) }, 'Close'))]);
+      if (l) open(l.id, l.s);
+    };
     const maxAvg = Math.max(25, ...R.chapters.map((c) => c.avg));
     const maxHist = Math.max(1, ...R.hist);
     const histLabels = ['1–5', '6–10', '11–15', '16–20', '21–25', '26–30', '31–35', '36–40', '41+'];
@@ -6085,6 +6182,14 @@
             h('td', null, bar(c.dialogue, 'dlg'), ' ', pct(c.dialogue)),
             h('td', null, one(Math.max(0, c.grade))),
             ...Object.keys(kinds).map((k) => h('td', { class: c.counts[k] && c.words && c.counts[k] * 1000 / c.words > 8 ? 'rp-hot' : '' }, String(c.counts[k] || 0))))))))),
+      section('Who says what', 'How each character talks. Worked out from "Mara said", the action beside a line, and people taking turns, so a few lines can land on the wrong person. Tap a name to read only their lines, out loud if you can: do they sound like themselves?',
+        V.people.length ? h('div', { class: 'rp-table-wrap' }, h('table', { class: 'rp-table voices' },
+          h('thead', null, h('tr', null, ...['Character', 'Lines', 'Words', 'Words per sentence', 'Asks', 'Exclaims', 'Short forms (don’t, I’m)', 'Words they lean on'].map((x) => h('th', null, x)))),
+          h('tbody', null, ...V.people.slice(0, 40).map((p) => h('tr', { class: 'rp-row', tabindex: '0', onclick: () => readLines(p), onkeydown: (e) => { if (e.key === 'Enter') readLines(p); } },
+            h('td', { class: 'rp-name' }, p.name), h('td', null, fmt(p.lines)), h('td', null, fmt(p.words)), h('td', null, one(p.per)), h('td', null, pct(p.asks)), h('td', null, pct(p.shouts)), h('td', null, pct(p.short)), h('td', { class: 'voice-own' }, p.own.join(', ') || '—')))))) : h('p', null, 'No dialogue found yet.'),
+        ...V.alike.map(([a, b]) => h('p', { class: 'voice-alike' }, h('b', null, a + ' and ' + b + ' talk a lot alike. '), 'Same sentence length, questions and short forms. If that isn’t on purpose, give one of them a habit of their own.')),
+        V.unsure ? h('p', { class: 'rp-help' }, plural(V.unsure, 'line') + ' of ' + fmt(V.total) + ' couldn’t be matched to anyone. A reader may wonder who is talking there too.') : null,
+        V.unsure ? h('button', { class: 'text-btn', onclick: () => readLines({ name: 'Nobody named', all: V.all.filter((l) => !l.who) }) }, 'Show those lines') : null),
       section('Sentence lengths', 'A mix of short and long sentences keeps the reader moving. A tall bar on one side means many sentences are about the same length.',
         h('div', { class: 'rp-hist' }, ...R.hist.map((n, i) => h('div', { class: 'rp-col' }, h('div', { class: 'rp-colbar', style: 'height:' + Math.round(n / maxHist * 100) + '%' }), h('div', { class: 'rp-coln' }, String(n)), h('div', { class: 'rp-coll' }, histLabels[i] + ' words'))))),
       section('How sentences start', 'If many sentences start with the same word ("He", "She", "The"), try starting some differently.',

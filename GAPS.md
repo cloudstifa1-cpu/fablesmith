@@ -44,12 +44,12 @@ Screens checked on a computer and a phone. All six fixed 2026-12-25 (test: "Look
 
 ## 3. Writing features (most useful to writers first)
 1. [x] (2026-12-26) Spell check that knows vault names (characters, places), and "ignore this word" that's remembered (ProWritingAid, Word).
-2. [ ] AI that works without the writer's own key (Sudowrite, Novelcrafter). Could use the website's free Cloudflare AI allowance; warn Raven about any cost before building.
+2. [x] (2026-12-26) AI that works without the writer's own key (Sudowrite, Novelcrafter). On the website, for signed-in adults, inside the free allowance (10 a day each, 40 in all). The phone and desktop apps still need the writer's own key.
 3. [ ] Grammar and style checking while typing (ProWritingAid, Grammarly, Word Editor).
-4. [ ] AI that drafts a scene from its scene card or beat (Sudowrite Story Engine, Novelcrafter).
-5. [ ] Split screen: two chapters, or a chapter and a vault entry, side by side (Scrivener).
+4. [x] (2026-12-26) AI that drafts a scene from its scene card or beat (Sudowrite Story Engine, Novelcrafter).
+5. [x] (2026-12-26) Split screen: two chapters, or a chapter and a vault entry, side by side (Scrivener).
 6. [ ] Print PDF: no lone first or last lines at page breaks (only the Word file does this now), and checks against Amazon KDP / IngramSpark interior rules (Vellum, Atticus).
-7. [ ] Dialogue checks for each character (ProWritingAid).
+7. [x] (2026-12-26) Dialogue checks for each character (ProWritingAid).
 8. [ ] Audiobook as MP3, and recording it on the desktop app (Windows' own voice).
 9. [ ] Talk to type on the desktop app.
 10. [ ] Shared reading links: comments back from readers, a password or end date, pictures in the shared book (Google Docs, BookFunnel).

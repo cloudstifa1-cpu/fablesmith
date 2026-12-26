@@ -124,5 +124,63 @@
     };
   }
 
-  self.Report = { analyze, plain, sentences, syllables, CLICHE_RE };
+  // ---- Who says what ----
+  // Lines of dialogue with their speaker, worked out from the tag ("Mara said"), the action beside the line,
+  // or, with neither, the two people taking turns. people: [{ id, title, aliases }].
+  const SAY = 'said|says|asked|asks|replied|answered|whispered|shouted|muttered|murmured|called|cried|yelled|added|told|went on|continued|snapped|growled|hissed|sighed|laughed|agreed|began|repeated|demanded|warned|explained|admitted|insisted|begged|offered|barked|drawled|grumbled|mumbled|screamed|breathed|ordered|suggested|wondered|promised|lied|joked|teased|countered|protested|interrupted|finished';
+  function lines(chapters, people) {
+    const canon = new Map();
+    for (const p of people || []) for (const n of [p.title].concat(p.aliases || [])) if (n && n.length > 1) { canon.set(n.toLowerCase(), p.title); const f = n.split(' ')[0]; if (f.length > 2 && !/^(the|old|sir|lady|lord|dr|mr|mrs|ms|king|queen|captain|father|mother)$/i.test(f) && !canon.has(f.toLowerCase())) canon.set(f.toLowerCase(), p.title); }
+    const names = [...canon.keys()].sort((a, b) => b.length - a.length).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    const known = names.length ? new RegExp('(?<![A-Za-z])(?:' + names.join('|') + ')(?![A-Za-z])', 'gi') : null;
+    const NAME = "([A-Z][A-Za-z'’-]+(?: [A-Z][A-Za-z'’-]+)?)";
+    const after = new RegExp('^\\W{0,3}(?:' + SAY + ')\\s+' + NAME), after2 = new RegExp('^\\W{0,3}' + NAME + '\\s+(?:\\w+ly\\s+)?(?:' + SAY + ')\\b'), pre = new RegExp(NAME + '\\s+(?:\\w+ly\\s+)?(?:' + SAY + ')\\b[^.!?]*[,:]\\s*$');
+    const NOT = /^(He|She|They|It|We|I|You|The|A|An|And|But|Then|His|Her|Their|My|When|As|So|If|That|This|There|What|Who)\b/;
+    const who = (n) => (n && !NOT.test(n) ? canon.get(n.toLowerCase()) || canon.get(n.split(' ')[0].toLowerCase()) || n : '');
+    const out = [];
+    for (const c of chapters) {
+      const text = plain(c.body); let at = 0, recent = [], gap = 9;
+      for (const para of text.split('\n')) {
+        const qs = [...para.matchAll(/“([^”]*)(?:”|$)|"([^"]*)(?:"|$)/g)];
+        if (!qs.length) { if (para.trim()) { gap++; if (gap > 2) recent = []; } at += para.length + 1; continue; }
+        let sp = '', sure = false;
+        const said = para.replace(/“[^”]*(?:”|$)|"[^"]*(?:"|$)/g, (m) => '\u0001'.repeat(m.length));
+        for (const q of qs) {
+          const e = q.index + q[0].length, tail = para.slice(e, e + 80), front = para.slice(Math.max(0, q.index - 80), q.index);
+          sp = who((after.exec(tail) || [])[1]) || who((after2.exec(tail) || [])[1]) || who((pre.exec(front) || [])[1]);
+          if (sp) { sure = true; break; }
+        }
+        if (!sp && known) { const f = [...new Set((said.match(known) || []).map((n) => canon.get(n.toLowerCase())))]; if (f.length === 1) { sp = f[0]; sure = true; } }
+        const pron = new RegExp('\\b(?:he|she|they|I)\\s+(?:' + SAY + ')\\b').test(said);
+        if (!sp && recent.length === 2 && gap <= 1) sp = pron && !out.length ? '' : recent[0]; // taking turns
+        const lineText = qs.map((q) => (q[1] != null ? q[1] : q[2])).join(' ').replace(/\s+/g, ' ').trim();
+        if (lineText) out.push({ id: c.id, title: c.title, s: at + qs[0].index, text: lineText, who: sp, sure });
+        if (sp) { recent = recent.filter((x) => x !== sp).concat(sp).slice(-2); }
+        gap = 0; at += para.length + 1;
+      }
+    }
+    return out;
+  }
+  // How each character talks. Returns { people: [{ name, lines, words, per, asks, shouts, short, own }], unsure, alike }.
+  function voices(chapters, people) {
+    const all = lines(chapters, people), by = new Map(), total = new Map(); let sum = 0;
+    const toks = (t) => (t.toLowerCase().match(/[a-z]+(?:['’][a-z]+)?/g) || []).map((w) => w.replace(/’/g, "'"));
+    for (const l of all) { if (!l.who) continue; if (!by.has(l.who)) by.set(l.who, []); by.get(l.who).push(l); for (const w of toks(l.text)) { total.set(w, (total.get(w) || 0) + 1); sum++; } }
+    const list = [...by].map(([name, ls]) => {
+      const text = ls.map((l) => l.text).join('\n'), w = toks(text), sent = (text.match(/[^.!?…\n]+[.!?…]*/g) || []).filter((x) => /\w/.test(x)), mine = new Map();
+      for (const x of w) mine.set(x, (mine.get(x) || 0) + 1);
+      // words this character leans on far more than everyone else does
+      const own = [...mine].filter(([x, n]) => n >= 3 && !STOP.has(x) && x.length > 2 && !x.includes("'")).map(([x, n]) => [x, (n / w.length) / Math.max(0.0002, ((total.get(x) - n) + 0.5) / Math.max(1, sum - w.length + 1)), n]).filter((x) => x[1] > 2).sort((a, b) => b[1] * b[2] - a[1] * a[2]).slice(0, 6).map((x) => x[0]);
+      return { name, lines: ls.length, words: w.length, per: sent.length ? w.length / sent.length : 0, asks: ls.filter((l) => /\?/.test(l.text)).length / ls.length, shouts: ls.filter((l) => /!/.test(l.text)).length / ls.length,
+        short: w.length ? w.filter((x) => x.includes("'") && !/'s$/.test(x)).length / w.length : 0, own, all: ls };
+    }).sort((a, b) => b.words - a.words);
+    const alike = [], big = list.filter((p) => p.lines >= 12 && p.words >= 120).slice(0, 8);
+    for (let i = 0; i < big.length; i++) for (let j = i + 1; j < big.length; j++) {
+      const a = big[i], b = big[j], far = Math.abs(a.per - b.per) / 5 + Math.abs(a.asks - b.asks) / 0.2 + Math.abs(a.shouts - b.shouts) / 0.2 + Math.abs(a.short - b.short) / 0.04;
+      if (far < 0.9) alike.push([a.name, b.name]);
+    }
+    return { people: list, unsure: all.filter((l) => !l.who).length, total: all.length, alike };
+  }
+
+  self.Report = { lines, voices, analyze, plain, sentences, syllables, CLICHE_RE };
 })();

@@ -455,23 +455,24 @@
     try { return await FableAI.ask(Object.assign({ system: AI_SYSTEM }, opts)); } catch (e) { toast(e.message); return null; } finally { stop(); }
   }
   async function aiSettings() {
-    const on = FableAI.connected();
+    const on = FableAI.ownKey(), free = FableAI.free();
     const v = await openDialog((done) => {
       const lv = h('select', { class: 'field', 'aria-label': 'Quality' }, ...Object.entries(FableAI.LEVELS).map(([k, l]) => h('option', { value: k }, l)));
       lv.value = FableAI.level();
       lv.onchange = () => FableAI.setLevel(lv.value);
       const key = h('input', { class: 'field', type: 'password', placeholder: 'Paste a key (sk-ant-… or sk-or-…)', autocomplete: 'off', 'aria-label': 'AI key' });
       return [h('h2', null, 'AI help'),
+        free ? h('p', null, h('b', null, 'You are using the website\'s free AI. '), 'It costs nothing, needs you to be signed in to the website, and has a limit each day. Your words are sent to it only when you ask for help. It is a smaller AI: for the best writing, connect your own account below.') : null,
         h('p', null, on ? 'Connected to ' + FableAI.providerName() + '. It uses your own AI account, so you pay the AI company directly for what you use (usually a few cents a request). Your key stays on this device only.'
           : 'AI help uses your own AI account, so you pay the AI company directly for what you use (usually a few cents a request). Your key stays on this device only: it is never synced or put in backups. Your book is sent to the AI only when you ask for help.'),
-        h('label', { class: 'lbl' }, 'Quality'), lv,
+        ...(free ? [] : [h('label', { class: 'lbl' }, 'Quality'), lv]),
         ...(on ? [] : [
           h('button', { class: 'btn wide', onclick: () => done('openrouter') }, icon('spark'), ' Connect with OpenRouter (sign in, nothing to copy)'),
           h('label', { class: 'lbl' }, 'Or paste a key from console.anthropic.com or openrouter.ai'), key]),
         h('div', { class: 'btns' },
           on ? h('button', { class: 'btn secondary', onclick: () => done('forget') }, 'Disconnect')
             : h('button', { class: 'btn secondary', onclick: () => done('paste:' + key.value) }, 'Save key'),
-          h('button', { class: 'btn', onclick: () => done(null) }, 'Done'))];
+          h('button', { class: 'btn', onclick: () => done(null) }, 'Done'))].filter(Boolean);
     });
     if (v === 'openrouter') { try { await FableAI.connectOpenRouter(); } catch (e) { toast('OpenRouter sign-in can\'t start here. Paste a key instead.'); } }
     else if (v === 'forget') { FableAI.forget(); toast('AI help disconnected. The key was removed from this device.'); }
@@ -744,8 +745,17 @@
     const level = (g) => (g < 6 ? 'very easy' : g < 9 ? 'easy, like most popular novels' : g < 12 ? 'medium' : g < 15 ? 'harder' : 'hard');
     const stat = (label, value, note) => h('div', { class: 'rp-stat' }, h('div', { class: 'rp-v' }, value), h('div', { class: 'rp-l' }, label), note ? h('div', { class: 'rp-n' }, note) : null);
     const bar = (frac, cls) => h('span', { class: 'rp-bar ' + (cls || '') }, h('span', { style: 'width:' + Math.max(2, Math.min(100, Math.round(frac * 100))) + '%' }));
-    const section = (title, help, ...kids) => h('section', { class: 'rp-sec' }, h('h2', null, title), help ? h('p', { class: 'rp-help' }, help) : null, ...kids);
+    const section = (title, help, ...kids) => h('section', { class: 'rp-sec' }, ...[h('h2', null, title), help ? h('p', { class: 'rp-help' }, help) : null, ...kids].filter(Boolean));
     const kinds = Revise.KINDS;
+    const people = forBook(await DB.listNoteMeta(), book).filter((m) => !m.deleted && m.type === 'character');
+    if (stale(token)) return;
+    const V = Report.voices(chapters, people); V.all = Report.lines(chapters, people);
+    const readLines = async (p) => {
+      const l = await openDialog((done) => [h('h2', null, p.name), h('p', { class: 'sub' }, plural(p.all.length, 'line') + (p.all.length > 400 ? '. The first 400:' : '. Tap one to open it in the chapter.')),
+        h('div', { class: 'ai-findings' }, ...p.all.slice(0, 400).map((x) => h('button', { type: 'button', class: 'ai-finding', onclick: () => done(x) }, '“' + x.text + '”'))),
+        h('div', { class: 'btns' }, h('button', { class: 'btn', onclick: () => done(null) }, 'Close'))]);
+      if (l) open(l.id, l.s);
+    };
     const maxAvg = Math.max(25, ...R.chapters.map((c) => c.avg));
     const maxHist = Math.max(1, ...R.hist);
     const histLabels = ['1–5', '6–10', '11–15', '16–20', '21–25', '26–30', '31–35', '36–40', '41+'];
@@ -768,6 +778,14 @@
             h('td', null, bar(c.dialogue, 'dlg'), ' ', pct(c.dialogue)),
             h('td', null, one(Math.max(0, c.grade))),
             ...Object.keys(kinds).map((k) => h('td', { class: c.counts[k] && c.words && c.counts[k] * 1000 / c.words > 8 ? 'rp-hot' : '' }, String(c.counts[k] || 0))))))))),
+      section('Who says what', 'How each character talks. Worked out from "Mara said", the action beside a line, and people taking turns, so a few lines can land on the wrong person. Tap a name to read only their lines, out loud if you can: do they sound like themselves?',
+        V.people.length ? h('div', { class: 'rp-table-wrap' }, h('table', { class: 'rp-table voices' },
+          h('thead', null, h('tr', null, ...['Character', 'Lines', 'Words', 'Words per sentence', 'Asks', 'Exclaims', 'Short forms (don’t, I’m)', 'Words they lean on'].map((x) => h('th', null, x)))),
+          h('tbody', null, ...V.people.slice(0, 40).map((p) => h('tr', { class: 'rp-row', tabindex: '0', onclick: () => readLines(p), onkeydown: (e) => { if (e.key === 'Enter') readLines(p); } },
+            h('td', { class: 'rp-name' }, p.name), h('td', null, fmt(p.lines)), h('td', null, fmt(p.words)), h('td', null, one(p.per)), h('td', null, pct(p.asks)), h('td', null, pct(p.shouts)), h('td', null, pct(p.short)), h('td', { class: 'voice-own' }, p.own.join(', ') || '—')))))) : h('p', null, 'No dialogue found yet.'),
+        ...V.alike.map(([a, b]) => h('p', { class: 'voice-alike' }, h('b', null, a + ' and ' + b + ' talk a lot alike. '), 'Same sentence length, questions and short forms. If that isn’t on purpose, give one of them a habit of their own.')),
+        V.unsure ? h('p', { class: 'rp-help' }, plural(V.unsure, 'line') + ' of ' + fmt(V.total) + ' couldn’t be matched to anyone. A reader may wonder who is talking there too.') : null,
+        V.unsure ? h('button', { class: 'text-btn', onclick: () => readLines({ name: 'Nobody named', all: V.all.filter((l) => !l.who) }) }, 'Show those lines') : null),
       section('Sentence lengths', 'A mix of short and long sentences keeps the reader moving. A tall bar on one side means many sentences are about the same length.',
         h('div', { class: 'rp-hist' }, ...R.hist.map((n, i) => h('div', { class: 'rp-col' }, h('div', { class: 'rp-colbar', style: 'height:' + Math.round(n / maxHist * 100) + '%' }), h('div', { class: 'rp-coln' }, String(n)), h('div', { class: 'rp-coll' }, histLabels[i] + ' words'))))),
       section('How sentences start', 'If many sentences start with the same word ("He", "She", "The"), try starting some differently.',
