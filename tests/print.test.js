@@ -21,7 +21,7 @@ async function start(body, format, viewport) {
     const n = await DB.createNote({ title: 'Fox', type: 'thing' }); await DB.updateNote(n.id, { image: c.toDataURL('image/png') });
     return { bk: bk.id, id: (await DB.listChapters(bk.id))[0].id };
   }, [body, format]);
-  const go = async (h, sel) => { await page.goto(site.base + h); await page.reload(); await page.waitForSelector(sel); await page.waitForTimeout(500); };
+  const go = async (h, sel) => { await page.goto(site.base + '#/' + h.replace(/^#\//, '')); await page.reload(); await page.waitForSelector(sel); await page.waitForTimeout(500); };
   return { ctx, page, problems, go, ...r };
 }
 

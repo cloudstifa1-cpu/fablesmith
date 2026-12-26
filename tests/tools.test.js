@@ -20,9 +20,9 @@ const body = (page, id) => page.evaluate(async (id) => (await DB.getChapter(id))
 
 test('AI without a key: the website\'s free AI drafts the scene from its card, and nothing goes in until you say so', { timeout: 60000 }, async () => {
   const { ctx, page, problems, open, ids } = await start(['Mara ran.\n* * *\nThe gate.']);
-  await ctx.addInitScript(() => { window.asked = []; window.FABLE_FREE_AI = async (o) => { window.asked.push(o); return 'She pushed it open.\n\n“Hello?”'; }; });
   await page.evaluate(async () => { const n = await DB.createNote({ title: 'Toll', type: 'character', body: 'A one-eyed smith.' }); return n; });
   await open();
+  await page.evaluate(() => { window.asked = []; window.FABLE_FREE_AI = async (o) => { window.asked.push(o); return 'She pushed it open.\n\n“Hello?”'; }; }); // after the page opens: the website brings its own
   assert.deepEqual(await page.evaluate(() => [FableAI.connected(), FableAI.free(), FableAI.ownKey()]), [true, true, false]);
   await page.evaluate((q) => { const t = document.querySelector(q); t.focus(); t.setSelectionRange(22, 22); }, BOX);
   await page.click('button[aria-label="AI help"]'); await page.click('dialog >> text=Draft this scene from its card');

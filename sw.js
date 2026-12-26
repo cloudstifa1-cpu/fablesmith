@@ -1,5 +1,5 @@
 // Bump CACHE_VERSION whenever any precached file changes.
-const CACHE_VERSION = 'v39';
+const CACHE_VERSION = 'v40';
 const CACHE_NAME = 'writer-shell-' + CACHE_VERSION;
 
 const PRECACHE = [
@@ -11,7 +11,7 @@ const PRECACHE = [
   './links.js',
   './format.js',
   './docx.js',
-  './books.js', './sync.js', './revise.js', './screenplay.js', './rich.js', './scenes.js', './ai.js', './voice.js', './report.js', './production.js', './cover.js', './spell.js', './lib/words-en.js',
+  './books.js', './sync.js', './revise.js', './screenplay.js', './rich.js', './scenes.js', './ai.js', './voice.js', './report.js', './production.js', './covertools.js', './cover.js', './spell.js', './lib/words-en.js',
   './lib/pdf.min.js',
   './lib/pdf.worker.min.js',
   './fonts/arimo-latin-400-italic.woff2',
@@ -39,6 +39,21 @@ const PRECACHE = [
   './fonts/cormorant-garamond-latin-400-normal.woff2',
   './fonts/cormorant-garamond-latin-700-normal.woff2',
   './fonts/great-vibes-latin-400-normal.woff2',
+  './fonts/oswald-latin-400-normal.woff2',
+  './fonts/oswald-latin-700-normal.woff2',
+  './fonts/orbitron-latin-400-normal.woff2',
+  './fonts/orbitron-latin-700-normal.woff2',
+  './fonts/dancing-script-latin-400-normal.woff2',
+  './fonts/dancing-script-latin-700-normal.woff2',
+  './fonts/montserrat-latin-400-normal.woff2',
+  './fonts/montserrat-latin-700-normal.woff2',
+  './fonts/cinzel-decorative-latin-400-normal.woff2',
+  './fonts/cinzel-decorative-latin-700-normal.woff2',
+  './fonts/abril-fatface-latin-400-normal.woff2',
+  './fonts/creepster-latin-400-normal.woff2',
+  './fonts/pacifico-latin-400-normal.woff2',
+  './fonts/medievalsharp-latin-400-normal.woff2',
+  './fonts/bangers-latin-400-normal.woff2',
   './manifest.json',
   './icons/icon-192.png', './icons/apple-touch-icon.png',
   './icons/icon-512.png',

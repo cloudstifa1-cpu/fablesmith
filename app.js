@@ -522,6 +522,23 @@
       books.length ? todayCard(today) : null);
   }
 
+  // The cover on a book's card: a small copy (b.details.thumb), made once for each new cover so a long library stays light.
+  const coverKey = (d) => d.cover.length + ':' + d.cover.slice(-24);
+  function cardCover(b) {
+    const d = b.details || {};
+    if (!d.cover) return null;
+    const im = h('img', { class: 'card-cover', alt: '' });
+    if (d.thumb && d.thumbOf === coverKey(d)) { im.src = d.thumb; return im; }
+    thumbs = thumbs.then(async () => {
+      try {
+        const thumb = await resizeImage(await (await fetch(d.cover)).blob(), 200);
+        im.src = thumb;
+        await DB.updateBook(b.id, { details: { thumb, thumbOf: coverKey(d) }, quiet: true });
+      } catch (e) { im.remove(); }
+    });
+    return im;
+  }
+  let thumbs = Promise.resolve(); // one at a time
   async function showLibrary(token, kind) {
     kind = kind === 'screenplay' || kind === 'article' ? kind : 'book';
     const script = kind === 'screenplay', article = kind === 'article';
@@ -574,7 +591,7 @@
             h('button', { class: 'btn', onclick: () => newBook(kind) }, icon('plus'), 'New book')));
         return;
       }
-      listEl.replaceChildren(...sorted.map((b) => h('div', { class: 'card' },
+      listEl.replaceChildren(...sorted.map((b) => h('div', { class: 'card' }, cardCover(b),
         h('a', { class: 'main', href: bookHash(b.id), onclick: (e) => { e.preventDefault(); nav(bookHash(b.id)); } },
           h('div', { class: 'name' }, b.title),
           seriesText(b) || worldOf(b) ? h('div', { class: 'sub series-line' }, [seriesText(b), worldOf(b) ? 'World: ' + worldOf(b) : ''].filter(Boolean).join(' · ')) : null,

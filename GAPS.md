@@ -62,14 +62,14 @@ Screens checked on a computer and a phone. All six fixed 2026-12-25 (test: "Look
 16. [x] (2026-12-25) Curly quotes as you type (Word, Scrivener, Atticus).
 
 ## 4. Cover maker
-1. [ ] Drag and resize each piece of text (Canva, BookBrush). Now the words follow one of four layouts.
-2. [ ] Ready-made cover templates by genre (Canva, BookBrush).
-3. [ ] Back cover extras: author photo and bio, publisher logo on the spine.
-4. [ ] More fonts (we have nine) and text effects: outline, curved words, gradient letters (Canva).
-5. [ ] Picture tools: remove the background, filters, more than one picture (Canva).
-6. [ ] Hardcover and IngramSpark cover sizes (BookBrush). Now Amazon KDP paperback and ebook only.
-7. [ ] 3D book mockups and ad pictures of the cover (BookBrush); the cover on the book's library card.
-8. [ ] Stock photo library (Canva).
+1. [x] (2026-12-26) Drag and resize each piece of text (Canva, BookBrush). Now the words follow one of four layouts.
+2. [x] (2026-12-26) Ready-made cover templates by genre (Canva, BookBrush).
+3. [x] (2026-12-26) Back cover extras: author photo and bio, publisher logo on the spine.
+4. [x] (2026-12-26) More fonts (we have nine) and text effects: outline, curved words, gradient letters (Canva).
+5. [x] (2026-12-26) Picture tools: remove the background (plain backgrounds only; a busy one needs a big AI library, ask Raven), filters, more than one picture (Canva).
+6. [x] (2026-12-26) Hardcover and IngramSpark cover sizes (BookBrush). Now Amazon KDP paperback and ebook only.
+7. [x] (2026-12-26) 3D book mockups and ad pictures of the cover (BookBrush); the cover on the book's library card.
+8. [x] (2026-12-26) Stock photo library (Canva).
 
 ## 5. Picture books
 1. [x] (2026-12-26) Words over a picture: choose the box color, no box, or a shadow; move the words anywhere (Canva, Book Creator).

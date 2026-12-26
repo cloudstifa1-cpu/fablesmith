@@ -14,7 +14,7 @@ TMP="$(mktemp -d)"
 PY="$(command -v python3 || command -v python)"
 rm -rf "$OUT" && mkdir -p "$OUT/icons" "$OUT/fonts" "$OUT/lib"
 
-cat "$ROOT/db.js" "$ROOT/links.js" "$ROOT/format.js" "$ROOT/docx.js" "$ROOT/books.js" "$ROOT/sync.js" "$ROOT/revise.js" "$ROOT/screenplay.js" "$ROOT/rich.js" "$ROOT/scenes.js" "$ROOT/ai.js" "$ROOT/voice.js" "$ROOT/report.js" "$ROOT/production.js" "$ROOT/cover.js" "$ROOT/spell.js" "$ROOT/app.js" > "$TMP/bundle.js"
+cat "$ROOT/db.js" "$ROOT/links.js" "$ROOT/format.js" "$ROOT/docx.js" "$ROOT/books.js" "$ROOT/sync.js" "$ROOT/revise.js" "$ROOT/screenplay.js" "$ROOT/rich.js" "$ROOT/scenes.js" "$ROOT/ai.js" "$ROOT/voice.js" "$ROOT/report.js" "$ROOT/production.js" "$ROOT/covertools.js" "$ROOT/cover.js" "$ROOT/spell.js" "$ROOT/app.js" > "$TMP/bundle.js"
 "$JSTOOLS/node_modules/.bin/terser" "$TMP/bundle.js" --compress --mangle --toplevel \
   --mangle-props "regex=/^(findLinks|selectedWord|countMentions|PH_RE|PH|MIN_LEN|lookup|types|listNoteMeta|eachNote|eachChapter|bookChapters)$/" \
   -o "$TMP/bundle.min.js"

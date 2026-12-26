@@ -1156,6 +1156,21 @@ h4.pv-note { margin-top: 1.4em; border-top: 1px solid currentColor; padding-top:
 @font-face { font-family: 'Cormorant Garamond'; src: url('fonts/cormorant-garamond-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: swap; }
 @font-face { font-family: 'Cormorant Garamond'; src: url('fonts/cormorant-garamond-latin-700-normal.woff2') format('woff2'); font-weight: 700; font-display: swap; }
 @font-face { font-family: 'Great Vibes'; src: url('fonts/great-vibes-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Oswald'; src: url('fonts/oswald-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Oswald'; src: url('fonts/oswald-latin-700-normal.woff2') format('woff2'); font-weight: 700; font-display: swap; }
+@font-face { font-family: 'Orbitron'; src: url('fonts/orbitron-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Orbitron'; src: url('fonts/orbitron-latin-700-normal.woff2') format('woff2'); font-weight: 700; font-display: swap; }
+@font-face { font-family: 'Dancing Script'; src: url('fonts/dancing-script-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Dancing Script'; src: url('fonts/dancing-script-latin-700-normal.woff2') format('woff2'); font-weight: 700; font-display: swap; }
+@font-face { font-family: 'Montserrat'; src: url('fonts/montserrat-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Montserrat'; src: url('fonts/montserrat-latin-700-normal.woff2') format('woff2'); font-weight: 700; font-display: swap; }
+@font-face { font-family: 'Cinzel Decorative'; src: url('fonts/cinzel-decorative-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Cinzel Decorative'; src: url('fonts/cinzel-decorative-latin-700-normal.woff2') format('woff2'); font-weight: 700; font-display: swap; }
+@font-face { font-family: 'Abril Fatface'; src: url('fonts/abril-fatface-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Creepster'; src: url('fonts/creepster-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Pacifico'; src: url('fonts/pacifico-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'MedievalSharp'; src: url('fonts/medievalsharp-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Bangers'; src: url('fonts/bangers-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-display: swap; }
 .cover-wrap { display: grid; gap: 16px; padding: 12px; max-width: 1400px; margin: 0 auto; }
 @media (min-width: 900px) { .cover-wrap { grid-template-columns: minmax(0, 1.4fr) minmax(320px, 1fr); align-items: start; } .cover-stage { position: sticky; top: 64px; } }
 .cover-stage { display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 0; }
@@ -1181,6 +1196,14 @@ h4.pv-note { margin-top: 1.4em; border-top: 1px solid currentColor; padding-top:
 .cover-vault { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 10px; max-height: 60vh; overflow: auto; }
 .cover-vault-item { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--fg); }
 .cover-vault-item img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 6px; }
+.cover-sec h3 { margin: 14px 0 6px; font-size: 1rem; color: var(--fg); }
+.cover-looks { display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 10px; margin: 8px 0; }
+.cover-look { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--fg); font: inherit; font-size: .85rem; cursor: pointer; }
+.cover-look canvas { width: 100%; height: auto; aspect-ratio: 1 / 1.6; border-radius: 4px; }
+.cover-cut { display: grid; place-items: center; border-radius: 8px; background: repeating-conic-gradient(#b9b9b9 0 25%, #8f8f8f 0 50%) 0 0 / 20px 20px; }
+.cover-cut-pic, .cover-ad { display: block; max-width: 100%; max-height: 45vh; margin: 0 auto; }
+.cover-find { display: flex; gap: 8px; } .cover-find .field { flex: 1; min-width: 0; }
+.card .card-cover { flex: none; margin-right: 10px; width: 44px; height: 66px; object-fit: cover; border-radius: 4px; border: 1px solid var(--line); }
 .cover-ai-img { display: block; max-width: 100%; max-height: 50vh; margin: 10px auto; border-radius: 6px; }
 
 /* ---- Paper color (Options → Paper color): the writing page, Page view and the ebook preview ---- */
