@@ -293,7 +293,16 @@
       if (document.fonts) { try { await document.fonts.load(fontPx + "px '" + F.css + "'"); await document.fonts.load('bold ' + fontPx + "px '" + F.css + "'"); // italics too: their widths decide where lines and pages end
         await document.fonts.load('italic ' + fontPx + "px '" + F.css + "'"); await document.fonts.load('italic bold ' + fontPx + "px '" + F.css + "'"); } catch (e) { /* fallback font */ } }
     }
-    return { s, pages, pageW, pageH, steps, run, fontsReady, font: "'" + (Fmt.FONTS[s.font] || Fmt.FONTS.times).css + "', serif" };
+    // How much room a picture takes, for the typing pages: the same figure the finished page gets.
+    function figure(b) {
+      const host = holder.isConnected ? null : holder;
+      if (host) document.body.append(host);
+      const n = el(b, 0, 1, false, ''); content.append(n);
+      const cs = getComputedStyle(n), im = n.querySelector('img'), r = { h: n.offsetHeight, w: n.offsetWidth, margin: cs.marginTop + ' ' + cs.marginRight + ' ' + cs.marginBottom + ' ' + cs.marginLeft, float: cs.cssFloat, iw: im ? im.offsetWidth : 0, ih: im ? im.offsetHeight : 0 };
+      n.remove(); if (host) host.remove();
+      return r;
+    }
+    return { s, pages, pageW, pageH, lineH, fontPx, contentH, figure, steps, run, fontsReady, font: "'" + (Fmt.FONTS[s.font] || Fmt.FONTS.times).css + "', serif" };
   }
 
   // ---- Screenplay pages: US Letter, Courier 12, 1.5" left margin, ~55 lines a page ----

@@ -43,16 +43,25 @@
   }
 
   // Inline text -> DOM nodes (bold, italic, underline and crossed out, one inside the other).
+  // Plain words, with each footnote's [^note] in its own span (on real book pages it shows as its small number).
+  function words(text, parent) {
+    let last = 0;
+    if (text.includes('[^')) for (const m of text.matchAll(Fmt.FN_RE)) {
+      if (m.index > last) parent.append(text.slice(last, m.index));
+      const n = document.createElement('span'); n.className = 'rb-fn'; n.append(m[0]); parent.append(n); last = m.index + m[0].length;
+    }
+    if (last < text.length) parent.append(last ? text.slice(last) : text);
+  }
   function inline(text, parent, depth) {
     if (!text) return;
-    if (depth > 3) { parent.append(text); return; }
+    if (depth > 3) { words(text, parent); return; }
     let last = 0;
     for (const x of Fmt.spans(text)) {
-      if (x.s > last) parent.append(text.slice(last, x.s));
+      if (x.s > last) words(text.slice(last, x.s), parent);
       const n = document.createElement(TAGOF[x.mk]); inline(text.slice(x.is, x.ie), n, depth + 1); parent.append(n);
       last = x.e;
     }
-    if (last < text.length) parent.append(text.slice(last));
+    if (last < text.length) words(text.slice(last), parent);
   }
 
   // Pictures on the writing page: a [PICTURE: name | caption | size] line keeps its words (so offsets,
@@ -81,6 +90,7 @@
       const b = picOf(serBlock(el));
       if (b) picImg(el, b);
     }
+    document.dispatchEvent(new Event('fs-pictures')); // real book pages measure them again
   }
 
   function block(line) {
@@ -611,5 +621,5 @@
     return root;
   }
 
-  self.RichText = { fromHtml, create, supported, kindOf, setPictures };
+  self.RichText = { fromHtml, create, supported, kindOf, setPictures, picOf };
 })();

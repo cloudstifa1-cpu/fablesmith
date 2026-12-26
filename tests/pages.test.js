@@ -258,3 +258,32 @@ test('Paper color: any color of your own, always with readable words, kept after
   assert.deepEqual(problems, []);
   await ctx.close();
 });
+
+test('Real book pages with a big first letter, small capitals, footnotes and pictures break where Page view does', { timeout: 180000 }, async () => {
+  for (const [name, format, seed] of [['plain', { page: 'trade', spacing: 1.15, margin: 0.75 }, 1], ['novel', { page: 'trade', spacing: 1.15, margin: 0.75, print: true, dropCap: true, smallCaps: true }, 2], ['wide', { page: 'letter', spacing: 2, dropCap: true, indent: false }, 3], ['digest', { page: 'digest', spacing: 1.3, smallCaps: true }, 4]]) {
+    if (process.env.BROWSER === 'webkit' && name === 'wide') continue; // Safari can be a line off with spaced paragraphs (GAPS.md)
+    const { ctx, page, problems, ids, go } = await start({ width: 1280, height: 900 }, { writeFlip: 'book', cursorPad: false });
+    await page.evaluate(async ([bk, ch, f, seed]) => {
+      const c = document.createElement('canvas'); c.width = 300; c.height = 200; const g = c.getContext('2d'); g.fillStyle = '#2050d0'; g.fillRect(0, 0, 300, 200);
+      const n = await DB.createNote({ title: 'Boat', type: 'thing', body: '' }); await DB.updateNote(n.id, { image: c.toDataURL() });
+      const pics = { 7: '[PICTURE: Boat | A blue boat | small]', 13: '[PICTURE: Boat]', 19: '[PICTURE: Boat | The boat again | medium]', 27: '[PICTURE: Boat || whole page]', 35: '[PICTURE: Boat | On the water | half]', 44: '[PICTURE: Boat | | small, left]', 50: '[PICTURE: Missing one]' };
+      const say = (i) => pics[i] || (i % 11 === 5 ? '## A heading ' + i : 'P' + i + ' ' + 'The rain came down on the **old** stone bridge while Mara counted the lanterns along the water. '.repeat(1 + ((i * 7 + seed) % 5)) + (i % 4 === 1 ? 'It was never the same again.[^A long note about this, number ' + i + ', that nobody reads until the very end of the book.] So they say.' : ''));
+      await DB.updateBook(bk, { format: f });
+      await DB.updateChapter(ch, { body: Array.from({ length: 62 }, (_, i) => say(i)).join('\n\n') });
+    }, [ids.book, ids.ch[0], format, seed]);
+    await go('#/write/' + encodeURIComponent(ids.ch[0]));
+    await page.waitForSelector('.bk-page .page-text'); await page.waitForFunction(() => /Pages/.test(document.querySelector('.pages-label').textContent) && document.querySelectorAll('.rb-picimg').length >= 6); await page.waitForTimeout(600);
+    if (SHOTS) await page.screenshot({ path: SHOTS + '/real-' + name + '.png' });
+    // The page each paragraph, heading and picture begins on, and the last page of each
+    const mine = await page.evaluate(() => { const t = document.querySelector('.page-text'), k = t.getBoundingClientRect().width / t.offsetWidth, w = t.clientWidth + 40, left = t.getBoundingClientRect().left; const of = (r) => Math.floor(((r.left - left) / k + t.scrollLeft + 20) / w); return [...t.children].filter((b) => b.textContent.trim()).map((b) => { const r = [...b.getClientRects()].filter((x) => x.height > 1); return [b.textContent.slice(0, 14), of(r[0]), of(r[r.length - 1])]; }); });
+    const fnText = await page.evaluate(() => document.querySelector('.page-text').value.includes('[^A long note about this, number 1,')); assert.ok(fnText, 'the note is still in the text');
+    await go('#/pages/' + encodeURIComponent(ids.book)); await page.waitForFunction(() => /of \d+$/.test(document.querySelector('.pv-count').textContent)); await page.waitForTimeout(300);
+    const theirs = await page.evaluate(([ch]) => DB.getChapter(ch).then((c) => { const at = new Map(); let base = -1; [...document.querySelectorAll('.pv-page')].forEach((pg, i) => { for (const e of pg.querySelectorAll('[data-ch]')) if (e.dataset.ch === ch && !e.classList.contains('pv-chapter') && !e.classList.contains('pv-note')) { if (base < 0) base = i; const key = e.textContent.slice(0, 14); (at.get(+e.dataset.at) || at.set(+e.dataset.at, [key, i - base, i - base]).get(+e.dataset.at)); } }); return [...at.values()]; }), [ids.ch[0]]);
+    // Page view cuts a paragraph into pieces: compare where every paragraph starts
+    const starts = (list) => list.filter((x) => /^(P\d+|A heading \d+|## A heading)/.test(x[0])).map((x) => x[0].replace(/^## /, '').split(' ').slice(0, x[0].startsWith('P') ? 1 : 3).join(' ') + '@' + x[1]);
+    const a = starts(mine), z = starts(theirs);
+    assert.ok(z.length > 40);
+    assert.deepEqual(a, z, name + ': every paragraph and heading begins on the same page');
+    assert.deepEqual(problems, []); await ctx.close();
+  }
+});

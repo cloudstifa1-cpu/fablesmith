@@ -4087,28 +4087,83 @@
       sheetPage.append(head, ta, ...[K.border, num].filter(Boolean));
       ta.style.top = K.top + 'px';
       ta.style.setProperty('--head-h', K.headH + 'px');
+      const big = K.s.spacing >= 1.5 ? 2 : 3; // lines the first letter is tall, as in Page view
+      ta.style.setProperty('--drop', Math.round(K.L.lineH * big * 0.8) + 'px'); ta.style.setProperty('--drop-lh', Math.round(K.L.lineH * big) + 'px');
+      ta.style.setProperty('--page-font', K.size);
     }
     // Real pages: blank lines don't show in the finished book, and the first paragraph after a heading
     // isn't indented. Marked with data-bk (the blank line being typed on stays open).
     function tidy() {
       if (!K) return;
       const sel = getSelection(), on = document.activeElement === ta && sel.rangeCount ? sel.focusNode : null;
-      let fresh = true;
+      let fresh = true, start = true, afterPic = 0, afterHead = false; // afterPic: the space already left above, which a picture's own space joins
+      const gap = !K.s.indent && CSS.supports('box-decoration-break', 'clone') ? K.L.fontPx / 2 : 0;
       for (const b of ta.children) {
         const blank = !b.textContent.trim() && !b.querySelector('img') && !(on && b.contains(on)) && ta.children.length > 1;
         const p = b.classList.contains('rb-p') || b.classList.contains('rb-raw');
         const v = blank ? 'blank' : p && fresh ? 'first' : '';
         if ((b.dataset.bk || '') !== v) { if (v) b.dataset.bk = v; else delete b.dataset.bk; }
+        // As printed: the big first letter, footnotes as their numbers, pictures at their real size
+        const drop = start && b.classList.contains('rb-p') && !blank && (K.s.dropCap || K.s.smallCaps); if (!blank && b.textContent.trim()) start = false;
+        flag(b, 'drop', drop && K.s.dropCap); setVar(b, '--sc', drop && K.s.smallCaps ? smallCapsMore(b) + 'px' : '');
+        flag(b, 'stick', blank && afterHead); if (!blank) afterHead = b.classList.contains('rb-h1') || b.classList.contains('rb-h2'); // a heading stays with what follows its blank line
+        const f = on && b.contains(on) && (on.nodeType === 3 ? on.parentNode : on).closest('.rb-fn, .rb-pic');
+        flag(b, 'open', !!f);
+        if (b.classList.contains('rb-pic')) { fitPicture(b, afterPic); afterPic = 1e3; } else if (!blank) afterPic = p ? gap : 0;
         if (!blank && b.textContent.trim()) fresh = !p && !b.classList.contains('rb-li') && !b.classList.contains('rb-quote');
       }
       whole();
     }
+    const flag = (b, name, on) => { if (on !== (name in b.dataset)) { if (on) b.dataset[name] = ''; else delete b.dataset[name]; } };
+    const setVar = (b, name, v) => { if (b.style.getPropertyValue(name) !== v) { if (v) b.style.setProperty(name, v); else b.style.removeProperty(name); } };
+    // Small capitals can't be drawn on part of a line here, so the line gets the extra room they take: it then wraps as printed.
+    const scSeen = new Map();
+    function smallCapsMore(b) {
+      const t = document.createTreeWalker(b, NodeFilter.SHOW_TEXT).nextNode(), op = t && Fmt.opening(t.data);
+      if (!op || !op.rest) return 0;
+      if (!scSeen.has(op.rest)) {
+        const box = h('div', { style: 'position:absolute;visibility:hidden;white-space:pre;font-family:' + K.L.font + ';font-size:' + K.size }), one = h('span', null, op.rest), two = h('span', { class: 'pv-sc' }, op.rest);
+        box.append(one, h('br'), two); document.body.append(box); scSeen.set(op.rest, two.getBoundingClientRect().width - one.getBoundingClientRect().width); box.remove();
+      }
+      return Math.round(scSeen.get(op.rest) * 100) / 100;
+    }
+    const figSeen = new Map();
+    let picsVer = 0;
+    document.addEventListener('fs-pictures', () => { picsVer++; if (ta.isConnected) later(); });
+    function fitPicture(b, afterPic) {
+      const line = b.textContent, key = picsVer + line, p = RichText.picOf(line); if (!p) return;
+      if (!figSeen.has(key)) figSeen.set(key, K.L.figure(p));
+      const g = figSeen.get(key), whole = p.size === 'page' || p.size === 'edge' || p.size === 'spread', C = K.contentH;
+      const blankFirst = p.size === 'spread' && W && (first || 1) + pageOf(b.getBoundingClientRect().left) - (b.dataset.pad ? 1 : 0); // a spread starts on a left-hand page
+      const v = whole ? p.size : p.size === 'half' ? 'half' : '';
+      if ((b.dataset.pic || '') !== v) b.dataset.pic = v;
+      flag(b, 'pad', !!blankFirst && blankFirst % 2 === 1);
+      setVar(b, '--ph', (whole ? C : g.h) + 'px'); setVar(b, '--pm', whole ? '0px' : g.margin.replace(/^\S+/, (m) => Math.max(0, parseFloat(m) - (g.float === 'none' && v !== 'half' ? afterPic : 0)) + 'px'));
+      setVar(b, '--pf', g.float !== 'none' ? g.float : ''); setVar(b, '--pw', g.float !== 'none' ? g.w + 'px' : '');
+      setVar(b, '--iw', g.iw + 'px'); setVar(b, '--ih', g.ih + 'px');
+      if ((b.dataset.cap || '') !== (p.caption || '')) b.dataset.cap = p.caption || '';
+    }
     // Two or three lines can't be split without leaving one alone, but browsers split three as 2 + 1. Keep those whole.
+    function linesOf(b, lh) {
+      const parts = b.getClientRects();
+      if (parts.length < 2) return Math.floor(b.getBoundingClientRect().height / k / lh + 0.05);
+      const r = document.createRange(); r.selectNodeContents(b); // cut between pages: count the lines themselves
+      let n = 0, x = -1e9, y = -1e9;
+      for (const q of r.getClientRects()) { if (!q.width) continue; const mid = q.top + q.height / 2; if (Math.abs(mid - y) > lh * k * 0.5 || q.left < x - W * k) { n++; y = mid; } else if (q.left > x + W * k) { n++; y = mid; } x = q.left; }
+      return n;
+    }
     function whole() {
       if (!K || !W) return;
       const lh = parseFloat(getComputedStyle(ta).lineHeight) || 20, most = W; // three lines never hold more letters than this
-      const set = [...ta.children].map((b) => [b, b.textContent.length <= most && [...b.getClientRects()].reduce((n, r) => n + r.height, 0) / k < lh * 3.95]);
+      const set = [...ta.children].map((b) => [b, b.textContent.length <= most && linesOf(b, lh) <= 3]);
       for (const [b, on] of set) if (on !== ('keep' in b.dataset)) { if (on) b.dataset.keep = ''; else delete b.dataset.keep; }
+      // Safari lets a heading end a page anyway: send it over by hand.
+      for (const b of ta.querySelectorAll('.rb-h1, .rb-h2')) {
+        let n = b.nextElementSibling; while (n && n.dataset.bk === 'blank') n = n.nextElementSibling;
+        if (b.dataset.turn != null) delete b.dataset.turn;
+        const a = n && b.getClientRects()[0], z = n && n.getClientRects()[0];
+        if (a && z && pageOf(a.left) < pageOf(z.left) && n.dataset.pic == null) b.dataset.turn = '';
+      }
     }
     const stride = () => W + GAP;
     const total = () => Math.max(1, Math.round((ta.scrollWidth + GAP) / stride()));
@@ -4275,7 +4330,7 @@
 
     ta.turnTo = showSpot;
     ta.pageSpot = { k: () => k, x: (r) => ((r.x - ta.getBoundingClientRect().left) / k + ta.scrollLeft) % stride() }; // for the cursor pad
-    ta.pagesKnown = (nums) => { if (nums.length) { first = nums[0].n; label(); } };
+    ta.pagesKnown = (nums) => { if (nums.length) { const was = first; first = nums[0].n; label(); if (was !== first) later(); } };
     refit();
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(later);
     if (openAtEnd) { openAtEnd = false; show(total() - 1); }
@@ -4641,7 +4696,16 @@
       if (document.fonts) { try { await document.fonts.load(fontPx + "px '" + F.css + "'"); await document.fonts.load('bold ' + fontPx + "px '" + F.css + "'"); // italics too: their widths decide where lines and pages end
         await document.fonts.load('italic ' + fontPx + "px '" + F.css + "'"); await document.fonts.load('italic bold ' + fontPx + "px '" + F.css + "'"); } catch (e) { /* fallback font */ } }
     }
-    return { s, pages, pageW, pageH, steps, run, fontsReady, font: "'" + (Fmt.FONTS[s.font] || Fmt.FONTS.times).css + "', serif" };
+    // How much room a picture takes, for the typing pages: the same figure the finished page gets.
+    function figure(b) {
+      const host = holder.isConnected ? null : holder;
+      if (host) document.body.append(host);
+      const n = el(b, 0, 1, false, ''); content.append(n);
+      const cs = getComputedStyle(n), im = n.querySelector('img'), r = { h: n.offsetHeight, w: n.offsetWidth, margin: cs.marginTop + ' ' + cs.marginRight + ' ' + cs.marginBottom + ' ' + cs.marginLeft, float: cs.cssFloat, iw: im ? im.offsetWidth : 0, ih: im ? im.offsetHeight : 0 };
+      n.remove(); if (host) host.remove();
+      return r;
+    }
+    return { s, pages, pageW, pageH, lineH, fontPx, contentH, figure, steps, run, fontsReady, font: "'" + (Fmt.FONTS[s.font] || Fmt.FONTS.times).css + "', serif" };
   }
 
   // ---- Screenplay pages: US Letter, Courier 12, 1.5" left margin, ~55 lines a page ----
