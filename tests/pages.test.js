@@ -20,7 +20,7 @@ async function start(viewport, settings) {
     const bk = await DB.createBookFrom('River Book', [{ title: 'One', body: text }, { title: 'Two', body: 'A short second chapter.' }]);
     return { book: bk.id, ch: (await DB.listChapters(bk.id)).map((c) => c.id) };
   }, [LONG, settings || {}]);
-  const go = async (hash) => { await page.goto(site.base + hash); await page.reload(); await page.waitForTimeout(500); };
+  const go = async (hash) => { await page.goto(site.base + '#/' + hash.replace(/^#\//, '')); await page.reload(); await page.waitForTimeout(500); };
   return { ctx, page, problems, ids, go };
 }
 const state = (page) => page.evaluate(() => {
